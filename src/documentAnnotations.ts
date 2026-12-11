@@ -236,6 +236,59 @@ export function agentAnnotationProtectedIds(current: ReturnType<typeof restoreDo
 }
 
 /**
+ * A rejection is about one finding, not a reusable label or inspection rule.
+ * Exact IDs are handled separately by agentAnnotationProtectedIds.
+ */
+export function reconcileRejectedAnnotationTargets(
+  candidates: AnnotationCandidate[],
+  rejectedCandidates: AnnotationCandidate[],
+): AnnotationCandidate[] {
+  const decisionsByPage = new Map<number, AnnotationCandidate[]>();
+  for (const rejection of rejectedCandidates) {
+    const page = decisionsByPage.get(rejection.pageNumber) ?? [];
+    page.push(rejection);
+    decisionsByPage.set(rejection.pageNumber, page);
+  }
+  const normalized = (value: string | undefined) => (value ?? '').trim().replace(/\s+/gu, ' ');
+  const evidenceMatches = (a: AnnotationCandidate, b: AnnotationCandidate) => {
+    const first = a.textAnchor;
+    const second = b.textAnchor;
+    if (first && second) {
+      return normalized(first.quote.exact) !== '' && normalized(first.quote.exact) === normalized(second.quote.exact)
+        && first.position.unit === second.position.unit && first.position.start === second.position.start
+        && first.position.end === second.position.end;
+    }
+    const excerpt = normalized(a.excerpt);
+    return excerpt !== '' && excerpt === normalized(b.excerpt);
+  };
+  const overlap = (a: AnnotationCandidate, b: AnnotationCandidate) => {
+    const width = Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x));
+    const height = Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));
+    const intersection = width * height;
+    const aArea = a.width * a.height;
+    const bArea = b.width * b.height;
+    const smaller = Math.min(aArea, bArea);
+    return {
+      similarTarget: smaller > 0 && intersection / (aArea + bArea - intersection) >= 0.9,
+      ambiguous: smaller > 0 && intersection / smaller >= 0.78,
+    };
+  };
+
+  return candidates.flatMap((candidate) => {
+    let ambiguous = false;
+    const label = normalized(candidate.label).toLowerCase();
+    for (const rejection of decisionsByPage.get(candidate.pageNumber) ?? []) {
+      if (normalized(rejection.label).toLowerCase() !== label) continue;
+      const match = overlap(candidate, rejection);
+      if (match.similarTarget && evidenceMatches(candidate, rejection)) return [];
+      ambiguous ||= match.ambiguous;
+    }
+    if (!ambiguous) return [candidate];
+    return [{ ...candidate, requiresReview: true, reviewedByHuman: false, reviewOutcome: undefined }];
+  });
+}
+
+/**
  * Merge normal and resumed scan results against current review state, not
  * the snapshot the request started with. Explicit human review and approved
  * update/delete operations are handled separately.
@@ -248,10 +301,10 @@ export function mergeAgentAnnotationResults(
 ): ReturnType<typeof restoreDocumentAnnotationRecords> {
   const blocked = agentAnnotationProtectedIds(current);
   const incoming = new Map<string, { candidate: AnnotationCandidate; pending: boolean }>();
-  for (const candidate of autoAccepted) {
-    if (!blocked.has(candidate.id)) incoming.set(candidate.id, { candidate, pending: false });
+  for (const candidate of reconcileRejectedAnnotationTargets(autoAccepted, current.rejectedCandidates)) {
+    if (!blocked.has(candidate.id)) incoming.set(candidate.id, { candidate, pending: Boolean(candidate.requiresReview) && !candidate.reviewedByHuman });
   }
-  for (const candidate of needsReview) {
+  for (const candidate of reconcileRejectedAnnotationTargets(needsReview, current.rejectedCandidates)) {
     if (!blocked.has(candidate.id)) incoming.set(candidate.id, { candidate, pending: true });
   }
   const annotations = new Map(current.annotations.map((annotation) => [annotation.id, annotation]));

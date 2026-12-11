@@ -48,7 +48,7 @@ import { acknowledgePageCoverage, countResolvedReviewCandidatesOnPage, inferFull
 import { localTaskPlan, parseTaskPlan, taskPlanAsInstructions, taskPlanSignature, type AnnotationTaskPlan, type TaskPlanSource } from './taskPlan';
 import type { CorrectionRuleDraft, CorrectionRuleInput } from '../server/correctionRulePlanner';
 import { findInconsistentRepeatedExcerpts, restoreAnnotationConsistencyIssues, type AnnotationConsistencyIssue } from './consistency';
-import { agentAnnotationProtectedIds, mergeAgentAnnotationResults, normalizeDocumentAnnotationRecords, readStoredDocumentAnnotationRecords, resolveCandidateReview, restoreDocumentAnnotationRecords, spreadsheetChangeStatusLabel } from './documentAnnotations';
+import { agentAnnotationProtectedIds, mergeAgentAnnotationResults, normalizeDocumentAnnotationRecords, readStoredDocumentAnnotationRecords, reconcileRejectedAnnotationTargets, resolveCandidateReview, restoreDocumentAnnotationRecords, spreadsheetChangeStatusLabel } from './documentAnnotations';
 import { annotationReviewStatus } from './annotationStatus';
 import { escapeCsvCell } from './csv';
 import { createExtractionArchive, cropAnnotationImage, excerptsMarkdown, extractableAnnotations, loadExtractionImage, safeExtractionName } from './extraction';
@@ -3056,13 +3056,13 @@ function App() {
           const touchedPages = new Set(segmentInspectedPages);
           normalizedCandidates.forEach((candidate) => touchedPages.add(candidate.pageNumber));
           const existingDecisions = [...annotationSnapshot.values()].filter((annotation) => touchedPages.has(annotation.pageNumber));
-          const humanRejected = rejectedCandidates.filter((candidate) => touchedPages.has(candidate.pageNumber));
-          const protectedIds = agentAnnotationProtectedIds(restoreDocumentAnnotationRecords(documentWorkspaceStateRef.current.documentAnnotationRecords));
-          const eligible = normalizedCandidates.filter((candidate) => {
-            if (protectedIds.has(candidate.id)) return false;
-            if (existingDecisions.some((annotation) => sameRegion(annotation, candidate))) return false;
-            return !humanRejected.some((rejected) => rejected.label.trim().toLocaleLowerCase() === candidate.label.trim().toLocaleLowerCase() && ((rejected.excerpt && candidate.excerpt && rejected.excerpt === candidate.excerpt) || rejected.note.trim() === candidate.note.trim()));
-          });
+          const currentReview = restoreDocumentAnnotationRecords(documentWorkspaceStateRef.current.documentAnnotationRecords);
+          const protectedIds = agentAnnotationProtectedIds(currentReview);
+          const eligible = reconcileRejectedAnnotationTargets(
+            normalizedCandidates.filter((candidate) => !protectedIds.has(candidate.id)
+              && !existingDecisions.some((annotation) => sameRegion(annotation, candidate))),
+            currentReview.rejectedCandidates,
+          );
           agentVisitedPages.add(targetPage);
           runFindings.push(...eligible);
           eligible.filter((candidate) => candidate.reviewPriority === 'high').forEach((candidate) => importantFindingIds.add(candidate.id));
@@ -3480,9 +3480,13 @@ function App() {
       if (documentData?.fileType.toLowerCase() === 'xlsx') {
         try { await refreshWorkbookSummary(documentData.documentId); } catch { /* Keep the live Agent result if the workbook session expired. */ }
       }
-      const protectedIds = agentAnnotationProtectedIds(restoreDocumentAnnotationRecords(documentWorkspaceStateRef.current.documentAnnotationRecords));
-      const returnedCandidates = ((Array.isArray(result.annotations) ? result.annotations : []) as AnnotationCandidate[])
-        .filter((candidate) => !protectedIds.has(candidate.id));
+      const currentReview = restoreDocumentAnnotationRecords(documentWorkspaceStateRef.current.documentAnnotationRecords);
+      const protectedIds = agentAnnotationProtectedIds(currentReview);
+      const returnedCandidates = reconcileRejectedAnnotationTargets(
+        ((Array.isArray(result.annotations) ? result.annotations : []) as AnnotationCandidate[])
+          .filter((candidate) => !protectedIds.has(candidate.id)),
+        currentReview.rejectedCandidates,
+      );
       const autoAccepted = returnedCandidates.filter((candidate) => candidate.reviewedByHuman || (!candidate.requiresReview && (candidate.reviewPriority !== 'high' || pending.mode === 'autopilot')));
       const needsReview = returnedCandidates.filter((candidate) => !autoAccepted.some((accepted) => accepted.id === candidate.id));
       persistResumedPageCoverage(result.toolEvents, returnedCandidates, needsReview);
