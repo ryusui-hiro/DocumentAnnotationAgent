@@ -224,6 +224,51 @@ export function resolveCandidateReview(
   };
 }
 
+export function agentAnnotationProtectedIds(current: ReturnType<typeof restoreDocumentAnnotationRecords>): ReadonlySet<string> {
+  const confirmed = new Set(current.annotations.filter((annotation) => {
+    const status = annotationReviewStatus(annotation);
+    return annotation.source === 'manual' || status === 'approved' || status === 'corrected';
+  }).map((annotation) => annotation.id));
+  const blocked = new Set([...confirmed, ...current.rejectedCandidates.map((candidate) => candidate.id)]);
+  // Visual and workbook annotations share a canonical ID namespace.
+  current.spreadsheetChanges.forEach((change) => blocked.add(change.id));
+  return blocked;
+}
+
+/**
+ * Merge normal and resumed scan results against current review state, not
+ * the snapshot the request started with. Explicit human review and approved
+ * update/delete operations are handled separately.
+ */
+export function mergeAgentAnnotationResults(
+  current: ReturnType<typeof restoreDocumentAnnotationRecords>,
+  autoAccepted: AnnotationCandidate[],
+  needsReview: AnnotationCandidate[],
+  replacePages?: ReadonlySet<number>,
+): ReturnType<typeof restoreDocumentAnnotationRecords> {
+  const blocked = agentAnnotationProtectedIds(current);
+  const incoming = new Map<string, { candidate: AnnotationCandidate; pending: boolean }>();
+  for (const candidate of autoAccepted) {
+    if (!blocked.has(candidate.id)) incoming.set(candidate.id, { candidate, pending: false });
+  }
+  for (const candidate of needsReview) {
+    if (!blocked.has(candidate.id)) incoming.set(candidate.id, { candidate, pending: true });
+  }
+  const annotations = new Map(current.annotations.map((annotation) => [annotation.id, annotation]));
+  const candidates = new Map(current.candidates.filter((candidate) =>
+    !blocked.has(candidate.id) && !replacePages?.has(candidate.pageNumber) && !incoming.has(candidate.id)
+  ).map((candidate) => [candidate.id, candidate]));
+  for (const [id, { candidate, pending }] of incoming) {
+    if (pending) {
+      annotations.delete(id);
+      candidates.set(id, candidate);
+    } else {
+      annotations.set(id, { ...candidate, source: 'ai', requiresReview: false });
+    }
+  }
+  return { ...current, annotations: [...annotations.values()], candidates: [...candidates.values()] };
+}
+
 /** Reads a saved per-document workspace and rebinds its records to the current server session. */
 export function readStoredDocumentAnnotationRecords(raw: string | null, documentId: string, fileType: string, sourceHash?: string): DocumentAnnotationRecord[] {
   if (!raw) return [];
