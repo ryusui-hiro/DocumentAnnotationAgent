@@ -2,7 +2,7 @@ import { assetUrl } from './runtime';
 import { importStaticDocument } from './staticDocuments';
 import { runStaticIntent, staticTestConnection } from './staticProvider';
 import { createSvgPreviewUrl, revokeSvgPreviewUrl } from 'document-svg/preview-ui';
-import type { ConvertedDocument, DocumentAnnotationRecord } from './types';
+import type { ConvertedDocument } from './types';
 import type { PaperOcrDemo } from './paperOcrTypes';
 
 type LocalDocument = { document: ConvertedDocument; sourceBuffer: Uint8Array; svgs: string[]; pdfTransforms?: number[][] };
