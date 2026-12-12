@@ -1,4 +1,5 @@
 import { STATIC_BUILD, assetUrl } from './runtime';
+import { createDocumentRunScope } from './documentRunScope';
 import { readResponseJson } from './responseJson';
 import { translate as t, tr, useI18n, languages, type UiLanguage } from './i18n';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent as ReactDragEvent, type PointerEvent } from 'react';
@@ -556,7 +557,8 @@ function App() {
   const [paperOcrOpen, setPaperOcrOpen] = useState(() => STATIC_BUILD || new URLSearchParams(window.location.search).get('view') !== 'advanced');
   useEffect(() => { document.documentElement.lang = language; }, [language]);
   const desktop = isDesktopShell();
-  const [documentData, setDocumentData] = useState<ConvertedDocument | null>(null);
+  const [documentData, setDocumentDataState] = useState<ConvertedDocument | null>(null);
+  const documentRunScopeRef = useRef(createDocumentRunScope<ConvertedDocument>());
   const [workbookSummary, setWorkbookSummary] = useState<WorkbookSessionSummary | null>(null);
   const [workbookContextPreviews, setWorkbookContextPreviews] = useState<Record<string, WorkbookContextState>>({});
   const [activeWorkbookSheetName, setActiveWorkbookSheetName] = useState('');
@@ -647,6 +649,23 @@ function App() {
   const [message, setMessage] = useState('');
   const [showGuide, setShowGuide] = useState(false);
   const [saved, setSaved] = useState(true);
+  const clearDocumentRunUi = () => {
+    setWorking(false);
+    setScanProgress(null);
+    setTaskPlanLoading(false);
+    setAgentStatus('ready');
+    activeAgentRunRef.current = null;
+  };
+  const invalidateDocumentRun = () => {
+    documentRunScopeRef.current.invalidate();
+    clearDocumentRunUi();
+  };
+  const setDocumentData = (next: ConvertedDocument) => {
+    // Invalidate synchronously, before React commits a switch (including A → B → A).
+    if (documentRunScopeRef.current.open(next)) clearDocumentRunUi();
+    setDocumentDataState(next);
+  };
+  const captureDocumentRunScope = () => documentRunScopeRef.current.capture(documentData);
   const [dragStart, setDragStart] = useState<Point | null>(null);
   const [draft, setDraft] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
   const [zoom, setZoom] = useState(100);
@@ -708,11 +727,11 @@ function App() {
   activeDocumentIdRef.current = documentData?.documentId ?? activeDocumentIdRef.current;
   activeFileTypeRef.current = documentData?.fileType ?? activeFileTypeRef.current;
 
-  const refreshWorkbookSummary = async (documentId: string) => {
+  const refreshWorkbookSummary = async (documentId: string, isCurrent: () => boolean = () => true) => {
     const response = await apiFetch(`/api/documents/${encodeURIComponent(documentId)}/workbook`, undefined, settings.apiServerUrl);
     if (!response.ok) throw new Error((await readResponseJson(response)).error ?? t("Excelブックを読み込めませんでした。"));
     const summary = await readResponseJson(response) as WorkbookSessionSummary;
-    if (activeDocumentIdRef.current === documentId) {
+    if (isCurrent() && activeDocumentIdRef.current === documentId) {
       setWorkbookSummary(summary);
       setActiveWorkbookSheetName((current) => summary.sheets.some((sheet) => sheet.name === current) ? current : summary.sheets[0]?.name ?? '');
       setSpreadsheetChanges((existing) => {
@@ -1232,7 +1251,7 @@ function App() {
     if (documentData) autoSaveDocumentWorkspace(documentData.fileName);
   };
 
-  const prepareTaskPlan = async (instruction: string, taskGuidelines: string, taskCorrection: string, mode: AgentMode) => {
+  const prepareTaskPlan = async (instruction: string, taskGuidelines: string, taskCorrection: string, mode: AgentMode, isCurrent: () => boolean = () => true) => {
     const signature = taskPlanSignature(instruction, taskGuidelines, taskCorrection, mode, settings.model, settings.provider);
     if (taskPlanRef.current?.signature === signature) return taskPlanRef.current;
     setTaskPlanLoading(true);
@@ -1265,15 +1284,17 @@ function App() {
         const parsedPlan = parseTaskPlan(result.plan);
         if (!parsedPlan) throw new Error('Task Planner returned an invalid plan.');
         next = { signature, source: result.source === 'model' ? 'model' : 'local', plan: parsedPlan };
-        if (result.usage) recordUsage(result.provider as ProviderId, String(result.model ?? settings.model), result.usage as TokenUsage);
+        if (isCurrent() && result.usage) recordUsage(result.provider as ProviderId, String(result.model ?? settings.model), result.usage as TokenUsage);
       }
     } catch {
       next = { signature, source: 'local', plan: localTaskPlan(instruction, taskGuidelines) };
     } finally {
-      setTaskPlanLoading(false);
+      if (isCurrent()) setTaskPlanLoading(false);
     }
-    taskPlanRef.current = next;
-    setTaskPlan(next);
+    if (isCurrent()) {
+      taskPlanRef.current = next;
+      setTaskPlan(next);
+    }
     return next;
   };
 
@@ -1307,6 +1328,7 @@ function App() {
           annotations: summaries,
         });
         const signature = await computeValidatorSnapshotSignature(snapshotPayload);
+        if (!isCurrent()) return { issues, modelFindingCount: 0, modelReviewCompleted: false };
         if (signature === inRunValidator.snapshotSignature) {
           const modelIssues = mapValidatorFindings(inRunValidator.findings, summaries);
           mergeValidatorFindings(issues, modelIssues);
@@ -1330,6 +1352,7 @@ function App() {
         : Boolean(apiKey.trim()) || Boolean(health?.aiConfigured && providerMatches);
     if (!validatorConfigured) return { issues, modelFindingCount: 0, modelReviewCompleted: false };
 
+    if (!isCurrent()) return { issues, modelFindingCount: 0, modelReviewCompleted: false };
     const activityId = addAgentActivity('Reviewing', 'validator_agent → independently reviewing document-wide labels, evidence, and support.', 'active');
     try {
       const response = await apiFetch('/api/ai/validate', {
@@ -1358,7 +1381,7 @@ function App() {
         cachedInputTokens: Number(rawUsage.cachedInputTokens ?? 0),
         totalTokens: Number(rawUsage.totalTokens ?? 0),
       } : undefined;
-      if (usage) recordUsage(result.provider as ProviderId, String(result.model ?? settings.model), usage, Math.max(1, Number(rawUsage?.requests ?? 1)));
+      if (isCurrent() && usage) recordUsage(result.provider as ProviderId, String(result.model ?? settings.model), usage, Math.max(1, Number(rawUsage?.requests ?? 1)));
       if (isCurrent()) updateAgentActivity(activityId, {
         status: 'complete',
         detail: `validator_agent → reviewed ${summaries.length} annotation records; ${modelIssues.length} independent review finding${modelIssues.length === 1 ? '' : 's'}.`,
@@ -1658,6 +1681,7 @@ function App() {
       fileInputRef.current?.click();
       return;
     }
+    invalidateDocumentRun();
     setPreviewError('');
     setPreviewLoading(true);
     try {
@@ -1680,6 +1704,7 @@ function App() {
   };
 
   const openTerminationContractDemo = async () => {
+    invalidateDocumentRun();
     setLoadingContractDemo(true);
     setMessage(t("架空の契約書デモを開いています…"));
     try {
@@ -1792,6 +1817,7 @@ function App() {
   };
 
   const openLlmContractDemo = async () => {
+    invalidateDocumentRun();
     setLoadingLlmDemo(true);
     setLlmDemoMenuOpen(false);
     try {
@@ -1808,6 +1834,7 @@ function App() {
   };
 
   const openLlmFeedbackDemo = async () => {
+    invalidateDocumentRun();
     setLoadingLlmDemo(true);
     setLlmDemoMenuOpen(false);
     try {
@@ -1824,6 +1851,7 @@ function App() {
   };
 
   const openLlmChurnDemo = async () => {
+    invalidateDocumentRun();
     setLoadingLlmDemo(true);
     setLlmDemoMenuOpen(false);
     try {
@@ -1862,7 +1890,9 @@ function App() {
 
   useEffect(() => {
     if (activeTab !== 'ai' || working || !candidates.length) return;
-    window.requestAnimationFrame(() => agentOverviewRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
+    window.requestAnimationFrame(() => {
+      if (isCurrent()) agentOverviewRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    });
   }, [activeTab, candidates.length, working]);
 
   useEffect(() => {
@@ -1872,6 +1902,7 @@ function App() {
 
   const onFileSelected = useCallback(async (file?: File) => {
     if (!file) return;
+    invalidateDocumentRun();
     setRequiredLiveDemoDocumentId(null);
     activeDocumentIdRef.current = null;
     activeFileTypeRef.current = null;
@@ -2108,6 +2139,7 @@ function App() {
 
   const openWorkspaceDocument = async (entry: WorkspaceDocumentEntry, restoreTask = true) => {
     if (documentData && documentData.fileName !== entry.relativePath) saveCurrentDocumentWorkspace(documentData.fileName);
+    invalidateDocumentRun();
     setUploading(true);
     setPreviewError('');
     setSelectedId(null);
@@ -2706,6 +2738,8 @@ function App() {
   const rasterizeDocumentPage = async (targetPageNumber: number) => (await inspectDocumentPage(targetPageNumber)).imageDataUrl;
 
   const analyzeDocument = async (scope: 'current' | 'all' = 'all', continuation?: AgentContinuation): Promise<AgentAnalysisOutcome | undefined> => {
+    const isCurrent = captureDocumentRunScope();
+    if (!isCurrent()) return;
     const selectedMode = continuation?.mode ?? agentMode;
     const taskInstruction = continuation?.instruction ?? prompt;
     const taskGuidelines = continuation?.guidelines ?? guidelines;
@@ -2856,7 +2890,8 @@ function App() {
     let navigationUsed = false;
     try {
       const planningActivityId = addAgentActivity('Planning', 'plan_annotation_task → interpreting the task and guidelines.', 'active');
-      const plannedTask = await prepareTaskPlan(taskInstruction, taskGuidelines, taskCorrection, selectedMode);
+      const plannedTask = await prepareTaskPlan(taskInstruction, taskGuidelines, taskCorrection, selectedMode, isCurrent);
+      if (!isCurrent()) return;
       updateAgentActivity(planningActivityId, {
         status: 'complete',
         detail: `${plannedTask.source === 'model' ? 'plan_annotation_task' : 'local_task_draft'} → ${plannedTask.plan.title}; ${plannedTask.plan.labels.length} labels; ${plannedTask.plan.actions.join(', ')}.`,
@@ -2901,6 +2936,7 @@ function App() {
           let workbookApproval: SpreadsheetCellChange | undefined;
           const readingId = addAgentActivity('Reading', 'Loading the page image and extracting visible text and layout positions.', 'active', targetPage);
           const pageInspection = await inspectDocumentPage(targetPage);
+          if (!isCurrent()) return;
           pageTextBlockCount = pageInspection.textBlockCount;
           updateAgentActivity(navigationId, { status: 'complete', detail: `navigate_page → page ${targetPage} is visible in the viewer.` });
           updateAgentActivity(readingId, { status: 'complete', detail: `inspect_page → read ${pageInspection.textBlockCount} text blocks with positions and rendered the page image.`, pageNumber: targetPage });
@@ -2950,9 +2986,11 @@ function App() {
                 documentAnnotations: normalizeDocumentAnnotationRecords({ documentId: documentData.documentId, sourceHash: documentData.sourceHash, fileType: documentData.fileType, ...documentAnnotationView }),
                 settings: { ...settings, apiKey },
               }, settings.apiServerUrl, (toolEvent) => {
+                if (!isCurrent()) return;
                 syncViewerToToolEvent(toolEvent);
                 addAgentActivity(toolEvent.phase, `${toolEvent.toolName} → ${toolEvent.detail}`, toolEvent.status, toolEvent.pageNumber ?? targetPage);
               });
+            if (!isCurrent()) return;
             if (!ok) {
               if (status === 503 && result.aiConfigured === false && completedPages === 0) {
                 runMode = 'demo';
@@ -3206,6 +3244,7 @@ function App() {
           }
           if (index < pages.length - 1) addAgentActivity('Continuing', `Moving on from page ${targetPage} to the next page.`, 'complete', targetPage);
         } catch (error) {
+          if (!isCurrent()) return;
           failure = error instanceof Error ? error.message : t("ページ {value1} の解析に失敗しました。", { value1: String(targetPage) });
           const warningCount = documentData.pages.find((item) => item.pageNumber === targetPage)?.warningCount ?? 0;
           mergePageCoverage([{ pageNumber: targetPage, status: 'failed', findingCount: 0, reviewCount: 0, warningCount, ...(pageTextBlockCount !== undefined ? { textBlockCount: pageTextBlockCount } : {}), detail: failure.slice(0, 500) }]);
@@ -3215,8 +3254,9 @@ function App() {
         }
       }
       if (isWorkbook) {
-        try { await refreshWorkbookSummary(documentData.documentId); } catch { /* Preserve agent changes if the workbook preview session has expired. */ }
+        try { await refreshWorkbookSummary(documentData.documentId, isCurrent); } catch { /* Preserve agent changes if the workbook preview session has expired. */ }
       }
+      if (!isCurrent()) return;
       const documentPassComplete = effectiveScope === 'all' && runMode === 'live' && !failure
         && (!pausedContinuation || pausedContinuation.remainingPages.length === 0);
       const finalValidation = documentPassComplete
@@ -3230,8 +3270,9 @@ function App() {
           humanDecisions,
           annotations: [...annotations, ...candidates, ...runFindings],
           inRunValidator: latestInRunValidator,
-        })
+        }, isCurrent)
         : { issues: [], usage: undefined, modelFindingCount: 0 };
+      if (!isCurrent()) return;
       const nextConsistencyIssues = finalValidation.issues;
       const modelValidationCount = finalValidation.modelFindingCount;
       if (finalValidation.usage) {
@@ -3304,10 +3345,12 @@ function App() {
         activeAgentRunRef.current = null;
       }
       await waitForRender();
+      if (!isCurrent()) return;
       saveCurrentDocumentWorkspace(documentData.fileName);
       setSaved(true);
       return { status: finalStatus === 'error' ? 'error' : finalStatus === 'waiting' ? 'waiting' : 'complete', completedPages: invocationCompletedPages, totalPages: runTotalPages };
     } catch (error) {
+      if (!isCurrent()) return;
       setAgentStatus('error');
       const detail = error instanceof Error ? error.message : 'Agent run failed.';
       addAgentActivity('Reviewing', detail, 'error');
@@ -3317,16 +3360,21 @@ function App() {
         activeAgentRunRef.current = null;
       }
       await waitForRender();
+      if (!isCurrent()) return;
       saveCurrentDocumentWorkspace(documentData.fileName);
       return { status: 'error', completedPages, totalPages: runTotalPages };
     } finally {
-      setWorking(false);
-      setScanProgress(null);
+      if (isCurrent()) {
+        setWorking(false);
+        setScanProgress(null);
+      }
     }
   };
 
   analyzeAgentRef.current = analyzeDocument;
   resumeAgentRef.current = async (pending, decision) => {
+    const isCurrent = captureDocumentRunScope();
+    if (!isCurrent()) return;
     if (pending.runHistoryId && activeAgentRunRef.current?.id !== pending.runHistoryId) {
       const savedRun = agentRunHistoryRef.current.find((item) => item.id === pending.runHistoryId);
       if (savedRun) {
@@ -3344,6 +3392,7 @@ function App() {
     const rerunFinalConsistency = async () => {
       if (!pending.fullDocument || !documentData) return 0;
       await waitForRender();
+      if (!isCurrent()) return 0;
       const current = restoreDocumentAnnotationRecords(documentWorkspaceStateRef.current.documentAnnotationRecords);
       const review = await validateCompletedDocument({
         documentId: documentData.documentId,
@@ -3355,9 +3404,11 @@ function App() {
         humanDecisions: [pending.decisionContext, decision?.note ?? ''].filter(Boolean).join('\n').slice(0, 4000),
         annotations: [...current.annotations, ...current.candidates],
         inRunValidator: lastInRunValidatorRef.current,
-      });
+      }, isCurrent);
+      if (!isCurrent()) return 0;
       setConsistencyIssues(review.issues);
       await waitForRender();
+      if (!isCurrent()) return 0;
       if (review.usage) setLastUsage(review.usage);
       review.issues.forEach((issue) => {
         if (issue.kind === 'model_review') return;
@@ -3390,6 +3441,7 @@ function App() {
     if (resolvedCandidatePage) persistResumedPageCoverage([], [], [], resolvedCandidatePage, resolvedCandidateCount);
     const finalizeResumedDocument = async (intro: string) => {
       const issueCount = await rerunFinalConsistency();
+      if (!isCurrent()) return;
       const activeRun = activeAgentRunRef.current;
       const workspace = restoreDocumentAnnotationRecords(documentWorkspaceStateRef.current.documentAnnotationRecords);
       const hasPendingReview = workspace.candidates.length > 0
@@ -3413,6 +3465,7 @@ function App() {
       addAgentActivity(outcome.status === 'complete' ? 'Continuing' : 'Asking', outcome.status === 'complete' ? 'The resumed document run completed.' : outcome.coverageStillNeedsReview ? 'The resumed run still has page coverage that needs review.' : 'The resumed run still has human review items.', outcome.status === 'complete' ? 'complete' : 'waiting');
       setMessage(finalSummary);
       await waitForRender();
+      if (!isCurrent()) return;
       if (documentData) saveCurrentDocumentWorkspace(documentData.fileName);
       setSaved(true);
       finishRunHistory(outcome.status, finalSummary);
@@ -3422,13 +3475,14 @@ function App() {
     if (!decision) {
       if (pending.remainingPages.length) {
         await waitForRender();
+        if (!isCurrent()) return;
         await analyzeAgentRef.current?.('all', pending);
       } else {
         setAgentContinuation(null);
         setWorking(true);
         setAgentStatus('running');
         await finalizeResumedDocument(t("人の判断を記録しました。"));
-        setWorking(false);
+        if (isCurrent()) setWorking(false);
       }
       return;
     }
@@ -3444,9 +3498,11 @@ function App() {
         ...(documentData?.sourceHash ? { sourceHash: documentData.sourceHash } : {}),
         settings: { ...settings, apiKey },
       }, settings.apiServerUrl, (toolEvent) => {
+        if (!isCurrent()) return;
         syncViewerToToolEvent(toolEvent);
         addAgentActivity(toolEvent.phase, `${toolEvent.toolName} → ${toolEvent.detail}`, toolEvent.status, toolEvent.pageNumber);
       });
+      if (!isCurrent()) return;
       if (!ok) throw new Error(result.error ?? t("Agent Runを再開できませんでした。"));
       if (result.validator && typeof result.validator === 'object' && !Array.isArray(result.validator)) {
         lastInRunValidatorRef.current = result.validator as InRunValidatorResult;
@@ -3486,7 +3542,8 @@ function App() {
       if (documentData?.documentId) rememberPreparedExports(result.exports, documentData.documentId);
       mergeAnnotationOperations(result.annotationOperations);
       if (documentData?.fileType.toLowerCase() === 'xlsx') {
-        try { await refreshWorkbookSummary(documentData.documentId); } catch { /* Keep the live Agent result if the workbook session expired. */ }
+        try { await refreshWorkbookSummary(documentData.documentId, isCurrent); } catch { /* Keep the live Agent result if the workbook session expired. */ }
+        if (!isCurrent()) return;
       }
       const returnedCandidates = (Array.isArray(result.annotations) ? result.annotations : []) as AnnotationCandidate[];
       const autoAccepted = returnedCandidates.filter((candidate) => candidate.reviewedByHuman || (!candidate.requiresReview && (candidate.reviewPriority !== 'high' || pending.mode === 'autopilot')));
@@ -3522,6 +3579,7 @@ function App() {
         if (documentData?.fileType.toLowerCase() !== 'xlsx') goToPage(blockedPage);
         addAgentActivity('Asking', 'Agent paused again for another human approval in the same Run.', 'waiting', blockedPage);
         await waitForRender();
+        if (!isCurrent()) return;
         if (documentData) saveCurrentDocumentWorkspace(documentData.fileName);
         setSaved(true);
         finishRunHistory('waiting', 'Agent Run is paused for another human approval.');
@@ -3534,6 +3592,7 @@ function App() {
         if (documentData?.fileType.toLowerCase() !== 'xlsx') goToPage(blockedPage);
         addAgentActivity('Asking', `${needsReview.length} additional region${needsReview.length === 1 ? '' : 's'} need review before continuing.`, 'waiting', blockedPage);
         await waitForRender();
+        if (!isCurrent()) return;
         if (documentData) saveCurrentDocumentWorkspace(documentData.fileName);
         setSaved(true);
         finishRunHistory('waiting', `${needsReview.length} additional candidates are waiting for review.`);
@@ -3547,26 +3606,30 @@ function App() {
         setAgentStatus('running');
         addAgentActivity('Continuing', `The same Agent Run resumed with the human decision; continuing at page ${remainingPages[0]}.`, 'complete', blockedPage);
         await waitForRender();
+        if (!isCurrent()) return;
         await analyzeAgentRef.current?.('all', nextContinuation);
       } else {
         setAgentContinuation(null);
         setAgentStatus('running');
         addAgentActivity('Continuing', 'The Agent Run resumed with the human decision and finished; there are no remaining pages.', 'complete', blockedPage);
         await waitForRender();
+        if (!isCurrent()) return;
         await finalizeResumedDocument(t("Agent Runを再開しました。"));
       }
     } catch (error) {
+      if (!isCurrent()) return;
       const detail = error instanceof Error ? error.message : 'Agent Run could not be resumed.';
       setAgentContinuation(null);
       setAgentStatus('error');
       addAgentActivity('Reviewing', detail, 'error', pending.blockedPage);
       setMessage(detail);
       await waitForRender();
+      if (!isCurrent()) return;
       if (documentData) saveCurrentDocumentWorkspace(documentData.fileName);
       setSaved(true);
       finishRunHistory('error', detail);
     } finally {
-      setWorking(false);
+      if (isCurrent()) setWorking(false);
     }
   };
 
