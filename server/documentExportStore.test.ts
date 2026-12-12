@@ -28,3 +28,40 @@ test('stores download-ready exports encrypted and returns only bounded metadata 
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test('downloading at the export limit does not evict an unexpired export', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'annotation-studio-export-limit-'));
+  try {
+    const store = createDocumentExportStore(createPrivateRecordStore(directory));
+    const baseTime = Date.now();
+    let nextTime = baseTime;
+    t.mock.method(Date, 'now', () => nextTime);
+    const buffer = Buffer.from('Confirmed annotations.');
+    const result = {
+      format: 'annotations-json' as const, fileName: 'notes.json', contentType: 'application/json',
+      buffer, annotationsExported: 1, skipped: [],
+    };
+    const oldest = await store.put('doc-1', 'source.pdf', result);
+    for (let ordinal = 1; ordinal < 32; ordinal++) {
+      nextTime = baseTime + ordinal;
+      await store.put('doc-1', 'source.pdf', result);
+    }
+
+    // The download handler prunes before looking up the selected export.
+    await store.prune();
+    assert.deepEqual((await store.get(oldest.id))?.buffer, buffer);
+
+    // A new write still evicts the oldest entry to reserve its slot.
+    nextTime++;
+    const newest = await store.put('doc-1', 'source.pdf', result);
+    assert.equal(await store.get(oldest.id), null);
+    assert.deepEqual((await store.get(newest.id))?.buffer, buffer);
+
+    // Read-time maintenance still removes expired entries.
+    nextTime = newest.expiresAt;
+    await store.prune();
+    assert.equal(await store.get(newest.id), null);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
