@@ -28,11 +28,13 @@ function literal(text: string) {
     .replace(/([\\`*_{}\[\]()#+.!|~-])/g, '\\$1');
 }
 
-export function excerptsMarkdown(fileName: string, annotations: Annotation[]) {
+export function excerptsMarkdown(fileName: string, annotations: Annotation[], sourceHash?: string) {
   const rows = extractableAnnotations(annotations);
-  return [`# ${literal(fileName)} — 抽出ノート`, '', `${rows.length} 件の確定注釈。原文が記録されていない範囲は画像を参照してください。`, '',
+  return [`# ${literal(fileName)} — 抽出ノート`, '', `${rows.length} 件の書き出し対象注釈。\`auto\` は人が確認していません。抜粋は記録された内容で、照合は元文書を参照してください。`, '',
+    `Source hash: ${sourceHash ? literal(sourceHash.replace(/[\r\n]+/g, ' ')) : 'unknown'}`, '',
     ...rows.flatMap((item, i) => [
       `## ${i + 1}. ${literal(item.label || 'ラベルなし')} · P.${item.pageNumber}`, '',
+      `Annotation source: ${item.source} · Review status: ${annotationReviewStatus(item)}`, '',
       ...(item.excerpt ? item.excerpt.split(/\r?\n/).map((line) => `> ${literal(line)}`) : ['原文テキストの記録なし']), '',
       ...(item.note ? [literal(item.note), ''] : []),
       ...(item.reason ? [`判断理由: ${literal(item.reason)}`, ''] : []),
@@ -86,7 +88,7 @@ export async function createExtractionArchive(args: {
     manifest.push({ ...annotation, image: path });
     args.onProgress(index + 1, annotations.length);
   }
-  zip.file('notes.md', excerptsMarkdown(args.document.fileName, annotations));
+  zip.file('notes.md', excerptsMarkdown(args.document.fileName, annotations, args.document.sourceHash));
   zip.file('manifest.json', JSON.stringify({ schemaVersion: 1, document: { fileName: args.document.fileName, sourceHash: args.document.sourceHash, pageCount: args.document.pageCount }, annotations: manifest }, null, 2));
   return zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 3 } });
 }
