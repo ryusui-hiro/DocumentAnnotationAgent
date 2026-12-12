@@ -42,3 +42,17 @@ test('reopening even the same object does not revive a prior run or a stale rend
   assert.equal(scope.open(a), false);
   assert.equal(fresh(), true);
 });
+
+test('a newer analysis in the same document owns the continuation and cleanup', () => {
+  const scope = createDocumentRunScope<{ id: string }>();
+  const active = { id: 'A' };
+  scope.open(active);
+  const first = scope.begin(active);
+  assert.equal(first(), true);
+  const wrong = scope.begin({ id: 'B' });
+  assert.equal(wrong(), false);
+  assert.equal(first(), true, 'a call from a stale document does not cancel the current run');
+  const next = scope.begin(active);
+  assert.equal(first(), false);
+  assert.equal(next(), true);
+});

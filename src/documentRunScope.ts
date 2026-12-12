@@ -2,6 +2,10 @@
 export function createDocumentRunScope<T extends object>() {
   let current: T | null = null;
   let generation = 0;
+  const capture = (document: T | null) => {
+    const started = generation;
+    return () => document !== null && current === document && generation === started;
+  };
   return {
     open(document: T) {
       if (current === document) return false;
@@ -10,9 +14,10 @@ export function createDocumentRunScope<T extends object>() {
       return true;
     },
     invalidate() { generation += 1; },
-    capture(document: T | null) {
-      const started = generation;
-      return () => document !== null && current === document && generation === started;
+    capture,
+    begin(document: T | null) {
+      if (document !== null && current === document) generation += 1;
+      return capture(document);
     },
   };
 }
