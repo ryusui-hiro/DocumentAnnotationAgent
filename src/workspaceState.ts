@@ -65,3 +65,13 @@ export function writeWorkspaceState(storage: WorkspaceStateStorage, fileName: st
   storage.setItem(versionKey, serialized);
   storage.setItem(baseKey, JSON.stringify({ version: 4, sourceHash, workspaceKey: versionKey }));
 }
+
+/** Treat a workspace as saved only after the entire write (including the latest-version pointer). */
+export function attemptWorkspaceSave(write: () => void): boolean {
+  try {
+    write();
+    return true;
+  } catch {
+    return false;
+  }
+}
