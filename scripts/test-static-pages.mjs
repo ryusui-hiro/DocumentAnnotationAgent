@@ -184,7 +184,8 @@ async function browserFlow(page) {
     await download('JSON', 'completed.json');
     const geometry = await page.evaluate(() => ({ innerWidth, width: document.documentElement.clientWidth, scrollWidth: document.documentElement.scrollWidth, root: document.querySelector('#root').getBoundingClientRect().width, shell: document.querySelector('.ocr-shell').getBoundingClientRect().width }));
     check(geometry.width === 1440 && geometry.scrollWidth <= 1440 && Math.abs(geometry.root - 1440) <= 1 && Math.abs(geometry.shell - 1440) <= 1, `the app must fill the viewport without overflow: ${JSON.stringify(geometry)}`);
-    await page.locator('.ocr-label-rules > summary').click();
+    check(await page.locator('.ocr-label-rules').count() === 0, 'the instruction should collapse once AI results arrive so the review list keeps the space');
+    check((await page.locator('.ocr-instruction-summary').innerText()).includes('Required label'), 'the collapsed instruction must still show what was run');
     await page.screenshot({ path: `${config.evidence}/completed-1440x900.png` });
     const storage = await page.evaluate(() => ({ local: Object.entries(localStorage), session: Object.entries(sessionStorage) }));
     check(!JSON.stringify(storage).includes(config.key), 'the user API key must not be persisted');
