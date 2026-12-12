@@ -18,9 +18,28 @@ test('crop covers fractional edge pixels, clamps to page, and rejects empty or n
 test('archive labels cannot create paths and excerpt Markdown cannot inject HTML or remote images', () => {
   assert.equal(safeExtractionName('../../重要:表?'), '-..-重要-表-');
   const note = excerptsMarkdown('元文書.pdf', [mark({ excerpt: '<img src=x>\n![tracking](https://example.test)', note: '確認済み' }), mark({ requiresReview: true, source: 'ai', note: 'pending secret' })]);
-  assert.match(note, /1 件の確定注釈/);
+  assert.match(note, /1 件の書き出し対象注釈/);
   assert.match(note, /&lt;img src=x&gt;/);
   assert.ok(note.includes('\\!\\[tracking\\]'));
   assert.ok(!note.includes('pending secret'));
   assert.match(note, /確認済み/);
+});
+
+test('Markdown distinguishes automatic AI and human review and identifies same-name document revisions', () => {
+  const marks = [
+    mark({ source: 'ai', label: '点検記録', excerpt: 'Axis B inspection log' }),
+    mark({ source: 'ai', reviewedByHuman: true, pageNumber: 2, label: '検査票' }),
+    mark({ source: 'manual', reviewOutcome: 'corrected', pageNumber: 3 }),
+    mark({ source: 'demo', pageNumber: 4 }),
+    mark({ source: 'ai', requiresReview: true, label: '未確定' }),
+  ];
+  const note = excerptsMarkdown('inspection.pdf', marks, 'a'.repeat(64));
+  assert.match(note, /Source hash: a{64}/);
+  assert.ok(note.includes('点検記録 · P.1\n\nAnnotation source: ai · Review status: auto'));
+  assert.ok(note.includes('検査票 · P.2\n\nAnnotation source: ai · Review status: approved'));
+  assert.match(note, /Annotation source: manual · Review status: corrected/);
+  assert.match(note, /Annotation source: demo · Review status: auto/);
+  assert.doesNotMatch(note, /未確定/);
+  assert.match(excerptsMarkdown('inspection.pdf', marks, 'b'.repeat(64)), /Source hash: b{64}/);
+  assert.match(excerptsMarkdown('inspection.pdf', marks), /Source hash: unknown/);
 });
