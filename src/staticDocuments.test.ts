@@ -65,9 +65,78 @@ test('Excel browser import retains cell addresses, rich/shared strings and formu
   assert.match(content, /入力シート/);
 });
 
+function importRows(rows: string, tail = '') {
+  const zip = workbookFixture();
+  zip.file('xl/worksheets/sheet1.xml', '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+    + '<sheetData>' + rows + '</sheetData>' + tail + '</worksheet>');
+  return importZip(zip, 'rows.xlsx');
+}
+
+test('omitted row and cell references give the same browser preview as explicit addresses', async () => {
+  const explicit = '<row r="1"><c r="A1"><v>42</v></c><c r="B1"><v>84</v></c></row>'
+    + '<row r="2"><c r="A2"><v>126</v></c><c r="B2"><v>168</v></c></row>';
+  const control = await importRows(explicit);
+  for (const omitted of [/ r="\d+"/g, / r="[AB]\d+"/g, / r="[^"]+"/g]) {
+    const inferred = await importRows(explicit.replace(omitted, ''));
+    assert.deepEqual(inferred.svgs, control.svgs);
+    assert.deepEqual(inferred.document.warnings, control.document.warnings);
+    assert.notEqual(inferred.document.sourceHash, control.document.sourceHash);
+  }
+  for (const cell of ['A1: 42', 'B1: 84', 'A2: 126', 'B2: 168']) assert.ok(control.svgs[0].includes(cell));
+});
+
+test('mixed Excel references advance over blank cells and rows, not over gaps or extension metadata', async () => {
+  const result = await importRows(
+    '<row r="4" spans="3:27"><c r="C4" t="s"><v>0</v></c><c/><c t="inlineStr"><is><t>Next</t></is></c></row>'
+    + '<row/><row><c t="b"><v>1</v></c><c r="Z6"/><c><f>2+3</f><v>5</v></c></row>'
+    + '<row r="6"><c r="AZ6"><v>8</v></c><c><v>9</v></c></row>',
+    '<mergeCells count="1"><mergeCell ref="C4:D4"/></mergeCells>'
+    + '<extLst><ext uri="test"><foreign:row xmlns:foreign="urn:foreign"><foreign:c><foreign:v>Ignored</foreign:v></foreign:c></foreign:row></ext></extLst>',
+  );
+  const values = Array.from(result.svgs[0].matchAll(/>([A-Z]+\d+: [^<]+)<\/text>/g), match => match[1]);
+  assert.deepEqual(values, ['C4: Customer name', 'E4: Next', 'A6: TRUE', 'AA6: 5', 'AZ6: 8', 'BA6: 9']);
+  assert.doesNotMatch(result.svgs[0], /Ignored/);
+});
+
+test('inference resets for each sheet and stays sparse at the last Excel row and column', async () => {
+  const zip = workbookFixture();
+  zip.file('xl/workbook.xml', '<workbook xmlns="urn:x" xmlns:r="' + R + '"><sheets><sheet name="End" r:id="first"/><sheet name="Start" r:id="second"/></sheets></workbook>');
+  zip.file('xl/_rels/workbook.xml.rels', relationships('<Relationship Id="first" Target="worksheets/sheet1.xml"/><Relationship Id="second" Target="worksheets/sheet2.xml"/>'));
+  zip.file('xl/worksheets/sheet1.xml', '<worksheet xmlns="urn:x"><dimension ref="A1:XFD1048576"/><sheetData><row r="1048575"/><row><c r="XFC1048576"/><c><v>42</v></c></row></sheetData></worksheet>');
+  zip.file('xl/worksheets/sheet2.xml', '<x:worksheet xmlns:x="urn:x"><x:sheetData><x:row><x:c><x:v>84</x:v></x:c></x:row></x:sheetData></x:worksheet>');
+  const result = await importZip(zip, 'two.xlsx');
+  assert.equal(result.svgs.length, 2);
+  assert.match(result.svgs[0], /XFD1048576: 42/);
+  assert.match(result.svgs[1], /A1: 84/);
+});
+
+test('malformed, conflicting and out-of-grid references fail rather than being silently reassigned', async () => {
+  for (const rows of ['<row r=""/>', '<row r="0"/>', '<row r="1.5"/>', '<row r="1e2"/>', '<row r="1048577"/>',
+    '<row r="1048576"/><row/>', '<row r="3"/><row r="2"/>']) {
+    await assert.rejects(importRows(rows), /invalid row index/, rows);
+  }
+  for (const cells of ['<c r=""/>', '<c r="$A$1"/>', '<c r="A0"/>', '<c r="A2"/>', '<c r="XFE1"/>',
+    '<c r="XFD1"/><c/>', '<c/><c r="A1"/>', '<c r="D1"/><c r="B1"/>', '<c/></row><row r="1"><c/>']) {
+    await assert.rejects(importRows('<row>' + cells + '</row>'), /invalid cell address/, cells);
+  }
+  await assert.rejects(importRows('<row r="4"><c r="C5"><v>8</v></c></row>'), /invalid cell address/);
+  await assert.rejects(importRows('<row>' + '<c/>'.repeat(15_000) + '</row><row>' + '<c/>'.repeat(15_001) + '</row>'), /too many populated cells/);
+});
+
+test('chart sheets stay empty and malformed worksheet tables are not silently combined', async () => {
+  const zip = workbookFixture();
+  zip.file('xl/worksheets/sheet1.xml', '<chartsheet xmlns="urn:x"><sheetViews/></chartsheet>');
+  const chart = await importZip(zip, 'chart.xlsx');
+  assert.match(chart.svgs[0], /No body text/);
+  for (const children of ['<c r="A1"><v>12</v></c>', '<sheetData/><sheetData/>']) {
+    zip.file('xl/worksheets/sheet1.xml', '<worksheet xmlns="urn:x">' + children + '</worksheet>');
+    await assert.rejects(importZip(zip, 'malformed.xlsx'), /invalid worksheet cell table/);
+  }
+});
+
 test('Office imports reject malformed references, XML entities and oversized XML parts', async () => {
   const workbook = workbookFixture();
-  workbook.file('xl/worksheets/sheet1.xml', '<worksheet xmlns="urn:x"><c r="A1" t="s"><v>99</v></c></worksheet>');
+  workbook.file('xl/worksheets/sheet1.xml', '<worksheet xmlns="urn:x"><sheetData><row r="1"><c r="A1" t="s"><v>99</v></c></row></sheetData></worksheet>');
   await assert.rejects(importZip(workbook, 'bad.xlsx'), /shared-string reference/);
   const word = new JSZip();
   word.file('word/document.xml', '<!DOCTYPE test [<!ENTITY e SYSTEM "https://example.invalid/secret">]><document>&e;</document>');
