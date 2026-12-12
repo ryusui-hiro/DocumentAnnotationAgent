@@ -57,7 +57,7 @@ import { excelColumnLetters, parseExcelCellAddress, spreadsheetChangeAtCell, wor
 import { mergePreparedDocumentExports, restorePreparedDocumentExports } from './preparedExports';
 import { createHumanDecisionRecord, readHumanDecisionRecords, recordHumanDecision, type HumanDecisionScope } from './humanDecisionScope';
 import { enumerateDesktopWorkspace, isSupportedWorkspaceFile, loadWorkspaceProject, maxWorkspaceDocuments, nativeWorkspaceDirectoryName, readNativeWorkspaceDocument, saveWorkspaceProject } from './workspace';
-import { readWorkspaceState, writeWorkspaceState } from './workspaceState';
+import { attemptWorkspaceSave, readWorkspaceState, writeWorkspaceState } from './workspaceState';
 import { terminationContractDemoAnnotations, terminationContractDemoCandidate, terminationContractDemoFileName, terminationContractDemoGuidelines, terminationContractDemoPrompt } from './terminationContractDemo';
 import { productHuntDemoChurnFileName, productHuntDemoChurnGuidelines, productHuntDemoChurnPrompt, productHuntDemoContractFileName, productHuntDemoContractGuidelines, productHuntDemoContractPrompt, productHuntDemoFeedbackFileName, productHuntDemoFeedbackGuidelines, productHuntDemoFeedbackPrompt } from './productHuntDemo';
 import {
@@ -647,6 +647,7 @@ function App() {
   const [message, setMessage] = useState('');
   const [showGuide, setShowGuide] = useState(false);
   const [saved, setSaved] = useState(true);
+  const [workspaceSaveFailed, setWorkspaceSaveFailed] = useState(false);
   const [dragStart, setDragStart] = useState<Point | null>(null);
   const [draft, setDraft] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
   const [zoom, setZoom] = useState(100);
@@ -811,7 +812,7 @@ function App() {
 
   const saveCurrentDocumentWorkspace = (fileName: string) => {
     const state = documentWorkspaceStateRef.current;
-    try {
+    return attemptWorkspaceSave(() => {
       const sourceHash = state.sourceHash || undefined;
       writeWorkspaceState(window.localStorage, fileName, sourceHash, {
         version: 4,
@@ -825,13 +826,20 @@ function App() {
         continuation: state.continuation,
         task: state.task,
       });
-    } catch { /* The current analysis remains available in memory. */ }
+    });
+  };
+
+  const saveActiveDocumentWorkspace = (fileName: string) => {
+    const persisted = saveCurrentDocumentWorkspace(fileName);
+    setSaved(persisted);
+    setWorkspaceSaveFailed(!persisted);
+    return persisted;
   };
 
   const autoSaveDocumentWorkspace = (fileName: string) => {
+    const documentId = documentWorkspaceStateRef.current.documentId;
     window.requestAnimationFrame(() => {
-      saveCurrentDocumentWorkspace(fileName);
-      setSaved(true);
+      if (documentWorkspaceStateRef.current.documentId === documentId) saveActiveDocumentWorkspace(fileName);
     });
   };
 
@@ -1019,6 +1027,7 @@ function App() {
       setTaskPlan(restoredTaskPlan);
     }
     setSaved(true);
+    setWorkspaceSaveFailed(false);
     return { sourceChanged, continuationInvalid, foundWorkspace: Boolean(raw) || sourceChanged, workbookRestoreError };
   };
 
@@ -3304,8 +3313,7 @@ function App() {
         activeAgentRunRef.current = null;
       }
       await waitForRender();
-      saveCurrentDocumentWorkspace(documentData.fileName);
-      setSaved(true);
+      saveActiveDocumentWorkspace(documentData.fileName);
       return { status: finalStatus === 'error' ? 'error' : finalStatus === 'waiting' ? 'waiting' : 'complete', completedPages: invocationCompletedPages, totalPages: runTotalPages };
     } catch (error) {
       setAgentStatus('error');
@@ -3317,7 +3325,7 @@ function App() {
         activeAgentRunRef.current = null;
       }
       await waitForRender();
-      saveCurrentDocumentWorkspace(documentData.fileName);
+      saveActiveDocumentWorkspace(documentData.fileName);
       return { status: 'error', completedPages, totalPages: runTotalPages };
     } finally {
       setWorking(false);
@@ -3413,8 +3421,7 @@ function App() {
       addAgentActivity(outcome.status === 'complete' ? 'Continuing' : 'Asking', outcome.status === 'complete' ? 'The resumed document run completed.' : outcome.coverageStillNeedsReview ? 'The resumed run still has page coverage that needs review.' : 'The resumed run still has human review items.', outcome.status === 'complete' ? 'complete' : 'waiting');
       setMessage(finalSummary);
       await waitForRender();
-      if (documentData) saveCurrentDocumentWorkspace(documentData.fileName);
-      setSaved(true);
+      if (documentData) saveActiveDocumentWorkspace(documentData.fileName);
       finishRunHistory(outcome.status, finalSummary);
       setAgentStatus(outcome.status);
       return outcome;
@@ -3522,8 +3529,7 @@ function App() {
         if (documentData?.fileType.toLowerCase() !== 'xlsx') goToPage(blockedPage);
         addAgentActivity('Asking', 'Agent paused again for another human approval in the same Run.', 'waiting', blockedPage);
         await waitForRender();
-        if (documentData) saveCurrentDocumentWorkspace(documentData.fileName);
-        setSaved(true);
+        if (documentData) saveActiveDocumentWorkspace(documentData.fileName);
         finishRunHistory('waiting', 'Agent Run is paused for another human approval.');
         return;
       }
@@ -3534,8 +3540,7 @@ function App() {
         if (documentData?.fileType.toLowerCase() !== 'xlsx') goToPage(blockedPage);
         addAgentActivity('Asking', `${needsReview.length} additional region${needsReview.length === 1 ? '' : 's'} need review before continuing.`, 'waiting', blockedPage);
         await waitForRender();
-        if (documentData) saveCurrentDocumentWorkspace(documentData.fileName);
-        setSaved(true);
+        if (documentData) saveActiveDocumentWorkspace(documentData.fileName);
         finishRunHistory('waiting', `${needsReview.length} additional candidates are waiting for review.`);
         return;
       }
@@ -3562,8 +3567,7 @@ function App() {
       addAgentActivity('Reviewing', detail, 'error', pending.blockedPage);
       setMessage(detail);
       await waitForRender();
-      if (documentData) saveCurrentDocumentWorkspace(documentData.fileName);
-      setSaved(true);
+      if (documentData) saveActiveDocumentWorkspace(documentData.fileName);
       finishRunHistory('error', detail);
     } finally {
       setWorking(false);
@@ -3586,9 +3590,8 @@ function App() {
 
   const saveAnnotations = () => {
     if (!documentData) return;
-    saveCurrentDocumentWorkspace(documentData.fileName);
+    if (!saveActiveDocumentWorkspace(documentData.fileName)) return;
     addAgentActivity('Continuing', t("注釈、レビュー、タスク指示をローカルに保存しました。"));
-    setSaved(true);
     setMessage(t("注釈、確認状態、タスク指示をこのブラウザーに保存しました。"));
   };
 
@@ -4881,6 +4884,7 @@ function App() {
         </aside>
       </div>
 
+      {workspaceSaveFailed && documentData && <div className="toast" role="alert" style={message ? { bottom: '5rem' } : undefined}><ShieldAlert size={15} /><span>{t("ブラウザーに保存できませんでした。再読み込みの前にJSONを保存してください。")}</span><button type="button" onClick={exportJson}>{t("JSON")}</button></div>}
       {message && <div className="toast" role="status"><Check size={15} /><span>{message}</span><button type="button" aria-label={t("閉じる")} onClick={() => setMessage('')}><X size={14} /></button></div>}
 
       {showGuide && (
