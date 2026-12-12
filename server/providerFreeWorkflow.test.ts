@@ -83,7 +83,7 @@ test('provider-free Agent opens its bound document, pauses for review, resumes t
   assert.equal(schema?.format?.strict, true);
 
   const documentId = 'provider-free-bound-document';
-  const sourceHash = 'provider-free-source-hash';
+  const sourceHash = 'a'.repeat(64);
   const report = {
     sourceFormat: 'PDF',
     pageCount: 1,
@@ -264,10 +264,12 @@ test('provider-free Agent opens its bound document, pauses for review, resumes t
 
   const prepared = resumed.exports[0]!;
   assert.equal(prepared.documentId, documentId);
+  assert.equal(prepared.sourceHash, sourceHash);
   assert.equal(prepared.format, 'annotations-json');
   const artifact = await isolatedExportStore.get(prepared.id);
   assert.ok(artifact, 'the prepared export is retrievable from the isolated encrypted store');
   assert.equal(artifact.descriptor.documentId, documentId);
+  assert.equal(artifact.descriptor.sourceHash, sourceHash);
   assert.equal(artifact.descriptor.fileName, 'demo-specification-annotations.json');
   assert.equal(artifact.contentType, 'application/json');
   const payload = JSON.parse(artifact.buffer.toString('utf8')) as { documentAnnotations: DocumentAnnotationRecord[] };
