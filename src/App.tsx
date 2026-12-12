@@ -3773,7 +3773,7 @@ function App() {
 
   const exportExcerptNotes = () => {
     if (!documentData) return;
-    const text = excerptsMarkdown(documentData.fileName, annotations);
+    const text = excerptsMarkdown(documentData.fileName, annotations, documentData.sourceHash);
     downloadBlob(new Blob([text], { type: 'text/markdown;charset=utf-8' }), `${safeExtractionName(documentData.fileName.replace(/\.[^.]+$/, ''))}-notes.md`);
     setMessage(t("原文の抜粋と注釈をMarkdownで保存しました。"));
   };
