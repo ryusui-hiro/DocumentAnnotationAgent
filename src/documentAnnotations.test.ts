@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { normalizeDocumentAnnotationRecords, readStoredDocumentAnnotationRecords, resolveCandidateReview, restoreDocumentAnnotationRecords, spreadsheetChangeStatusLabel } from './documentAnnotations';
+import { mergeAgentAnnotationResults, normalizeDocumentAnnotationRecords, readStoredDocumentAnnotationRecords, reconcileRejectedAnnotationTargets, resolveCandidateReview, restoreDocumentAnnotationRecords, spreadsheetChangeStatusLabel } from './documentAnnotations';
 
 test('normalizes visual and spreadsheet annotations into a shared target and review schema', () => {
   const records = normalizeDocumentAnnotationRecords({
@@ -257,4 +257,64 @@ test('does not rebind annotations from a different source-file version', () => {
   });
   const raw = JSON.stringify({ version: 4, sourceHash: 'a'.repeat(64), documentAnnotations: oldVersion });
   assert.deepEqual(readStoredDocumentAnnotationRecords(raw, 'new-session', 'PDF', 'b'.repeat(64)), []);
+});
+
+test('initial and resumed agent results cannot replace a human decision or reuse a workbook ID', () => {
+  const ai = { pageNumber: 1, x: 0.1, y: 0.2, width: 0.3, height: 0.1, label: 'AI proposal', note: '', color: '#178b87', source: 'ai' as const };
+  const manual = { ...ai, id: 'manual', source: 'manual' as const, note: 'Human note' };
+  const approved = { ...ai, id: 'approved', reviewOutcome: 'approved' as const, note: 'Human approved' };
+  const corrected = { ...ai, id: 'corrected', reviewedByHuman: true, reviewOutcome: 'corrected' as const, note: 'Human correction' };
+  const rejected = { ...ai, id: 'rejected', requiresReview: true };
+  const pending = { ...ai, id: 'pending', requiresReview: true };
+  const stale = { ...ai, id: 'stale', requiresReview: true };
+  const workbook = { id: 'workbook', operation: 'write_cell' as const, sheetName: 'Sheet1', range: 'A1', values: [['KEEP']], reason: '', requiresReview: false };
+  const current = { annotations: [manual, approved, corrected], candidates: [pending, stale], rejectedCandidates: [rejected], spreadsheetChanges: [workbook] };
+
+  for (const scope of [new Set([1]), undefined]) {
+    const incoming = [manual, approved, corrected, rejected, workbook].map(({ id }) => ({ ...ai, id }));
+    const merged = mergeAgentAnnotationResults(current, [...incoming, { ...ai, id: 'pending', x: 0.6 }], [...incoming, { ...ai, id: 'new', x: 0.6, requiresReview: true }], scope);
+    assert.deepEqual(merged.annotations, [manual, approved, corrected, { ...ai, id: 'pending', x: 0.6, requiresReview: false }]);
+    assert.deepEqual(merged.rejectedCandidates, [rejected]);
+    assert.deepEqual(merged.spreadsheetChanges, [workbook]);
+    assert.deepEqual(merged.candidates.map(({ id }) => id), scope ? ['new'] : ['stale', 'new']);
+    const records = normalizeDocumentAnnotationRecords({ ...merged, documentId: 'test', fileType: 'PDF' });
+    assert.deepEqual(records.filter(({ id }) => ['manual', 'approved', 'corrected', 'rejected'].includes(id)).map(({ status }) => status),
+      ['approved', 'approved', 'corrected', 'rejected']);
+  }
+});
+
+test('a rejected finding suppresses only a verified repeat, not a blank-note label elsewhere', () => {
+  const rejection = { id: 'old', pageNumber: 1, x: 0.1, y: 0.2, width: 0.2, height: 0.1, label: 'Pressure', note: '', excerpt: '80 kPa', requiresReview: true, color: '#178b87', source: 'ai' as const };
+  const replay = { ...rejection, id: 're-emitted', requiresReview: false };
+  const samePage = { ...replay, id: 'same-page', x: 0.6, excerpt: '110 kPa' };
+  const otherPage = { ...replay, id: 'other-page', pageNumber: 2, excerpt: '110 kPa' };
+  const ambiguous = { ...replay, id: 'ambiguous', excerpt: '', reviewedByHuman: true };
+  const moved = { ...replay, id: 'moved', x: 0.12 };
+  const noEvidence = { ...rejection, excerpt: '' };
+  assert.deepEqual(reconcileRejectedAnnotationTargets([replay, samePage, otherPage, ambiguous, moved], [rejection]), [
+    samePage, otherPage,
+    { ...ambiguous, reviewedByHuman: false, requiresReview: true, reviewOutcome: undefined },
+    { ...moved, reviewedByHuman: false, requiresReview: true, reviewOutcome: undefined },
+  ]);
+  assert.equal(reconcileRejectedAnnotationTargets([ambiguous], [noEvidence])[0]?.requiresReview, true);
+  // Recheck the current state inside the save: a human rejection may have
+  // arrived after the scan chose its automatic results.
+  const current = { annotations: [], candidates: [], rejectedCandidates: [rejection], spreadsheetChanges: [] };
+  for (const scope of [new Set([1, 2]), undefined]) {
+    const next = mergeAgentAnnotationResults(current, [replay, samePage, otherPage, ambiguous], [], scope);
+    assert.deepEqual(next.annotations.map(({ id }) => id), ['same-page', 'other-page']);
+    assert.deepEqual(next.candidates.map(({ id }) => id), ['ambiguous']);
+    assert.deepEqual(next.rejectedCandidates, [rejection]);
+  }
+});
+
+test('matching text at a different anchor cannot inherit a rejection', () => {
+  const decision = {
+    id: 'human', source: 'ai' as const, pageNumber: 1, x: 0.1, y: 0.1, width: 0.5, height: 0.5,
+    label: 'Pressure', note: '', color: '#178b87', excerpt: '80 kPa',
+    textAnchor: { quote: { exact: '80 kPa', prefix: '', suffix: '' }, position: { start: 10, end: 16, unit: 'normalized-page-text' as const } },
+  };
+  const repeated = { ...decision, id: 'ai', textAnchor: { ...decision.textAnchor, position: { ...decision.textAnchor.position, start: 55, end: 61 } } };
+  assert.deepEqual(reconcileRejectedAnnotationTargets([{ ...decision, id: 'new-exact' }], [decision]), []);
+  assert.equal(reconcileRejectedAnnotationTargets([repeated], [decision])[0]?.requiresReview, true);
 });
