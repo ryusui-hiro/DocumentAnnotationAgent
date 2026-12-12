@@ -503,7 +503,8 @@ export class PagedDocumentAdapter implements DocumentAdapter {
             });
             page!.drawRectangle({ x: tag.x, y: tag.y, width: tag.width, height: tag.height, color });
             const markerPoint = toPdfPoint(tagX + 4, tagY + 10);
-            page!.drawText(String(index + 1), { x: markerPoint.x, y: markerPoint.y, size: 8, font, color: rgb(1, 1, 1), rotate: degrees(-rotation) });
+            // Text rotates counterclockwise in PDF coordinates, opposite the page display rotation.
+            page!.drawText(String(index + 1), { x: markerPoint.x, y: markerPoint.y, size: 8, font, color: rgb(1, 1, 1), rotate: degrees(rotation) });
           }
         });
         appendPdfTextComment(page!, {
