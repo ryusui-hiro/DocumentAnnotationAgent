@@ -99,8 +99,8 @@ function readNormalizedBox(value: unknown): NormalizedTextBox | null {
   const y = value.y as number;
   const width = value.width as number;
   const height = value.height as number;
-  if (x < 0 || y < 0 || width <= 0 || height <= 0 || x + width > 1.001 || y + height > 1.001) return null;
-  return { x, y, width: Math.min(width, 1 - x), height: Math.min(height, 1 - y) };
+  if (x < 0 || x >= 1 || y < 0 || y >= 1 || width <= 0 || height <= 0 || x + width > 1.001 || y + height > 1.001) return null;
+  return { x, y, width: x + width > 1 ? 1 - x : width, height: y + height > 1 ? 1 - y : height };
 }
 
 function readTextAnchor(value: unknown): TextAnchor | undefined {
@@ -151,14 +151,22 @@ export function restoreDocumentAnnotationRecords(value: unknown) {
         ? target.fragments.slice(0, 32).map(readNormalizedBox).filter((box): box is NormalizedTextBox => box !== null)
         : [];
       const textAnchor = readTextAnchor(target.textAnchor);
-      const x = boundedNumber(target.boundingBox.x, 0, 0, 0.98);
-      const y = boundedNumber(target.boundingBox.y, 0, 0, 0.98);
-      const width = Math.min(1 - x, boundedNumber(target.boundingBox.width, 0.02, 0.015, 1));
-      const height = Math.min(1 - y, boundedNumber(target.boundingBox.height, 0.02, 0.01, 1));
+      // Canonical coordinates are already page-normalized. Do not impose
+      // display-size minima or move a valid small mark away from an edge.
+      const boundingBox = readNormalizedBox(target.boundingBox) ?? (() => {
+        // Preserve the previous recovery of older/malformed workspace boxes.
+        const x = boundedNumber(target.boundingBox.x, 0, 0, 0.98);
+        const y = boundedNumber(target.boundingBox.y, 0, 0, 0.98);
+        return {
+          x, y,
+          width: Math.min(1 - x, boundedNumber(target.boundingBox.width, 0.02, 0.015, 1)),
+          height: Math.min(1 - y, boundedNumber(target.boundingBox.height, 0.02, 0.01, 1)),
+        };
+      })();
       const source = raw.source === 'demo' ? 'demo' : raw.source === 'manual' ? 'manual' : 'ai';
       const requiresReview = hasCanonicalStatus ? status === 'needs_review' : Boolean(raw.requiresReview);
       const annotation: AnnotationCandidate = {
-        id: raw.id.slice(0, 100), pageNumber, x, y, width, height,
+        id: raw.id.slice(0, 100), pageNumber, ...boundingBox,
         label: raw.label.slice(0, 60),
         note: typeof raw.note === 'string' ? raw.note.slice(0, 500) : typeof raw.explanation === 'string' ? raw.explanation.slice(0, 500) : '',
         color: typeof raw.color === 'string' ? raw.color.slice(0, 30) : source === 'manual' ? '#178b87' : '#278779',
