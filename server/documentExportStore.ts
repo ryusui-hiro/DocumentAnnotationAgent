@@ -45,7 +45,7 @@ export function createDocumentExportStore(store: typeof privateRecordStore = pri
   };
 
   return {
-    async put(documentId: string, sourceDocumentName: string, result: DocumentExportResult, snapshotSignature?: string): Promise<PreparedDocumentExport> {
+    async put(documentId: string, sourceDocumentName: string, result: DocumentExportResult, snapshotSignature?: string, sourceHash?: string): Promise<PreparedDocumentExport> {
       if (result.buffer.byteLength > maxArtifactBytes) throw Object.assign(new Error('Agent-prepared export exceeds the 64 MiB download limit. Use the direct export action instead.'), { status: 413 });
       const createdAt = Date.now();
       await prune(result.buffer.byteLength);
@@ -53,6 +53,7 @@ export function createDocumentExportStore(store: typeof privateRecordStore = pri
         id: `${createdAt}_${result.buffer.byteLength}_${randomUUID()}`,
         documentId,
         sourceDocumentName: sourceDocumentName.slice(0, 1000),
+        ...(sourceHash && /^[\da-f]{64}$/i.test(sourceHash) ? { sourceHash: sourceHash.toLowerCase() } : {}),
         fileName: result.fileName,
         format: result.format,
         ...(snapshotSignature ? { snapshotSignature } : {}),
@@ -82,6 +83,7 @@ export function createDocumentExportStore(store: typeof privateRecordStore = pri
           id: record.id,
           documentId: record.documentId,
           sourceDocumentName: record.sourceDocumentName,
+          ...(record.sourceHash ? { sourceHash: record.sourceHash } : {}),
           fileName: record.fileName,
           format: record.format,
           ...(record.snapshotSignature ? { snapshotSignature: record.snapshotSignature } : {}),

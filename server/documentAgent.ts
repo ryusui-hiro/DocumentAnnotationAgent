@@ -1743,7 +1743,7 @@ export async function runDocumentAgent(args: {
           recordToolActivity({ toolName: 'export_annotations', phase: 'Exporting', detail: 'No confirmed annotations were available for native export.', status: 'complete', pageNumber });
           return JSON.stringify({ prepared: false, reason: 'No confirmed annotations are available for a native export.' });
         }
-        const artifact = await agentExportStore.put(args.documentId, adapter.getStructure().fileName, result, snapshotSignature);
+        const artifact = await agentExportStore.put(args.documentId, adapter.getStructure().fileName, result, snapshotSignature, args.sourceHash);
         if (snapshotSignature) artifact.snapshotSignature = snapshotSignature;
         generatedExports.push(artifact);
         recordToolActivity({ toolName: 'export_annotations', phase: 'Exporting', detail: `Prepared ${artifact.fileName} with ${artifact.annotationsExported} record${artifact.annotationsExported === 1 ? '' : 's'}; ready for download.`, status: 'complete', pageNumber });
