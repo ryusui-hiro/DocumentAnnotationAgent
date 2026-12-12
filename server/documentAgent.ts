@@ -369,8 +369,12 @@ export async function restorePendingAgentRun(args: {
   return true;
 }
 
-function usageSummary(usage: { requests?: number; inputTokens?: number; outputTokens?: number; outputTokensDetails?: Array<Record<string, number>>; inputTokensDetails?: Array<Record<string, number>>; totalTokens?: number }): AgentTokenUsage {
-  const sumDetail = (rows: Array<Record<string, number>> | undefined, ...keys: string[]) => (rows ?? []).reduce((sum, row) => sum + keys.reduce((total, key) => total + Number(row[key] ?? 0), 0), 0);
+function usageSummary(usage: { requests?: number; inputTokens?: number; outputTokens?: number; outputTokensDetails?: Array<Record<string, unknown>>; inputTokensDetails?: Array<Record<string, unknown>>; totalTokens?: number }): AgentTokenUsage {
+  // The SDK types detail values as arbitrary JSON; count only numeric entries.
+  const sumDetail = (rows: Array<Record<string, unknown>> | undefined, ...keys: string[]) => (rows ?? []).reduce((sum, row) => sum + keys.reduce((total, key) => {
+    const value = row[key];
+    return total + (typeof value === 'number' && Number.isFinite(value) ? value : 0);
+  }, 0), 0);
   return {
     requests: Number(usage.requests ?? 0),
     inputTokens: Number(usage.inputTokens ?? 0),
