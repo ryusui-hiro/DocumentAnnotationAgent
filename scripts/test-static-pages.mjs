@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import JSZip from 'jszip';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { mkdtemp, mkdir, readFile, rm, writeFile, stat } from 'node:fs/promises';
@@ -143,6 +145,8 @@ async function browserFlow(page) {
     check(await page.locator('.ocr-result-origin').innerText() === 'Manual', 'manual annotation origin was not retained');
     await download('JSON', 'manual.json');
     await download('Annotated PDF', 'manual-annotated.pdf');
+    await download('Excerpts and notes (Markdown)', 'manual-notes.md');
+    await download('Confirmed PNG regions + notes (ZIP)', 'manual-extraction.zip');
 
     await open(config.image, 'static-image.png');
     check(await page.locator('.ocr-thumbnail').count() === 1, 'image import should produce one page');
@@ -228,6 +232,14 @@ try {
   assert.match(result, /"success"\s*:\s*true/, 'The browser flow did not complete.');
   await writeFile(join(evidenceDirectory, 'browser-result.txt'), result);
   const manual = JSON.parse(await readFile(join(evidenceDirectory, 'manual.json'), 'utf8'));
+  const note = await readFile(join(evidenceDirectory, 'manual-notes.md'), 'utf8');
+  const archive = await JSZip.loadAsync(await readFile(join(evidenceDirectory, 'manual-extraction.zip')));
+  const expectedSourceHash = createHash('sha256').update(await readFile(pdfPath)).digest('hex');
+  assert.ok(note.includes(`Source hash: ${expectedSourceHash}`), 'Markdown must identify the exact uploaded PDF revision.');
+  assert.match(note, /## Source page 1/);
+  assert.match(note, /Manual check/);
+  assert.match(note, /Annotation source: manual · Review status: (approved|corrected)/);
+  assert.equal(await archive.file('notes.md').async('string'), note, 'ZIP notes must carry the same evidence metadata.');
   const completed = JSON.parse(await readFile(join(evidenceDirectory, 'completed.json'), 'utf8'));
   assert.equal(manual.pages[0].blocks[0].label, 'Manual check');
   assert.equal(manual.pages[0].blocks[0].source, 'manual');
