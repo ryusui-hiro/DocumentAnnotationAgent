@@ -54,7 +54,7 @@ import { escapeCsvCell } from './csv';
 import { createExtractionArchive, cropAnnotationImage, excerptsMarkdown, extractableAnnotations, loadExtractionImage, safeExtractionName } from './extraction';
 import { buildValidatorSnapshotPayload, validatorSnapshotSignature as computeValidatorSnapshotSignature, type ValidatorSnapshotAnnotation } from './validatorSnapshotSignature';
 import { excelColumnLetters, parseExcelCellAddress, spreadsheetChangeAtCell, workbookColumnStartForCell, workbookColumnWindow } from './workbookPreview';
-import { mergePreparedDocumentExports, restorePreparedDocumentExports } from './preparedExports';
+import { mergePreparedDocumentExports, preparedExportsForSource, readCurrentPreparedExports } from './preparedExports';
 import { createHumanDecisionRecord, readHumanDecisionRecords, recordHumanDecision, type HumanDecisionScope } from './humanDecisionScope';
 import { enumerateDesktopWorkspace, isSupportedWorkspaceFile, loadWorkspaceProject, maxWorkspaceDocuments, nativeWorkspaceDirectoryName, readNativeWorkspaceDocument, saveWorkspaceProject } from './workspace';
 import { readWorkspaceState, writeWorkspaceState } from './workspaceState';
@@ -700,10 +700,10 @@ function App() {
   const setCandidates = (action: ArrayStateAction<AnnotationCandidate>) => updateDocumentAnnotationRecords((current) => ({ ...current, candidates: resolveArrayState(action, current.candidates) }));
   const setRejectedCandidates = (action: ArrayStateAction<AnnotationCandidate>) => updateDocumentAnnotationRecords((current) => ({ ...current, rejectedCandidates: resolveArrayState(action, current.rejectedCandidates) }));
   const setSpreadsheetChanges = (action: ArrayStateAction<SpreadsheetCellChange>) => updateDocumentAnnotationRecords((current) => ({ ...current, spreadsheetChanges: resolveArrayState(action, current.spreadsheetChanges) }));
-  const documentWorkspaceStateRef = useRef({ documentId: documentData?.documentId ?? '', sourceHash: documentData?.sourceHash ?? '', fileType: documentData?.fileType ?? '', documentAnnotationRecords, annotationOperations, consistencyIssues, preparedDocumentExports, continuation: agentContinuation, task: { prompt, guidelines, correction, mode: agentMode, plan: taskPlan } });
+  const documentWorkspaceStateRef = useRef({ fileName: documentData?.fileName ?? '', documentId: documentData?.documentId ?? '', sourceHash: documentData?.sourceHash ?? '', fileType: documentData?.fileType ?? '', documentAnnotationRecords, annotationOperations, consistencyIssues, preparedDocumentExports, continuation: agentContinuation, task: { prompt, guidelines, correction, mode: agentMode, plan: taskPlan } });
   workspaceProjectRef.current = workspaceProject;
   taskPlanRef.current = taskPlan;
-  documentWorkspaceStateRef.current = { documentId: documentData?.documentId ?? '', sourceHash: documentData?.sourceHash ?? '', fileType: documentData?.fileType ?? '', documentAnnotationRecords, annotationOperations, consistencyIssues, preparedDocumentExports, continuation: agentContinuation, task: { prompt, guidelines, correction, mode: agentMode, plan: taskPlan } };
+  documentWorkspaceStateRef.current = { fileName: documentData?.fileName ?? '', documentId: documentData?.documentId ?? '', sourceHash: documentData?.sourceHash ?? '', fileType: documentData?.fileType ?? '', documentAnnotationRecords, annotationOperations, consistencyIssues, preparedDocumentExports, continuation: agentContinuation, task: { prompt, guidelines, correction, mode: agentMode, plan: taskPlan } };
   annotationOperationsRef.current = annotationOperations;
   activeDocumentIdRef.current = documentData?.documentId ?? activeDocumentIdRef.current;
   activeFileTypeRef.current = documentData?.fileType ?? activeFileTypeRef.current;
@@ -821,7 +821,7 @@ function App() {
         documentAnnotations: state.documentAnnotationRecords,
         annotationOperations: state.annotationOperations,
         consistencyIssues: state.consistencyIssues,
-        preparedExports: restorePreparedDocumentExports(state.preparedDocumentExports, fileName),
+        preparedExports: preparedExportsForSource(state.preparedDocumentExports, fileName, sourceHash),
         continuation: state.continuation,
         task: state.task,
       });
@@ -887,7 +887,7 @@ function App() {
           if (workspaceVersionMatches && !sourceChanged) {
             restoredAnnotationOperations = restoreAnnotationOperations(value.annotationOperations);
             restoredConsistencyIssues = restoreAnnotationConsistencyIssues(value.consistencyIssues);
-            restoredPreparedExports = restorePreparedDocumentExports(value.preparedExports, fileName);
+            restoredPreparedExports = preparedExportsForSource(value.preparedExports, fileName, sourceHash);
             if (Number(value.version) >= 3 && Array.isArray(value.documentAnnotations)) {
               const restored = restoreDocumentAnnotationRecords(value.documentAnnotations);
               annotations = restored.annotations;
@@ -2585,25 +2585,50 @@ function App() {
 
   const rememberPreparedExports = (value: unknown, documentId: string) => {
     if (!documentData) return;
-    const artifacts = restorePreparedDocumentExports(value, documentData.fileName).filter((artifact) => artifact.documentId === documentId);
+    const artifacts = preparedExportsForSource(value, documentData.fileName, documentData.sourceHash).filter((artifact) => artifact.documentId === documentId);
     if (artifacts.length) setPreparedDocumentExports((current) => mergePreparedDocumentExports(current, artifacts));
   };
 
-  const preparedExportsForDocument = (sourceDocumentName: string) => {
-    let saved: PreparedDocumentExport[] = [];
+  const preparedExportsForDocument = (fileName: string, sourceHash?: string) => {
     try {
-      const raw = readWorkspaceState(window.localStorage, sourceDocumentName).raw;
-      if (raw) saved = restorePreparedDocumentExports((JSON.parse(raw) as { preparedExports?: unknown }).preparedExports, sourceDocumentName);
-    } catch { /* Ignore a damaged local workspace record; current in-memory exports remain available. */ }
-    return mergePreparedDocumentExports(saved, restorePreparedDocumentExports(preparedDocumentExports, sourceDocumentName));
+      return readCurrentPreparedExports(window.localStorage, preparedDocumentExports, fileName, sourceHash);
+    } catch {
+      return preparedExportsForSource(preparedDocumentExports, fileName, sourceHash);
+    }
   };
 
-  const downloadPreparedExport = async (artifact: PreparedDocumentExport) => {
+  const downloadPreparedExport = async (
+    artifact: PreparedDocumentExport,
+    currentSource: () => { fileName: string; sourceHash?: string } | undefined,
+  ) => {
+    const checkSource = () => {
+      const source = currentSource();
+      if (!source || !preparedExportsForSource([artifact], source.fileName, source.sourceHash).length) {
+        throw new Error(t("Agent出力と現在の文書の版が一致しません。文書を開き直して再実行してください。"));
+      }
+    };
     try {
+      checkSource();
       const response = await apiFetch(`/api/document-exports/${encodeURIComponent(artifact.id)}`, undefined, settings.apiServerUrl);
       if (!response.ok) throw new Error((await readResponseJson(response)).error ?? t("Agentの書き出しファイルが見つからないか、有効期限が切れました。"));
-      downloadBlob(await response.blob(), artifact.fileName);
+      const blob = await response.blob();
+      checkSource();
+      downloadBlob(blob, artifact.fileName);
       setMessage(t("{value1} をダウンロードしました。", { value1: String(artifact.fileName) }));
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : t("Agentの書き出しをダウンロードできませんでした。"));
+    }
+  };
+
+  const downloadWorkspacePreparedExport = async (entry: WorkspaceDocumentEntry, artifact: PreparedDocumentExport) => {
+    const project = workspaceProjectRef.current;
+    try {
+      const contents = project?.connected ? await readWorkspaceFileContents(entry) : undefined;
+      if (!contents) throw new Error(t("プロジェクトフォルダーへ再接続してから、もう一度書き出してください。"));
+      // The last-known hash in a project row can predate a file replacement.
+      const digest = await crypto.subtle.digest('SHA-256', await contents.arrayBuffer());
+      const sourceHash = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+      await downloadPreparedExport(artifact, () => workspaceProjectRef.current === project ? { fileName: entry.relativePath, sourceHash } : undefined);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : t("Agentの書き出しをダウンロードできませんでした。"));
     }
@@ -2657,7 +2682,7 @@ function App() {
     const records = workspaceDocumentAnnotations(entry, documentId);
     const canExportNative = hasWorkspaceNativeAnnotations(entry, records);
     const hasRecords = records.length > 0;
-    const prepared = preparedExportsForDocument(entry.relativePath);
+    const prepared = workspaceSessionIds[entry.id] ? preparedExportsForDocument(entry.relativePath, entry.sourceHash) : [];
     if (!hasRecords && !prepared.length) return null;
     const isWorkbook = /\.xlsx$/i.test(entry.relativePath);
     return (
@@ -2665,7 +2690,7 @@ function App() {
         <button className="workspace-export-button" type="button" aria-label={t("{value1}の注釈付きコピーを保存", { value1: String(entry.relativePath) })} title={isWorkbook ? t("承認済みのExcelコピー") : t("注釈付きコピー")} disabled={!canExportNative} onClick={() => void exportWorkspaceDocument(entry, 'native-annotated')}><Download size={11} /><span>{isWorkbook ? 'Excel' : t("注釈付き")}</span></button>
         <button className="workspace-export-button" type="button" aria-label={t("{value1}の注釈CSVを保存", { value1: String(entry.relativePath) })} disabled={!hasRecords} onClick={() => void exportWorkspaceDocument(entry, 'annotations-csv')}><span>{t("CSV")}</span></button>
         <button className="workspace-export-button" type="button" aria-label={t("{value1}の注釈JSONを保存", { value1: String(entry.relativePath) })} disabled={!hasRecords} onClick={() => void exportWorkspaceDocument(entry, 'annotations-json')}><span>{t("JSON")}</span></button>
-        {prepared.map((artifact) => <button key={artifact.id} className="workspace-export-button" type="button" aria-label={t("{value1}をAgent出力からダウンロード", { value1: String(artifact.fileName) })} title={t("Agentが準備した{value1}", { value1: String(artifact.format) })} onClick={() => void downloadPreparedExport(artifact)}><Download size={11} /><span>{t("Agent")}</span></button>)}
+        {prepared.map((artifact) => <button key={artifact.id} className="workspace-export-button" type="button" aria-label={t("{value1}をAgent出力からダウンロード", { value1: String(artifact.fileName) })} title={t("Agentが準備した{value1}", { value1: String(artifact.format) })} onClick={() => void downloadWorkspacePreparedExport(entry, artifact)}><Download size={11} /><span>{t("Agent")}</span></button>)}
       </div>
     );
   };
@@ -4065,7 +4090,7 @@ function App() {
               <button role="menuitem" type="button" onClick={exportCsv}><FileText size={15} />  {t("注釈一覧をCSVで保存")}</button>
               <button role="menuitem" type="button" onClick={exportJson}><FileText size={15} />  {t("構造化JSONを保存")}</button>
               <button role="menuitem" type="button" onClick={exportRunHistory} disabled={!agentRunHistory.length}><FileText size={15} />  {t("作業履歴をJSONで保存")}</button>
-              {documentData && preparedExportsForDocument(documentData.fileName).map((artifact) => <button role="menuitem" key={artifact.id} type="button" onClick={() => void downloadPreparedExport(artifact)}><Download size={15} />  {t("Agent出力を保存:")} {artifact.fileName}</button>)}
+              {documentData && preparedExportsForDocument(documentData.fileName, documentData.sourceHash).map((artifact) => <button role="menuitem" key={artifact.id} type="button" onClick={() => void downloadPreparedExport(artifact, () => documentWorkspaceStateRef.current)}><Download size={15} />  {t("Agent出力を保存:")} {artifact.fileName}</button>)}
             </div>
           </div>
         </div>

@@ -263,6 +263,8 @@ export interface PreparedDocumentExport {
   id: string;
   documentId: string;
   sourceDocumentName: string;
+  /** SHA-256 of the source bytes used for this artifact, when verified. */
+  sourceHash?: string;
   fileName: string;
   format: PreparedExportFormat;
   /** Snapshot checked by the in-run Validator before this visual-document export. */

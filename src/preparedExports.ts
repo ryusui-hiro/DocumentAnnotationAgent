@@ -1,4 +1,5 @@
 import type { PreparedDocumentExport } from './types';
+import { readWorkspaceState, type WorkspaceStateStorage } from './workspaceState';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value));
@@ -20,6 +21,7 @@ export function restorePreparedDocumentExports(value: unknown, sourceDocumentNam
       id: item.id,
       documentId: item.documentId,
       sourceDocumentName: item.sourceDocumentName,
+      ...(typeof item.sourceHash === 'string' && /^[\da-f]{64}$/i.test(item.sourceHash) ? { sourceHash: item.sourceHash.toLowerCase() } : {}),
       fileName: item.fileName,
       format: item.format as PreparedDocumentExport['format'],
       ...(typeof item.snapshotSignature === 'string' && /^[\da-f]{64}$/i.test(item.snapshotSignature) ? { snapshotSignature: item.snapshotSignature } : {}),
@@ -37,4 +39,28 @@ export function mergePreparedDocumentExports(current: PreparedDocumentExport[], 
     if (artifact.expiresAt > Date.now()) byId.set(artifact.id, artifact);
   }
   return [...byId.values()].slice(-32);
+}
+
+/** Missing provenance is not proof of a match, even for legacy workspace rows. */
+export function preparedExportsForSource(value: unknown, fileName: string, sourceHash?: string) {
+  if (!sourceHash || !/^[\da-f]{64}$/i.test(sourceHash)) return [];
+  const hash = sourceHash.toLowerCase();
+  return restorePreparedDocumentExports(value, fileName).filter((artifact) => artifact.sourceHash === hash);
+}
+
+export function readCurrentPreparedExports(
+  storage: WorkspaceStateStorage,
+  current: PreparedDocumentExport[],
+  fileName: string,
+  sourceHash?: string,
+) {
+  if (!sourceHash || !/^[\da-f]{64}$/i.test(sourceHash)) return [];
+  let saved: PreparedDocumentExport[] = [];
+  try {
+    const matched = readWorkspaceState(storage, fileName, sourceHash.toLowerCase());
+    if (matched.status === 'match' && matched.raw) {
+      saved = preparedExportsForSource((JSON.parse(matched.raw) as { preparedExports?: unknown }).preparedExports, fileName, sourceHash);
+    }
+  } catch { /* A damaged storage record does not hide matching in-memory exports. */ }
+  return mergePreparedDocumentExports(saved, preparedExportsForSource(current, fileName, sourceHash));
 }
