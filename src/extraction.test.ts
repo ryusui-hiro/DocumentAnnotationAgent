@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { cropPixels, excerptsMarkdown, extractableAnnotations, safeExtractionName } from './extraction';
-import type { Annotation } from './types';
+import JSZip from 'jszip';
+import { createExtractionArchive, cropPixels, excerptsMarkdown, extractableAnnotations, safeExtractionName } from './extraction';
+import type { Annotation, ConvertedDocument } from './types';
 
 const mark = (patch: Partial<Annotation> = {}): Annotation => ({ id: 'a', pageNumber: 1, x: .1, y: .2, width: .3, height: .2, label: '仕様', note: '注釈', color: '#147f7c', source: 'manual', ...patch });
 
@@ -42,4 +43,41 @@ test('Markdown distinguishes automatic AI and human review and identifies same-n
   assert.doesNotMatch(note, /未確定/);
   assert.match(excerptsMarkdown('inspection.pdf', marks, 'b'.repeat(64)), /Source hash: b{64}/);
   assert.match(excerptsMarkdown('inspection.pdf', marks), /Source hash: unknown/);
+});
+
+test('ZIP notes identify the same document revision as the archive manifest', async (t) => {
+  // The fake canvas isolates note/ZIP serialization; the crop itself is tested above.
+  class TestImage {
+    naturalWidth = 100;
+    naturalHeight = 100;
+    onload?: () => void;
+    set src(_url: string) { this.onload?.(); }
+  }
+  const previousImage = Object.getOwnPropertyDescriptor(globalThis, 'Image');
+  const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  t.after(() => {
+    if (previousImage) Object.defineProperty(globalThis, 'Image', previousImage);
+    else Reflect.deleteProperty(globalThis, 'Image');
+    if (previousDocument) Object.defineProperty(globalThis, 'document', previousDocument);
+    else Reflect.deleteProperty(globalThis, 'document');
+  });
+  Object.defineProperty(globalThis, 'Image', { configurable: true, value: TestImage });
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: {
+      createElement: () => ({
+        getContext: () => ({ fillRect() {}, drawImage() {} }),
+        toBlob: (callback: (blob: Blob) => void) => callback(new Blob(['synthetic region'])),
+      }),
+    },
+  });
+  const source = { fileName: 'maintenance.pdf', sourceHash: 'c'.repeat(64), pageCount: 1 } as ConvertedDocument;
+  const annotations = [mark({ source: 'ai' })];
+  const blob = await createExtractionArchive({ document: source, annotations, loadPage: async () => 'fixture', onProgress() {} });
+  const archive = await JSZip.loadAsync(await blob.arrayBuffer());
+  const note = await archive.file('notes.md')!.async('string');
+  const manifest = JSON.parse(await archive.file('manifest.json')!.async('string'));
+  assert.equal(note, excerptsMarkdown(source.fileName, annotations, source.sourceHash));
+  assert.ok(note.includes(`Source hash: ${manifest.document.sourceHash}`));
+  assert.match(note, /Review status: auto/);
 });
