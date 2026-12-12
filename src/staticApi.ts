@@ -2,7 +2,7 @@ import { assetUrl } from './runtime';
 import { importStaticDocument } from './staticDocuments';
 import { runStaticIntent, staticTestConnection } from './staticProvider';
 import { createSvgPreviewUrl, revokeSvgPreviewUrl } from 'document-svg/preview-ui';
-import type { ConvertedDocument, DocumentAnnotationRecord } from './types';
+import type { ConvertedDocument } from './types';
 import type { PaperOcrDemo } from './paperOcrTypes';
 
 type LocalDocument = { document: ConvertedDocument; sourceBuffer: Uint8Array; svgs: string[]; pdfTransforms?: number[][] };
@@ -80,35 +80,6 @@ function streamIntent(body: Record<string, any>, signal?: AbortSignal | null) {
     cancel() { closed = true; abort.abort(); },
   }), { headers: { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store' } });
 }
-async function exportPdf(source: LocalDocument, records: DocumentAnnotationRecord[]) {
-  if (source.document.fileType !== 'pdf') throw failure('Native Office export requires a document API server. Use Annotated PDF, PNG or structured exports in browser mode.', 501);
-  if (!Array.isArray(records) || records.length > 500) throw failure('The annotation list is invalid or too large.');
-  const [{ PDFDocument, rgb }, { appendPdfTextComment }] = await Promise.all([import('pdf-lib'), import('./pdfAnnotation')]);
-  const pdf = await PDFDocument.load(source.sourceBuffer);
-  for (const record of records) {
-    if (record.documentId !== source.document.documentId || record.sourceHash && record.sourceHash !== source.document.sourceHash) throw failure('An annotation belongs to a different source document.', 409);
-    if (['needs_review', 'rejected'].includes(record.status)) continue;
-    if (record.target.kind !== 'page') throw failure('PDF export requires page annotations.');
-    const pageNumber = record.target.page;
-    const page = pdf.getPages()[pageNumber - 1]; const meta = source.document.pages[pageNumber - 1];
-    if (!page || !meta) throw failure('An annotation is outside this document.');
-    const box = record.target.boundingBox;
-    if (![box.x,box.y,box.width,box.height].every(Number.isFinite) || box.x < 0 || box.y < 0 || box.width <= 0 || box.height <= 0 || box.x + box.width > 1.000001 || box.y + box.height > 1.000001) throw failure('An annotation rectangle is invalid.');
-    const m = source.pdfTransforms?.[pageNumber - 1] ?? [1, 0, 0, -1, 0, meta.height];
-    const determinant = m[0]*m[3]-m[1]*m[2];
-    if (!Number.isFinite(determinant) || determinant === 0) throw failure('PDF page transform is invalid.');
-    const point = (x:number,y:number) => { const u=x*meta.width-m[4], v=y*meta.height-m[5]; return { x:(m[3]*u-m[2]*v)/determinant, y:(-m[1]*u+m[0]*v)/determinant }; };
-    const corners = [point(box.x,box.y),point(box.x+box.width,box.y),point(box.x,box.y+box.height),point(box.x+box.width,box.y+box.height)];
-    const x=Math.min(...corners.map(p=>p.x)), y=Math.min(...corners.map(p=>p.y));
-    const rect={x,y,width:Math.max(...corners.map(p=>p.x))-x,height:Math.max(...corners.map(p=>p.y))-y};
-    const color = /^#[a-f0-9]{6}$/i.test(record.color ?? '') ? record.color! : '#368379';
-    const channels=[1,3,5].map(i=>parseInt(color.slice(i,i+2),16)/255);
-    page.drawRectangle({...rect,borderColor:rgb(channels[0],channels[1],channels[2]),borderWidth:1.4});
-    appendPdfTextComment(page,{id:record.id,label:record.label,note:record.note,explanation:record.explanation,evidence:record.evidence,status:record.status,rect,color:{red:channels[0],green:channels[1],blue:channels[2]}});
-  }
-  return new Response(Uint8Array.from(await pdf.save()).buffer,{headers:{'Content-Type':'application/pdf','X-Document-Export-Skipped':'0'}});
-}
-
 /** In a Pages build, these routes never make a request to a nonexistent /api backend. */
 export async function staticApiFetch(path: string, init?: RequestInit): Promise<Response> {
   try {
@@ -144,7 +115,10 @@ export async function staticApiFetch(path: string, init?: RequestInit): Promise<
     if(route==='/api/ai/test')return json(await staticTestConnection(body.settings,body.model,init?.signal??undefined));
     if(route==='/api/ai/intent-stream')return streamIntent(body,init?.signal);
     const exportMatch=route.match(/^\/api\/documents\/([^/]+)\/export$/);
-    if(exportMatch)return await exportPdf(localDocument(exportMatch[1]),body.documentAnnotations);
+    if(exportMatch) {
+      const { exportStaticPdf } = await import('./staticPdfExport');
+      return await exportStaticPdf(localDocument(exportMatch[1]), body.documentAnnotations);
+    }
     if(route==='/api/codex/models')throw failure('Codex App Server needs a connected document API server. The static website cannot launch a CLI.',503);
     return json({error:'This advanced operation requires a connected document API server. The browser workspace supports local import, manual annotations and direct API analysis.'},501);
   }catch(error){const status=error&&typeof error==='object'&&'status'in error?Number(error.status):500;return json({error:error instanceof Error?error.message:'The browser operation failed.'},status>=400&&status<=599?status:500);}
