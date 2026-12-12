@@ -665,7 +665,7 @@ function App() {
     if (documentRunScopeRef.current.open(next)) clearDocumentRunUi();
     setDocumentDataState(next);
   };
-  const captureDocumentRunScope = () => documentRunScopeRef.current.capture(documentData);
+  const beginDocumentRunScope = () => documentRunScopeRef.current.begin(documentData);
   const [dragStart, setDragStart] = useState<Point | null>(null);
   const [draft, setDraft] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
   const [zoom, setZoom] = useState(100);
@@ -1890,10 +1890,11 @@ function App() {
 
   useEffect(() => {
     if (activeTab !== 'ai' || working || !candidates.length) return;
+    const isCurrent = documentRunScopeRef.current.capture(documentData);
     window.requestAnimationFrame(() => {
       if (isCurrent()) agentOverviewRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
     });
-  }, [activeTab, candidates.length, working]);
+  }, [activeTab, candidates.length, documentData, working]);
 
   useEffect(() => {
     const list = activityLogRef.current;
@@ -2738,7 +2739,7 @@ function App() {
   const rasterizeDocumentPage = async (targetPageNumber: number) => (await inspectDocumentPage(targetPageNumber)).imageDataUrl;
 
   const analyzeDocument = async (scope: 'current' | 'all' = 'all', continuation?: AgentContinuation): Promise<AgentAnalysisOutcome | undefined> => {
-    const isCurrent = captureDocumentRunScope();
+    const isCurrent = beginDocumentRunScope();
     if (!isCurrent()) return;
     const selectedMode = continuation?.mode ?? agentMode;
     const taskInstruction = continuation?.instruction ?? prompt;
@@ -3373,7 +3374,7 @@ function App() {
 
   analyzeAgentRef.current = analyzeDocument;
   resumeAgentRef.current = async (pending, decision) => {
-    const isCurrent = captureDocumentRunScope();
+    const isCurrent = beginDocumentRunScope();
     if (!isCurrent()) return;
     if (pending.runHistoryId && activeAgentRunRef.current?.id !== pending.runHistoryId) {
       const savedRun = agentRunHistoryRef.current.find((item) => item.id === pending.runHistoryId);
