@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { resolve } from 'node:path';
 import test from 'node:test';
 import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNumber, PDFRawStream, StandardFonts, decodePDFRawStream, degrees } from 'pdf-lib';
-import type { PreviewReport } from 'document-svg';
+import { preview, type PreviewReport } from 'document-svg';
 import { PagedDocumentAdapter, searchDocumentAdapters, type DocumentAdapter } from './documentAdapter';
 
 async function decodedPageContentStreams(pdf: PDFDocument, pageIndex: number) {
@@ -41,6 +42,55 @@ test('paged adapter exposes structure, inspects page SVG, and searches text acro
     { kind: 'page', pageNumber: 2 },
   ]);
   assert.match(adapter.search('termination')[1]?.excerpt ?? '', /Termination — review/);
+});
+
+test('PDF search reads only converter-marked text outlines in page order, not arbitrary labels or targets', () => {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100">
+    <text x="0" y="10" aria-label="Not another match">Reference: first</text>
+    <g>
+      <path aria-label="Reference: Cafe&#x301;  &amp; tea" data-semantic-role="text" data-content-kind="text-outline" d="M1 1L2 2"/>
+      <path data-content-kind='text-outline' data-semantic-role='text' aria-label='Отметка: краи&#774;'/>
+    </g>
+    <path aria-label="Shape" data-semantic-role="text"/>
+    <path aria-label="Different role" data-content-kind="text-outline" data-semantic-role="shape"/>
+    <image aria-label="Photo" data-content-kind="text-outline" data-semantic-role="text"/>
+    <path data-content-kind="text-outline" data-semantic-role="text" aria-label="  "/>
+    <path data-content-kind="text-outline" data-semantic-role="text"/>
+    <text x="0" y="50">Reference: Cafe</text>
+  </svg>`;
+  const report = {
+    sourceFormat: 'pdf', pageCount: 1,
+    pages: [{ number: 1, widthPoints: 200, heightPoints: 100, warningCount: 0, warnings: [], svg }],
+  } as unknown as PreviewReport;
+  const adapter = new PagedDocumentAdapter('labels.pdf', report);
+  const original = 'Reference: Cafe\u0301  & tea';
+  assert.deepEqual(adapter.getPageText(1), ['Reference: first', original, 'Отметка: краи\u0306', 'Reference: Cafe']);
+  assert.deepEqual(adapter.search('reference', 2).map((match) => match.excerpt), ['Reference: first', original]);
+  assert.deepEqual(adapter.search('CAFÉ'), [{ location: { kind: 'page', pageNumber: 1 }, excerpt: original, matchType: 'text' }]);
+  assert.equal(adapter.search('Café & tea')[0]?.excerpt, original);
+  assert.deepEqual(adapter.search('Cafe'), [{ location: { kind: 'page', pageNumber: 1 }, excerpt: 'Reference: Cafe', matchType: 'text' }]);
+  assert.deepEqual(adapter.search('край').map((match) => match.excerpt), ['Отметка: краи\u0306']);
+  assert.equal(adapter.getPositionedPageTextBlocks(1).some((block) => block.text.includes('Отметка')), false);
+  const slides = new PagedDocumentAdapter('slides.pptx', { ...report, sourceFormat: 'pptx' });
+  assert.deepEqual(slides.getPageText(1), ['Reference: first', 'Reference: Cafe']);
+});
+
+test('a decomposed search query finds composed source text without compatibility folding', () => {
+  const adapter = new PagedDocumentAdapter('ordinary.pdf', {
+    sourceFormat: 'PDF', pageCount: 1,
+    pages: [{ number: 1, widthPoints: 200, heightPoints: 100, warningCount: 0, warnings: [],
+      svg: '<svg><text>Café</text><text>Ｃａｆé</text></svg>' }],
+  } as unknown as PreviewReport);
+  assert.deepEqual(adapter.search(' Cafe\u0301 ').map((match) => match.excerpt), ['Café']);
+});
+
+test('PDF search reads words across per-glyph tspans in the document-svg preview', async () => {
+  const report = await preview(resolve('public/demo-specification.pdf'));
+  const adapter = new PagedDocumentAdapter('demo-specification.pdf', report);
+  assert.deepEqual(adapter.search('FIELDNOTES').map((result) => result.location), [
+    { kind: 'page', pageNumber: 1 }, { kind: 'page', pageNumber: 2 }, { kind: 'page', pageNumber: 3 },
+  ]);
+  assert.equal(adapter.search('MAX FASTENING TORQUE')[0]?.excerpt, 'MAX FASTENING TORQUE');
 });
 
 test('PDF structure exposes cautious heading candidates and aligned table row evidence', () => {
