@@ -407,7 +407,7 @@ function boxForMatchedCharacters(line: PositionedTextBlock, normalized: Normaliz
 
 export function findPositionedTextTargets(lines: Array<string | PositionedTextBlock>, query: string, limit = 8): PositionedTextTarget[] {
   const normalizedQuery = normalizeSearchText(query);
-  if (normalizedQuery.length < 2) return [];
+  if (!normalizedQuery) return [];
   const positioned = lines.flatMap((line, index) => typeof line === 'string'
     ? parsePositionedTextLines([line]).map((parsed) => ({ ...parsed, lineNumber: index }))
     : [line]);
