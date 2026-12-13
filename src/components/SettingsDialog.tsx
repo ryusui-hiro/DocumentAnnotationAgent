@@ -4,6 +4,7 @@ import { AlertCircle, Check, CircleHelp, Eye, EyeOff, KeyRound, LoaderCircle, Re
 import type { AppSettings, CodexModel, ModelId, ProviderId, ReasoningEffort, UsageTotals } from '../types';
 import { STATIC_BUILD, usesBrowserRuntime } from '../runtime';
 import { formatTokens, modelCatalog } from '../settings';
+import { supportedReasoningEfforts } from '../modelCapabilities';
 
 interface SettingsDialogProps {
   open: boolean;
@@ -63,13 +64,9 @@ export default function SettingsDialog({
           : settings.endpoint;
     onChange({ provider, endpoint });
   };
-  const supportedEfforts: ReasoningEffort[] = codexModel
+  const supportedEfforts: readonly ReasoningEffort[] = codexModel
     ? codexModel.supportedReasoningEfforts.map((option) => option.reasoningEffort)
-    : settings.provider === 'codex-app-server'
-      ? (settings.model === 'gpt-6-astra' ? ['low', 'medium', 'high', 'xhigh', 'max'] : ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'])
-      : settings.model === 'gpt-6-astra'
-        ? ['low', 'medium', 'high', 'xhigh', 'max']
-        : ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
+    : supportedReasoningEfforts(settings.model, settings.provider);
   const currentEfforts = effortCatalog.filter((effort) => supportedEfforts.includes(effort.id));
   const usageRows = Object.values(usage.byModel).sort((a, b) => b.totalTokens - a.totalTokens);
 
@@ -99,7 +96,7 @@ export default function SettingsDialog({
                   {codexModelsLoading ? <LoaderCircle className="spin" size={15} /> : <RefreshCw size={15} />}
                   {codexModelsLoading ? t("モデル一覧を確認中…") : t("モデル一覧を確認")}
                 </button>
-                {codexModels.length > 0 && <div className="codex-model-result">{codexMatches.length ? t("{value1} を検出", { value1: String(codexMatches.map((model) => model.displayName).join(t("・"))) }) : t("GPT-6 Astra / GPT-5.6モデルを検出できませんでした")}</div>}
+                {codexModels.length > 0 && <div className="codex-model-result">{codexMatches.length ? t("{value1} を検出", { value1: String(codexMatches.map((model) => model.displayName).join(t("・"))) }) : t("GPT-6.3 Astra / GPT-6 Astra / GPT-5.6モデルを検出できませんでした")}</div>}
               </div>
             ) : (
               <>

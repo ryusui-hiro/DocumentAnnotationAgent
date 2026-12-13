@@ -31,7 +31,7 @@ npm run dev
 
 Open `http://127.0.0.1:5173` to try the cooling-fan sample document, which remains the default. Manual annotations, label and note editing, page navigation, and PNG extraction work without an API key. When AI is not configured, ordinary sample workflows may show clearly marked scripted candidates; these are not model-generated results. The `契約レビュー例` (contract review example) button opens an optional fictional termination-contract demo with scripted review candidates. The separate `実AIデモ` menu opens a synthetic termination-contract PDF, an 18-row customer-churn workbook with a blank `Churn Risk` column, or the retained 16-row customer-feedback workbook with blank output columns. Each live demo loads its own task and rubric; opening a file makes no provider call, and analysis starts only when the user runs the Agent. Without a configured live provider, a run opens Settings instead of generating fixed substitute labels. The samples contain no real customer data, and the contract sample is not legal advice. Regenerate the samples with `npm run create:termination-demo`, `npm run create:product-hunt-demo`, and `npm run create:product-hunt-churn-demo`. See [the Product Hunt demo kit](./product-hunt-demo-kit.md) for the live walkthrough, launch copy, and checklist.
 
-In Settings, choose OpenAI API, Azure OpenAI, or an OpenAI-compatible API and enter the endpoint, API key, model, and reasoning level. GPT-6 Astra and GPT-5.6 Sol / Terra / Luna are supported. Azure also requires a deployment name. Local environment variables such as `OPENAI_API_KEY` and `AZURE_OPENAI_*` are fallback values when no key is entered in the app.
+In Settings, choose OpenAI API, Azure OpenAI, or an OpenAI-compatible API and enter the endpoint, API key, model, and reasoning level. GPT-6.3 Astra (the default), GPT-6 Astra and GPT-5.6 Sol / Terra / Luna are supported. The reasoning levels offered follow the selected model; GPT-6.3 Astra accepts Low to Max. Azure also requires a deployment name (`AZURE_OPENAI_DEPLOYMENT_GPT63` is the fallback variable for GPT-6.3 Astra). Local environment variables such as `OPENAI_API_KEY` and `AZURE_OPENAI_*` are fallback values when no key is entered in the app.
 
 The API key is held in memory for the current browser tab only and is never written to browser or Tauri WebView storage. Reloading the page or closing the tab clears it. AI analysis sends page images, extracted text with normalized locations, instructions, guidelines, optional correction rules, and human-confirmed decisions to the configured provider. A full-document scan runs an agent turn for each page; function-tool calls may require multiple model requests, and the app records actual token usage and request counts. OpenAI Responses API requests use `store: false`, and SDK tracing is disabled. Use HTTPS when connecting to a remote API server.
 
@@ -91,7 +91,7 @@ CI also installs the production Ubuntu `.deb` and drives the packaged Tauri app 
 - Project file metadata is saved locally. After restarting the app or reloading the web page, reconnect the folder to grant access again; web browser file handles remain in the current session only.
 - Export structured JSON / CSV, an annotated PDF, and selected regions as PNG.
 - Structured JSON includes normalized records for page regions and sheet-cell changes with document ID, target, evidence, explanation, review priority, and status. Status distinguishes automatic findings, items needing review, approval as proposed, human corrections, and rejection.
-- Use GPT-6 Astra / GPT-5.6 Sol / Terra / Luna with OpenAI Responses API, Azure OpenAI, an OpenAI-compatible endpoint, or Codex App Server. Select the reasoning level in Settings.
+- Use GPT-6.3 Astra / GPT-6 Astra / GPT-5.6 Sol / Terra / Luna with OpenAI Responses API, Azure OpenAI, an OpenAI-compatible endpoint, or Codex App Server. Select the reasoning level in Settings.
 - Use the local Codex CLI model catalog, reasoning settings, and per-thread token usage through Codex App Server.
 - Review input, output, reasoning, cached-input, and total token usage by model in Settings.
 - Build a Tauri 2 desktop shell for macOS, Windows, and Linux.
@@ -119,7 +119,7 @@ Earlier proof-of-concept files were used only to understand the annotation workf
 ## API and desktop settings
 
 - Settings can switch between OpenAI API, Azure OpenAI, OpenAI-compatible API, and Codex App Server.
-- API mode supports endpoints and API keys, GPT-6 Astra / GPT-5.6 Sol / Terra / Luna, and reasoning levels. Azure also uses a deployment name.
+- API mode supports endpoints and API keys, GPT-6.3 Astra / GPT-6 Astra / GPT-5.6 Sol / Terra / Luna, and reasoning levels. Azure also uses a deployment name.
 - API keys are never written to device storage; they stay in memory for the current browser tab.
 - Codex App Server uses the Codex CLI on the same host, including its signed-in account, available models, and reasoning settings.
 - Tauri 2 desktop builds bundle the document-processing API and start it automatically on loopback. Leave the server URL blank to use it, or set a local or company Annotation Studio API URL to override it.

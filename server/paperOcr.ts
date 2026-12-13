@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type OpenAI from 'openai';
 import { z } from 'zod';
 import { AppServerClient, readFinalAgentMessage } from './codexAppServer';
+import { DEFAULT_MODEL_ID } from '../src/modelCapabilities';
 
 export const paperOcrBlockTypes = ['title', 'heading', 'text', 'figure', 'table', 'equation', 'caption'] as const;
 export type PaperOcrBlockType = typeof paperOcrBlockTypes[number];
@@ -67,7 +68,7 @@ export function parsePaperOcrOutput(outputText: string, pageNumber: number) {
 export async function runPaperOcrWithCodex(args: PaperOcrInput): Promise<PaperOcrPageResult> {
   validateInput(args);
   if (process.env.CODEX_APP_SERVER_DISABLED === 'true') throw new Error('Codex App Server is disabled.');
-  const model = args.model || 'gpt-6-astra';
+  const model = args.model || DEFAULT_MODEL_ID;
   const directory = await mkdtemp(join(tmpdir(), 'annotation-paper-ocr-'));
   const imagePath = join(directory, 'page.png');
   const client = new AppServerClient();
@@ -99,7 +100,7 @@ export async function runPaperOcrWithCodex(args: PaperOcrInput): Promise<PaperOc
 
 export async function runPaperOcrWithOpenAI(args: PaperOcrInput & { client: OpenAI; deployment?: string; provider?: 'openai-api' | 'azure-openai' | 'openai-compatible' }): Promise<PaperOcrPageResult> {
   validateInput(args);
-  const model = args.model || 'gpt-6-astra';
+  const model = args.model || DEFAULT_MODEL_ID;
   const response = await args.client.responses.create({
     model: args.deployment || model, store: false, max_output_tokens: 12000,
     reasoning: { effort: (args.reasoningEffort || 'medium') as 'low' | 'medium' | 'high' },

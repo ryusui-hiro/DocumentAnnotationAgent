@@ -65,12 +65,14 @@ import {
   emptyUsageTotals,
   formatTokens,
   loadApiKey,
+  applySettingsPatch,
   loadSettings,
   loadUsageTotals,
   modelCatalog,
   persistSettings,
   persistUsageTotals,
 } from './settings';
+import { modelIds as supportedModelIds } from './modelCapabilities';
 
 type Tool = 'select' | 'rectangle' | 'note';
 
@@ -1183,7 +1185,7 @@ function App() {
   const changeSettings = (patch: Partial<AppSettings>) => {
     if (patch.model || patch.provider || patch.endpoint || patch.azureDeployment) invalidateTaskPlan();
     setSettings((current) => {
-      const next = { ...current, ...patch };
+      const next = applySettingsPatch(current, patch);
       persistSettings(next);
       return next;
     });
@@ -1539,7 +1541,7 @@ function App() {
       if (!response.ok) throw new Error(result.error ?? t("Codex App Serverに接続できませんでした。"));
       setCodexModels(result.models as CodexModel[]);
       const supported = (result.models as CodexModel[]).filter((item) =>
-        ['gpt-6-astra', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna'].some((id) => item.id === id || item.model === id),
+        supportedModelIds.some((id) => item.id === id || item.model === id),
       );
       setConnectionTest({ status: 'success', message: supported.length ? t("{value1}個のGPTモデルを検出しました。", { value1: String(supported.length) }) : t("Codex接続済みですが、対象GPTモデルは現在のモデル一覧にありません。") });
     } catch (error) {

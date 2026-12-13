@@ -4,6 +4,7 @@ import { runStaticIntent, staticTestConnection } from './staticProvider';
 import { createSvgPreviewUrl, revokeSvgPreviewUrl } from 'document-svg/preview-ui';
 import type { ConvertedDocument } from './types';
 import type { PaperOcrDemo } from './paperOcrTypes';
+import { modelIds } from './modelCapabilities';
 
 type LocalDocument = { document: ConvertedDocument; sourceBuffer: Uint8Array; svgs: string[]; pdfTransforms?: number[][] };
 const documents = new Map<string, LocalDocument>();
@@ -84,7 +85,7 @@ function streamIntent(body: Record<string, any>, signal?: AbortSignal | null) {
 export async function staticApiFetch(path: string, init?: RequestInit): Promise<Response> {
   try {
     const route = new URL(path,'https://browser.local').pathname;
-    if (route === '/api/health') return json({ok:true,provider:'browser',aiConfigured:false,codexAppServerConfigured:false,browserMode:true,models:['gpt-6-astra','gpt-5.6-sol','gpt-5.6-terra','gpt-5.6-luna'],maxUploadMb:30,conversion:'browser'});
+    if (route === '/api/health') return json({ok:true,provider:'browser',aiConfigured:false,codexAppServerConfigured:false,browserMode:true,models:modelIds,maxUploadMb:30,conversion:'browser'});
     if (route === '/api/demo/paper-ocr') {
       const data=await publishedDemo();
       let source=demoId?documents.get(demoId):undefined;

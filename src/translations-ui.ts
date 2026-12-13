@@ -473,7 +473,7 @@ export const uiTranslations: Record<string, readonly [string, string]> = {
   "モデル一覧を確認": ["Check available models", "检查可用模型"],
   "・": [" · ", "、"],
   "{value1} を検出": ["Detected {value1}", "已检测到 {value1}"],
-  "GPT-6 Astra / GPT-5.6モデルを検出できませんでした": ["No GPT-6 Astra / GPT-5.6 models detected", "未检测到 GPT-6 Astra / GPT-5.6 模型"],
+  "GPT-6.3 Astra / GPT-6 Astra / GPT-5.6モデルを検出できませんでした": ["No GPT-6.3 Astra / GPT-6 Astra / GPT-5.6 models detected", "未检测到 GPT-6.3 Astra / GPT-6 Astra / GPT-5.6 模型"],
   "APIエンドポイント": ["API endpoint", "API 端点"],
   "Azure v1 endpointを使います。": ["Uses the Azure v1 endpoint.", "使用 Azure v1 端点。"],
   "OpenAI互換のbase URL。例：http://localhost:1234/v1": ["OpenAI-compatible base URL. Example: http://localhost:1234/v1", "OpenAI 兼容的基础 URL。例如：http://localhost:1234/v1"],

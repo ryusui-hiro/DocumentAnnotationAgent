@@ -1,4 +1,5 @@
 import { STATIC_BUILD } from './runtime';
+import { DEFAULT_MODEL_ID, effortForModel, isModelId, modelCapabilityTable } from './modelCapabilities';
 import type { AppSettings, ModelId, ProviderId, ReasoningEffort, UsageTotals } from './types';
 
 export const SETTINGS_STORAGE_KEY = 'annotation-studio:settings:v1';
@@ -18,19 +19,14 @@ export function persistLanguage(language: UiLanguage, storage?: Pick<Storage, 's
   try { (storage ?? globalThis.localStorage).setItem(LANGUAGE_STORAGE_KEY, language); } catch { /* Session language remains available when storage is disabled. */ }
 }
 
-export const modelCatalog: Array<{ id: ModelId; label: string }> = [
-  { id: 'gpt-6-astra', label: 'GPT-6 Astra' },
-  { id: 'gpt-5.6-sol', label: 'GPT-5.6 Sol' },
-  { id: 'gpt-5.6-terra', label: 'GPT-5.6 Terra' },
-  { id: 'gpt-5.6-luna', label: 'GPT-5.6 Luna' },
-];
+export const modelCatalog: Array<{ id: ModelId; label: string }> = modelCapabilityTable.map(({ id, label }) => ({ id, label }));
 
 export const defaultSettings: AppSettings = {
   apiServerUrl: import.meta.env?.VITE_API_BASE_URL?.trim() || '',
   provider: STATIC_BUILD ? 'openai-api' : 'codex-app-server',
   endpoint: 'https://api.openai.com/v1',
   azureDeployment: '',
-  model: 'gpt-6-astra',
+  model: DEFAULT_MODEL_ID,
   reasoningEffort: 'medium',
 };
 
@@ -44,9 +40,9 @@ export const emptyUsageTotals: UsageTotals = {
   byModel: {},
 };
 
-function safeRead(key: string): unknown {
+function safeRead(key: string, storage?: Pick<Storage, 'getItem'>): unknown {
   try {
-    const value = localStorage.getItem(key);
+    const value = (storage ?? globalThis.localStorage).getItem(key);
     return value ? JSON.parse(value) as unknown : null;
   } catch {
     return null;
@@ -54,23 +50,38 @@ function safeRead(key: string): unknown {
 }
 
 const providerIds: ProviderId[] = ['openai-api', 'azure-openai', 'openai-compatible', 'codex-app-server'];
-const modelIds: ModelId[] = modelCatalog.map((entry) => entry.id);
 const effortIds: ReasoningEffort[] = ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
 
-export function loadSettings(): AppSettings {
-  const raw = safeRead(SETTINGS_STORAGE_KEY);
+/**
+ * Settings saved by earlier versions keep their model: a saved `gpt-6-astra`
+ * stays `gpt-6-astra`, because stored settings cannot tell a deliberate choice
+ * from the old default. Only new or unreadable settings get the new default.
+ * A saved effort the model no longer accepts falls back to the model's default.
+ */
+export function loadSettings(storage?: Pick<Storage, 'getItem'>): AppSettings {
+  const raw = safeRead(SETTINGS_STORAGE_KEY, storage);
   if (!raw || typeof raw !== 'object') return defaultSettings;
   const value = raw as Partial<AppSettings>;
+  const provider = providerIds.includes(value.provider as ProviderId) ? value.provider as ProviderId : defaultSettings.provider;
+  const model = isModelId(value.model) ? value.model : defaultSettings.model;
+  const savedEffort = effortIds.includes(value.reasoningEffort as ReasoningEffort) ? value.reasoningEffort as ReasoningEffort : defaultSettings.reasoningEffort;
   return {
     // An empty desktop setting selects the bundled API. Saved explicit URLs,
     // including the older default port, remain intact for existing users.
     apiServerUrl: typeof value.apiServerUrl === 'string' ? value.apiServerUrl : defaultSettings.apiServerUrl,
-    provider: providerIds.includes(value.provider as ProviderId) ? value.provider as ProviderId : defaultSettings.provider,
+    provider,
     endpoint: typeof value.endpoint === 'string' ? value.endpoint : defaultSettings.endpoint,
     azureDeployment: typeof value.azureDeployment === 'string' ? value.azureDeployment : '',
-    model: modelIds.includes(value.model as ModelId) ? value.model as ModelId : defaultSettings.model,
-    reasoningEffort: effortIds.includes(value.reasoningEffort as ReasoningEffort) ? value.reasoningEffort as ReasoningEffort : defaultSettings.reasoningEffort,
+    model,
+    reasoningEffort: effortForModel(model, provider, savedEffort),
   };
+}
+
+/** Applies a Settings change and keeps the effort valid for the resulting model and provider. */
+export function applySettingsPatch(current: AppSettings, patch: Partial<AppSettings>): AppSettings {
+  const next = { ...current, ...patch };
+  if (!patch.model && !patch.provider) return next;
+  return { ...next, reasoningEffort: effortForModel(next.model, next.provider, next.reasoningEffort) };
 }
 
 type SettingsStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;

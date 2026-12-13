@@ -1,6 +1,7 @@
 // Browser-safe annotation contract shared by the server and static app.
 import type OpenAI from 'openai';
 import { z } from 'zod';
+import { DEFAULT_MODEL_ID } from './modelCapabilities';
 
 export const intentBlockTypes = ['title', 'heading', 'text', 'figure', 'table', 'equation', 'caption', 'region'] as const;
 const rawBlockSchema = z.object({
@@ -213,7 +214,7 @@ export function streamCallbacks(args: IntentAnnotationInput) {
 
 export async function runIntentAnnotationWithOpenAI(args: IntentAnnotationInput & { client: OpenAI; deployment?: string; provider?: 'openai-api' | 'azure-openai' | 'openai-compatible' }): Promise<IntentAnnotationResult> {
   validateInput(args);
-  const model = args.model || 'gpt-6-astra';
+  const model = args.model || DEFAULT_MODEL_ID;
   const onBlock = streamCallbacks(args);
   const scanners = new Map<string, IntentBlockStream>();
   args.onActivity?.({ phase: 'analyzing', message: 'The model is reading the page and following your instruction.' });

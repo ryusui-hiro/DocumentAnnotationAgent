@@ -2,6 +2,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AppServerClient, readFinalAgentMessage } from './codexAppServer';
+import { DEFAULT_MODEL_ID } from '../src/modelCapabilities';
 
 import { IntentBlockStream, createIntentAnnotationOutputSchema, intentAnnotationPrompt, streamCallbacks, validateInput, zeroUsage, type IntentAnnotationInput, type IntentAnnotationResult } from '../src/intentAnnotation';
 export * from '../src/intentAnnotation';
@@ -21,7 +22,7 @@ export async function runIntentAnnotationWithCodex(
 ): Promise<IntentAnnotationResult> {
   validateInput(args);
   if (process.env.CODEX_APP_SERVER_DISABLED === 'true') throw new Error('Codex App Server is disabled.');
-  const model = args.model || 'gpt-6-astra';
+  const model = args.model || DEFAULT_MODEL_ID;
   const directory = await mkdtemp(join(tmpdir(), 'annotation-intent-'));
   const imagePath = join(directory, 'page.png');
   const client = createClient();

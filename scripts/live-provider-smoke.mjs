@@ -14,17 +14,24 @@ if (process.env.ANNOTATION_STUDIO_LIVE_SMOKE !== '1') {
   throw new Error('This acceptance flow can contact an AI provider and may incur charges. Set ANNOTATION_STUDIO_LIVE_SMOKE=1 only when you intentionally want to run it.');
 }
 
-const model = process.env.ANNOTATION_STUDIO_LIVE_MODEL || 'gpt-6-astra';
+const azureDeploymentVariables = {
+  'gpt-6.3-astra': 'AZURE_OPENAI_DEPLOYMENT_GPT63',
+  'gpt-6-astra': 'AZURE_OPENAI_DEPLOYMENT_GPT6',
+  'gpt-5.6-sol': 'AZURE_OPENAI_DEPLOYMENT_GPT56_SOL',
+  'gpt-5.6-terra': 'AZURE_OPENAI_DEPLOYMENT_GPT56_TERRA',
+  'gpt-5.6-luna': 'AZURE_OPENAI_DEPLOYMENT_GPT56_LUNA',
+};
+const model = process.env.ANNOTATION_STUDIO_LIVE_MODEL || 'gpt-6.3-astra';
 const provider = process.env.ANNOTATION_STUDIO_LIVE_PROVIDER
   || (process.env.AI_PROVIDER === 'azure' ? 'azure-openai' : 'openai-api');
-if (!['gpt-6-astra', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna'].includes(model)) throw new Error('Unsupported smoke-test model.');
+if (!Object.hasOwn(azureDeploymentVariables, model)) throw new Error('Unsupported smoke-test model.');
 if (!['openai-api', 'azure-openai', 'openai-compatible'].includes(provider)) throw new Error('Use OpenAI, Azure OpenAI, or an OpenAI-compatible provider for this smoke test.');
 
 const apiKey = provider === 'azure-openai' ? process.env.AZURE_OPENAI_API_KEY : process.env.OPENAI_API_KEY;
 const endpoint = provider === 'azure-openai'
   ? process.env.AZURE_OPENAI_ENDPOINT
   : process.env.OPENAI_BASE_URL || (provider === 'openai-api' ? 'https://api.openai.com/v1' : '');
-const azureDeployment = process.env[`AZURE_OPENAI_DEPLOYMENT_${model === 'gpt-6-astra' ? 'GPT6' : model === 'gpt-5.6-sol' ? 'GPT56_SOL' : model === 'gpt-5.6-terra' ? 'GPT56_TERRA' : 'GPT56_LUNA'}`] || '';
+const azureDeployment = process.env[azureDeploymentVariables[model]] || '';
 if (!apiKey?.trim()) throw new Error(`Set ${provider === 'azure-openai' ? 'AZURE_OPENAI_API_KEY' : 'OPENAI_API_KEY'} before running this opt-in smoke test.`);
 if (!endpoint?.trim()) throw new Error(provider === 'azure-openai' ? 'Set AZURE_OPENAI_ENDPOINT.' : 'Set OPENAI_BASE_URL for the selected provider.');
 if (provider === 'azure-openai' && !azureDeployment.trim()) throw new Error('Set the Azure deployment variable for the selected model.');
@@ -53,7 +60,7 @@ function startApi(port, dataDirectory) {
       OPENAI_BASE_URL: provider === 'openai-api' || provider === 'openai-compatible' ? endpoint : '',
       AZURE_OPENAI_API_KEY: provider === 'azure-openai' ? apiKey : '',
       AZURE_OPENAI_ENDPOINT: provider === 'azure-openai' ? endpoint : '',
-      [`AZURE_OPENAI_DEPLOYMENT_${model === 'gpt-6-astra' ? 'GPT6' : model === 'gpt-5.6-sol' ? 'GPT56_SOL' : model === 'gpt-5.6-terra' ? 'GPT56_TERRA' : 'GPT56_LUNA'}`]: azureDeployment,
+      [azureDeploymentVariables[model]]: azureDeployment,
       CODEX_APP_SERVER_DISABLED: 'true',
       ANNOTATION_STUDIO_DATA_DIR: dataDirectory,
     },

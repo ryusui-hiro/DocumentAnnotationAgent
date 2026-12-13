@@ -57,7 +57,7 @@ npm run build
 npm start
 ```
 
-Open [localhost:3001](http://127.0.0.1:3001). The local default is **Codex App Server / GPT-6 Astra**, using your signed-in Codex CLI. Alternatively, configure an API provider in Settings. API keys are not stored in browser storage. For development, run `npm run dev` and open port 5173.
+Open [localhost:3001](http://127.0.0.1:3001). The local default is **Codex App Server / GPT-6.3 Astra**, using your signed-in Codex CLI. Settings saved by an earlier version keep the model they chose (for example GPT-6 Astra); pick GPT-6.3 Astra in Settings to switch. Alternatively, configure an API provider in Settings. API keys are not stored in browser storage. For development, run `npm run dev` and open port 5173.
 
 Build the static app with `npm run build:pages`; its output is `dist-pages/`, configured for `/DocumentAnnotationAgent/`. The [Pages workflow](.github/workflows/pages.yml) tests the static build before publishing `main`.
 

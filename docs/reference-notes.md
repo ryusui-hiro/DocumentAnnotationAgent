@@ -6,7 +6,7 @@
 - PDF / DOCX / PPTX / XLSX を `document-svg` でサーバー側変換し、ページごとの SVG をプレビューする。
 - 四角形領域、ラベル、テキスト注釈、注釈領域の画像抽出を行えるようにする。
 - 設定画面でAPI endpoint / key / provider / model / reasoning effortを切り替える。
-- GPT-6 Astra、GPT-5.6 Sol / Terra / Luna、Azure OpenAI、OpenAI互換APIに接続する。
+- GPT-6.3 Astra、GPT-6 Astra、GPT-5.6 Sol / Terra / Luna、Azure OpenAI、OpenAI互換APIに接続する。
 - Codex App Serverからモデルカタログとreasoning effortを読み、token usageを表示する。
 - WebとTauriデスクトップから同じNode APIを使える構成にする。
 - AIキーがないローカル環境でも画面と手動注釈を試せるデモ状態を持たせる。
