@@ -69,14 +69,20 @@ test('the video analysis API runs the sample end to end against a fake GPT-6.3-A
     assert.ok(result.segments[3].detail.rationale.some((item) => item.aspect === 'safety' && /stoop/i.test(item.claim)));
     assert.match(result.warnings.join(' '), /Fake GPT-6\.3-Astra: clip and 2 frames/);
     assert.equal(fake.requests.length, 1);
-    assert.deepEqual(fake.requests[0].parts.slice(0, 2), ['input_text', 'input_video']);
+    assert.deepEqual(fake.requests[0].parts.slice(0, 2), ['input_text', 'input_video_reference']);
+    assert.deepEqual(fake.requests[0].tools, ['video_read']);
     assert.equal(fake.requests[0].schemaName, 'video_veteran_segments');
+    assert.equal(fake.files.size, 1, 'the clip went through the Files API');
+    assert.ok([...fake.files.values()].every((file) => file.deleted && file.purpose === 'user_data' && file.type === 'video/mp4'), 'and was deleted after the run');
 
-    // A model without video support gets frames only.
+    // A model without video support gets frames only: no upload, no video_read.
     const framesOnly = await (await post({ ...body, model: 'gpt-6-astra' })).json();
     assert.equal(framesOnly.videoInput, 'frames');
-    assert.match(framesOnly.warnings[0], /not marked as video-capable/);
-    assert.ok(!fake.requests[1].parts.includes('input_video'));
+    assert.equal(framesOnly.segments.length, 6);
+    assert.match(framesOnly.warnings[0], /gpt-6-astra does not accept video/);
+    assert.ok(!fake.requests[1].parts.includes('input_video_reference'));
+    assert.deepEqual(fake.requests[1].tools, []);
+    assert.equal(fake.files.size, 1);
 
     // Measure-only needs no provider at all.
     const measured = await post({ ...body, measureOnly: true, settings: { provider: 'codex-app-server' } });

@@ -2,7 +2,9 @@
 // A stand-in for GPT-6.3-Astra's Responses endpoint, for tests and local demos.
 // It never calls a real model: it reads the motion summary the app sends,
 // names each candidate segment, and cites the measured features back, so the
-// whole video flow can run offline.
+// whole video flow can run offline. Like the real Responses API it takes the
+// clip as a Files API upload referenced by `input_video_reference` through the
+// `video_read` tool, and refuses a reference to a file it does not hold.
 //   node scripts/fake-astra-video.mjs [port]
 // then use provider "OpenAI-compatible" with endpoint http://127.0.0.1:<port>/v1.
 import { createServer } from 'node:http';
@@ -14,7 +16,7 @@ const steps = ['Pick part from bin', 'Place on fixture', 'Fasten', 'Return to ho
 export function fakeVideoAnswer(body) {
   const content = body?.input?.[0]?.content ?? [];
   const summary = JSON.parse(content.find((part) => part.type === 'input_text')?.text ?? '{}');
-  const hasVideo = content.some((part) => part.type === 'input_video');
+  const hasVideo = content.some((part) => part.type === 'input_video_reference');
   const frames = content.filter((part) => part.type === 'input_image').length;
   const pinned = body?.text?.format?.schema?.properties?.segments?.items?.properties?.action?.enum;
   const candidates = summary.motion?.candidates ?? [];
@@ -51,8 +53,32 @@ export function fakeVideoAnswer(body) {
 
 export function startFakeAstraVideoServer(port = 0) {
   const requests = [];
+  /** Uploaded clips by id: { bytes, purpose, deleted }. */
+  const files = new Map();
+  const json = (response, status, value) => { response.writeHead(status, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }); response.end(JSON.stringify(value)); };
   const server = createServer((request, response) => {
     const url = new URL(request.url ?? '/', 'http://127.0.0.1');
+    if (request.method === 'GET' && url.pathname === '/files') { json(response, 200, [...files.entries()].map(([id, file]) => ({ id, ...file }))); return; }
+    const fileMatch = url.pathname.match(/\/files\/([^/]+)$/u);
+    if (request.method === 'DELETE' && fileMatch) {
+      const file = files.get(fileMatch[1]);
+      if (!file) { json(response, 404, { error: { message: 'No such file.' } }); return; }
+      file.deleted = true; json(response, 200, { id: fileMatch[1], object: 'file', deleted: true }); return;
+    }
+    if (request.method === 'POST' && url.pathname.endsWith('/files')) {
+      const chunks = [];
+      request.on('data', (chunk) => chunks.push(chunk));
+      request.on('end', () => {
+        const body = Buffer.concat(chunks).toString('latin1');
+        const purpose = /name="purpose"\r\n\r\n([^\r]*)/u.exec(body)?.[1] ?? '';
+        const type = /name="file"[^\r]*\r\nContent-Type: ([^\r]+)/iu.exec(body)?.[1] ?? '';
+        if (purpose !== 'user_data' || !type.startsWith('video/')) { json(response, 400, { error: { message: 'Expected a video file with purpose user_data.' } }); return; }
+        const id = `file-fake-${files.size + 1}`;
+        files.set(id, { bytes: chunks.reduce((total, chunk) => total + chunk.length, 0), purpose, type, deleted: false });
+        json(response, 200, { id, object: 'file', purpose, filename: 'clip', bytes: files.get(id).bytes, created_at: 1, status: 'processed' });
+      });
+      return;
+    }
     if (request.method === 'GET' && url.pathname === '/requests') { response.writeHead(200, { 'Content-Type': 'application/json' }); response.end(JSON.stringify(requests)); return; }
     if (request.method === 'GET' && url.pathname.endsWith('/models')) { response.writeHead(200, { 'Content-Type': 'application/json' }); response.end(JSON.stringify({ object: 'list', data: [{ id: 'gpt-6.3-astra', object: 'model' }] })); return; }
     if (request.method === 'OPTIONS') { response.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': 'POST, GET' }); response.end(); return; }
@@ -62,7 +88,13 @@ export function startFakeAstraVideoServer(port = 0) {
     request.on('end', () => {
       try {
         const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-        requests.push({ model: body.model, parts: (body.input?.[0]?.content ?? []).map((part) => part.type), schemaName: body.text?.format?.name, authorization: Boolean(request.headers.authorization) });
+        const content = body.input?.[0]?.content ?? [];
+        requests.push({ model: body.model, parts: content.map((part) => part.type), tools: (body.tools ?? []).map((tool) => tool.type), schemaName: body.text?.format?.name, authorization: Boolean(request.headers.authorization) });
+        if (content.some((part) => part.type === 'input_video')) { json(response, 400, { error: { message: "Invalid value: 'input_video'. Supported values are: 'input_text', 'input_image', 'input_file', 'input_audio' and 'input_video_reference'." } }); return; }
+        for (const part of content.filter((item) => item.type === 'input_video_reference')) {
+          const file = files.get(part.file_id);
+          if (!file || file.deleted || part.execution !== 'server' || !(body.tools ?? []).some((tool) => tool.type === 'video_read')) { json(response, 400, { error: { message: 'input_video_reference needs an uploaded file and the video_read tool.' } }); return; }
+        }
         const answer = fakeVideoAnswer(body);
         response.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
         response.end(JSON.stringify({
@@ -76,7 +108,7 @@ export function startFakeAstraVideoServer(port = 0) {
       }
     });
   });
-  return new Promise((resolve) => server.listen(port, '127.0.0.1', () => resolve({ server, port: server.address().port, requests })));
+  return new Promise((resolve) => server.listen(port, '127.0.0.1', () => resolve({ server, port: server.address().port, requests, files })));
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {

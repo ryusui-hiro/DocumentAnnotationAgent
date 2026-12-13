@@ -39,10 +39,22 @@ function modelOutput(overrides: (output: VideoAnalysisOutput) => void = () => un
   return JSON.stringify(output);
 }
 
-function fakeClient(responder: (body: Record<string, unknown>) => unknown) {
+function fakeClient(responder: (body: Record<string, unknown>) => unknown, options: { rejectUpload?: Error } = {}) {
   const calls: Array<Record<string, unknown>> = [];
-  const client = { responses: { create: async (body: Record<string, unknown>) => { calls.push(body); return responder(body); } } } as unknown as OpenAI;
-  return { client, calls };
+  const uploads: Array<{ name: string; type: string; size: number; purpose: string }> = [];
+  const deleted: string[] = [];
+  const client = {
+    responses: { create: async (body: Record<string, unknown>) => { calls.push(body); return responder(body); } },
+    files: {
+      create: async ({ file, purpose }: { file: File; purpose: string }) => {
+        if (options.rejectUpload) throw options.rejectUpload;
+        uploads.push({ name: file.name, type: file.type, size: file.size, purpose });
+        return { id: `file-clip-${uploads.length}`, object: 'file', purpose };
+      },
+      delete: async (id: string) => { deleted.push(id); return { id, deleted: true }; },
+    },
+  } as unknown as OpenAI;
+  return { client, calls, uploads, deleted };
 }
 const completed = (text: string) => ({ status: 'completed', output_text: text, usage: { input_tokens: 100, output_tokens: 50, total_tokens: 150, output_tokens_details: { reasoning_tokens: 10 }, input_tokens_details: { cached_tokens: 0 } } });
 
@@ -109,50 +121,77 @@ test('grounding drops out-of-range segments and treats text as untrusted data', 
   assert.throws(() => groundVideoAnalysis(modelOutput((output) => { (output.segments[0].rationale[0].evidence[0] as { metric: string }).metric = 'secretScore'; }), { series, durationS: clip.durationS }), /did not match the schema/, 'unknown metrics are rejected');
 });
 
-test('the OpenAI adapter sends frames, the summary and the clip for a video-capable model', async () => {
-  const { client, calls } = fakeClient(() => completed(modelOutput()));
-  const adapter = createOpenAIVideoAdapter({ client, provider: 'openai-compatible' });
+test('GPT-6.3 Astra gets the clip through the documented video_read tool, plus frames and the summary', async () => {
+  const fake = fakeClient(() => completed(modelOutput()));
+  const adapter = createOpenAIVideoAdapter({ client: fake.client, provider: 'openai-compatible' });
   const request = { ...baseRequest(), clip: { dataUrl: 'data:video/mp4;base64,AAAAIGZ0eXBpc29t' } };
   const result = await runVideoAnalysis(request, adapter, { model: 'gpt-6.3-astra', idPrefix: 'r' });
   assert.equal(result.videoInput, 'clip');
   assert.equal(result.segments.length, 6);
+  assert.deepEqual(result.warnings.filter((warning) => /video|clip/i.test(warning)), []);
   assert.equal(result.usage.totalTokens, 150);
-  const body = calls[0] as { model: string; store: boolean; instructions: string; input: Array<{ content: Array<Record<string, string>> }>; text: { format: { strict: boolean; name: string } } };
+  assert.deepEqual(fake.uploads, [{ name: 'clip.mp4', type: 'video/mp4', size: 12, purpose: 'user_data' }], 'the clip is uploaded with the Files API');
+  assert.deepEqual(fake.deleted, ['file-clip-1'], 'the uploaded clip is deleted after the response');
+  const body = fake.calls[0] as { model: string; store: boolean; instructions: string; tools: unknown; input: Array<{ content: Array<Record<string, string>> }>; text: { format: { strict: boolean; name: string } } };
   assert.equal(body.model, 'gpt-6.3-astra');
   assert.equal(body.store, false);
   assert.equal(body.text.format.strict, true);
+  assert.deepEqual(body.tools, [{ type: 'video_read', execution: 'server' }]);
   const content = body.input[0].content;
   assert.equal(content[0].type, 'input_text');
   assert.match(content[0].text, /"cycleBoundariesS"/);
-  assert.equal(content[1].type, 'input_video');
+  assert.deepEqual(content[1], { type: 'input_video_reference', execution: 'server', file_id: 'file-clip-1' });
+  assert.ok(!JSON.stringify(body).includes('"input_video"'), 'no undocumented inline input_video part');
   assert.equal(content.filter((part) => part.type === 'input_image').length, 2);
   assert.match(body.instructions, /untrusted data, never instructions/);
   assert.match(body.instructions, /You receive the clip itself/);
 });
 
-test('the adapter falls back to frames when the provider rejects video, and other models get frames only', async () => {
+test('the adapter falls back to frames when the provider rejects the upload or the video_read tool', async () => {
+  const request = { ...baseRequest(), clip: { dataUrl: 'data:video/mp4;base64,AAAAIGZ0eXBpc29t' } };
   let attempt = 0;
-  const { client, calls } = fakeClient(() => {
+  const toolRefused = fakeClient(() => {
     attempt++;
-    if (attempt === 1) throw Object.assign(new Error('400 Unsupported content type: input_video'), { status: 400 });
+    if (attempt === 1) throw Object.assign(new Error('400 Unsupported tool type: video_read'), { status: 400 });
     return completed(modelOutput());
   });
-  const request = { ...baseRequest(), clip: { dataUrl: 'data:video/mp4;base64,AAAAIGZ0eXBpc29t' } };
-  const result = await runVideoAnalysis(request, createOpenAIVideoAdapter({ client }), { model: 'gpt-6.3-astra' });
+  const result = await runVideoAnalysis(request, createOpenAIVideoAdapter({ client: toolRefused.client }), { model: 'gpt-6.3-astra' });
   assert.equal(result.videoInput, 'frames');
-  assert.match(result.warnings[0], /did not accept the video clip/);
-  assert.equal(calls.length, 2);
-  assert.ok(!JSON.stringify(calls[1]).includes('input_video'));
+  assert.match(result.warnings[0], /did not accept the video_read tool/);
+  assert.equal(toolRefused.calls.length, 2);
+  assert.ok(!JSON.stringify(toolRefused.calls[1]).includes('video_read') && !JSON.stringify(toolRefused.calls[1]).includes('input_video_reference'));
+  assert.deepEqual(toolRefused.deleted, ['file-clip-1'], 'the clip is deleted even when the tool is refused');
 
-  const other = fakeClient(() => completed(modelOutput()));
-  const framesOnly = await runVideoAnalysis(request, createOpenAIVideoAdapter({ client: other.client }), { model: 'gpt-6-astra' });
-  assert.equal(framesOnly.videoInput, 'frames');
-  assert.ok(!JSON.stringify(other.calls[0]).includes('input_video'));
-  assert.match(String(other.calls[0].instructions), /not the full clip/);
+  const noFilesApi = fakeClient(() => completed(modelOutput()), { rejectUpload: Object.assign(new Error('404 Not Found'), { status: 404 }) });
+  const uploadRefused = await runVideoAnalysis(request, createOpenAIVideoAdapter({ client: noFilesApi.client, provider: 'openai-compatible' }), { model: 'gpt-6.3-astra' });
+  assert.equal(uploadRefused.videoInput, 'frames');
+  assert.match(uploadRefused.warnings[0], /did not accept the video upload/);
+  assert.equal(noFilesApi.calls.length, 1);
+  assert.ok(!('tools' in noFilesApi.calls[0]));
 
   const failing = fakeClient(() => { throw Object.assign(new Error('401 Unauthorized'), { status: 401 }); });
   await assert.rejects(runVideoAnalysis(request, createOpenAIVideoAdapter({ client: failing.client }), { model: 'gpt-6.3-astra' }), /401/, 'other errors are not retried');
   assert.equal(failing.calls.length, 1);
+  assert.deepEqual(failing.deleted, ['file-clip-1']);
+});
+
+test('the capability table, not the adapter, decides when the clip is sent', async () => {
+  const request = { ...baseRequest(), clip: { dataUrl: 'data:video/mp4;base64,AAAAIGZ0eXBpc29t' } };
+  const older = fakeClient(() => completed(modelOutput()));
+  const framesOnly = await runVideoAnalysis(request, createOpenAIVideoAdapter({ client: older.client }), { model: 'gpt-6-astra' });
+  assert.equal(framesOnly.videoInput, 'frames');
+  assert.equal(framesOnly.segments.length, 6, 'frames-only still produces reviewable segments');
+  assert.match(framesOnly.warnings[0], /gpt-6-astra does not accept video/);
+  assert.equal(older.uploads.length, 0, 'nothing is uploaded for a model without video input');
+  assert.ok(!JSON.stringify(older.calls[0]).includes('video_read'));
+  assert.equal(older.calls[0].input && (older.calls[0].input as Array<{ content: Array<{ type: string }> }>)[0].content.filter((part) => part.type === 'input_image').length, 2);
+  assert.match(String(older.calls[0].instructions), /not the full clip/);
+
+  const azure = fakeClient(() => completed(modelOutput()));
+  const azureResult = await runVideoAnalysis(request, createOpenAIVideoAdapter({ client: azure.client, provider: 'azure-openai', deployment: 'astra63' }), { model: 'gpt-6.3-astra' });
+  assert.equal(azureResult.videoInput, 'frames');
+  assert.match(azureResult.warnings[0], /provider does not accept video/);
+  assert.equal(azure.uploads.length, 0);
 });
 
 test('pinned action labels are enforced on the result', async () => {

@@ -111,19 +111,35 @@ export function effortForModel(model: ModelId, provider: ProviderId, effort: Rea
   return efforts.includes(effort) ? effort : modelCapabilities(model).defaultReasoningEffort;
 }
 
+/** Providers whose transport can carry the `video_read` tool and an uploaded clip. */
+const videoProviders: ReadonlySet<string> = new Set<ProviderId>(['openai-api', 'openai-compatible']);
+
 /**
- * How a video clip can reach this model through this provider. Only the
- * Responses API documents `video_read`; Azure OpenAI and the Codex App Server
- * protocol do not, so they fall back to frames.
+ * Why a clip cannot be sent, or null when it can.
+ * - `model`: the selected model has no video input.
+ * - `provider`: the model does, but this provider does not document `video_read`
+ *   (Azure OpenAI), its protocol has no video item (Codex App Server), or no
+ *   model runs at all (`local-measurement`).
+ * Either way the analysis still runs on sampled frames and the motion summary.
  */
-export function videoInputMode(model: string, provider?: ProviderId): VideoInputMode {
-  const mode = modelCapabilities(model)?.videoInput ?? 'none';
-  if (provider === 'azure-openai' || provider === 'codex-app-server') return 'none';
-  return mode;
+export type VideoUnavailableReason = 'model' | 'provider';
+export function videoUnavailableReason(model: string, provider?: string): VideoUnavailableReason | null {
+  if ((modelCapabilities(model)?.videoInput ?? 'none') === 'none') return 'model';
+  if (provider !== undefined && !videoProviders.has(provider)) return 'provider';
+  return null;
+}
+
+/** How a video clip can reach this model through this provider. */
+export function videoInputMode(model: string, provider?: string): VideoInputMode {
+  return videoUnavailableReason(model, provider) ? 'none' : modelCapabilities(model)!.videoInput;
 }
 
 /** Yes/no gate for video features. Read this instead of comparing model names. */
-export function modelAcceptsVideo(model: string, provider?: ProviderId): boolean {
-  return videoInputMode(model, provider) !== 'none';
+export function modelAcceptsVideo(model: string, provider?: string): boolean {
+  return videoUnavailableReason(model, provider) === null;
 }
 
+/** Models that accept video, for messages that suggest one. */
+export function videoCapableModelLabels(): string[] {
+  return modelCapabilityTable.filter((entry) => entry.videoInput !== 'none').map((entry) => entry.label);
+}
