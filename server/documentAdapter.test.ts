@@ -190,8 +190,20 @@ test('PDF export attaches Unicode notes to their rotated source pages while pres
     [310, 160, 460, 230],
     [360, 440, 410, 650],
   ];
+  const badgeBaselines: number[][] = [];
   for (let index = 0; index < rotations.length; index += 1) {
     const page = exported.getPage(index);
+    const streams = (await decodedPageContentStreams(exported, index)).join('\n');
+    const matrix = streams.match(/^(.+) Tm\n<31> Tj$/m);
+    assert.ok(matrix, 'badge 1 has a text matrix in the exported page content');
+    const [a, b] = matrix[1]!.trim().split(/\s+/).map(Number);
+    // The first matrix column maps the text's rightward baseline to PDF
+    // coordinates. Apply the page's clockwise viewing rotation to it.
+    const angle = rotations[index]! * Math.PI / 180;
+    badgeBaselines.push([
+      Math.round(a! * Math.cos(angle) + b! * Math.sin(angle)),
+      Math.round(-a! * Math.sin(angle) + b! * Math.cos(angle)) || 0,
+    ]);
     assert.equal(page.getRotation().angle, rotations[index]);
     assert.deepEqual(page.getCropBox(), { x: 10, y: 20, width: 500, height: 700 });
     const notes = page.node.Annots()!.asArray().map((entry) => exported.context.lookup(entry, PDFDict));
@@ -215,6 +227,8 @@ test('PDF export attaches Unicode notes to their rotated source pages while pres
       assert.equal(preservedNote?.lookup(PDFName.of('Contents'), PDFHexString).decodeText(), '既存レビューコメント');
     }
   }
+  assert.deepEqual(badgeBaselines, [[1, 0], [1, 0], [1, 0], [1, 0]],
+    'badge numbers read left to right in the viewer at every page rotation');
 });
 
 test('search combines matches from paged and spreadsheet adapters without changing target types', () => {
