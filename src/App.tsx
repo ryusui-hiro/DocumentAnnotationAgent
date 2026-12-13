@@ -3901,7 +3901,9 @@ function App() {
     const reviewTargetKey = `${documentData.documentId}:${pendingCandidate.id}`;
     if (alignedReviewTargetRef.current === reviewTargetKey) return;
     alignedReviewTargetRef.current = reviewTargetKey;
-    goToPage(pendingCandidate.pageNumber);
+    // goToPage clears the selection, so only move when the next review item is
+    // on another page; otherwise the annotation just approved would deselect.
+    if (pendingCandidate.pageNumber !== pageNumber) goToPage(pendingCandidate.pageNumber);
   }, [documentData?.documentId, visibleAgentStatus, pendingCandidate?.id]);
   const pendingSheetChange = pendingSheetChanges[0];
   const pendingAnnotationOperation = pendingAnnotationOperations[0];
