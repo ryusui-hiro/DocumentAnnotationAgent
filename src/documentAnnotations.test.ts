@@ -318,3 +318,17 @@ test('matching text at a different anchor cannot inherit a rejection', () => {
   assert.deepEqual(reconcileRejectedAnnotationTargets([{ ...decision, id: 'new-exact' }], [decision]), []);
   assert.equal(reconcileRejectedAnnotationTargets([repeated], [decision])[0]?.requiresReview, true);
 });
+test('keeps tiny canonical visual annotations at their saved page position', () => {
+  const sourceHash = 'e'.repeat(64);
+  const manual = { id: 'near-edge', pageNumber: 2, x: 0.991, y: 0.987, width: 0.006, height: 0.008, label: 'Seal', note: 'Human-checked', color: '#178b87', source: 'manual' as const, reviewOutcome: 'approved' as const };
+  const model = { ...manual, id: 'small-source-anchor', x: 0.4, y: 0.3, width: 0.006, height: 0.005, source: 'ai' as const, reviewOutcome: undefined, requiresReview: true };
+  for (const fileType of ['PDF', 'PPTX']) {
+    const saved = normalizeDocumentAnnotationRecords({ documentId: 'before', fileType, sourceHash, annotations: [manual], candidates: [model], rejectedCandidates: [], spreadsheetChanges: [] });
+    const restored = restoreDocumentAnnotationRecords(saved);
+    assert.equal(restored.annotations[0]?.reviewOutcome, 'approved');
+    assert.equal(restored.candidates[0]?.requiresReview, true);
+    const rebound = readStoredDocumentAnnotationRecords(JSON.stringify({ version: 4, documentAnnotations: saved }), 'after', fileType, sourceHash);
+    assert.deepEqual(rebound.map(({ target }) => target), saved.map(({ target }) => target));
+    assert.deepEqual(rebound.map(({ status }) => status), ['approved', 'needs_review']);
+  }
+});
