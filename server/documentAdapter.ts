@@ -369,7 +369,7 @@ export class PagedDocumentAdapter implements DocumentAdapter {
         reason: annotation.reason ?? annotation.explanation,
         excerpt: annotation.excerpt ?? annotation.evidence,
         reviewPriority: annotation.reviewPriority,
-        ...(annotation.target.kind !== 'sheet' && annotation.target.textAnchor ? { textAnchor: annotation.target.textAnchor } : {}),
+        ...((annotation.target.kind === 'page' || annotation.target.kind === 'slide') && annotation.target.textAnchor ? { textAnchor: annotation.target.textAnchor } : {}),
       })));
       return {
         format: request.format,

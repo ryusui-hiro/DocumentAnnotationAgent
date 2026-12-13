@@ -223,10 +223,64 @@ export interface AnnotationCandidate extends Annotation {
   approvalId?: string;
 }
 
+/** Seconds from the start of the source video. `end` is exclusive and always greater than `start`. */
+export type VideoTimeRange = { start: number; end: number };
+
 export type AnnotationTarget =
   | { kind: 'page'; page: number; boundingBox: NormalizedTextBox; fragments?: NormalizedTextBox[]; textAnchor?: TextAnchor }
   | { kind: 'slide'; slide: number; boundingBox: NormalizedTextBox; fragments?: NormalizedTextBox[]; textAnchor?: TextAnchor }
-  | { kind: 'sheet'; sheet: string; cellRange: string };
+  | { kind: 'sheet'; sheet: string; cellRange: string }
+  | { kind: 'video'; timeRange: VideoTimeRange; subjectBox?: NormalizedTextBox };
+
+/**
+ * One body landmark in normalized frame coordinates (0–1, origin top-left),
+ * following the 33-point BlazePose topology that MediaPipe Pose Landmarker emits.
+ */
+export type PoseKeypoint = { x: number; y: number; z?: number; visibility: number };
+/** `keypoints` is null when no person was detected in that frame. */
+export type PoseFrame = { t: number; keypoints: PoseKeypoint[] | null };
+export interface PoseTrack {
+  keypointFormat: 'blazepose-33';
+  /** Where the keypoints came from: in-browser estimation, the sample's ground truth, or an imported file. */
+  source: 'mediapipe' | 'synthetic' | 'imported';
+  model: string;
+  sampleFps: number;
+  frameWidth: number;
+  frameHeight: number;
+  frames: PoseFrame[];
+}
+
+export type VeteranAspect = 'posture' | 'timing' | 'economy' | 'consistency' | 'safety';
+export type VeteranAssessment = 'veteran' | 'developing' | 'novice' | 'unclear';
+/** A measured value the rationale relies on. `metric` names a key of the segment's computed features. */
+export interface MotionEvidence {
+  metric: string;
+  value: number;
+  unit: string;
+  /** The same metric measured on the reference veteran clip, when one was supplied. */
+  reference?: number;
+  /** False when the model cited a value that does not match the locally computed feature. */
+  verified?: boolean;
+  /** The value the model cited, kept only when it differs from the measurement. */
+  claimed?: number;
+}
+export interface VeteranRationale {
+  aspect: VeteranAspect;
+  claim: string;
+  evidence: MotionEvidence[];
+}
+export interface VideoSegmentDetail {
+  /** The action or task step, for example "Fasten bolt". */
+  action: string;
+  step?: number;
+  assessment: VeteranAssessment;
+  /** 0–1: how strongly the measured motion matches veteran patterns. */
+  veteranLikeness: number;
+  rationale: VeteranRationale[];
+  keyFrameTimes: number[];
+  /** Locally computed motion features for this time range (see src/videoMotion.ts). */
+  features: Record<string, number>;
+}
 
 export type AnnotationReviewPriority = 'low' | 'medium' | 'high';
 export type DocumentAnnotationStatus = 'auto' | 'needs_review' | 'approved' | 'corrected' | 'rejected';
@@ -255,6 +309,27 @@ export interface DocumentAnnotationRecord {
   values?: SpreadsheetCellChange['values'];
   approved?: boolean;
   rejected?: boolean;
+  /** Present only for `target.kind === 'video'`. */
+  video?: VideoSegmentDetail;
+}
+
+/** UI-facing video segment; maps to a DocumentAnnotationRecord with a `video` target. */
+export interface VideoSegmentAnnotation {
+  id: string;
+  timeRange: VideoTimeRange;
+  /** The action name; mirrors `detail.action`. */
+  label: string;
+  note: string;
+  color?: string;
+  source: 'manual' | 'ai' | 'demo';
+  confidence?: number;
+  reviewPriority?: AnnotationReviewPriority;
+  requiresReview?: boolean;
+  reviewReason?: string;
+  reviewedByHuman?: boolean;
+  reviewOutcome?: 'approved' | 'corrected';
+  rejected?: boolean;
+  detail: VideoSegmentDetail;
 }
 
 export type PreparedExportFormat = 'native-annotated' | 'annotations-json' | 'annotations-csv';
