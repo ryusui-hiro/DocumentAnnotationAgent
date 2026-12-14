@@ -260,6 +260,44 @@ test('select_text and annotate_text map a unique positioned phrase to a read-onl
   assert.deepEqual(result.toolEvents.slice(-2).map((event) => event.toolName), ['select_text', 'annotate_text']);
 });
 
+test('PDF Agent can annotate one exact symbol without guessing when it repeats', async () => {
+  for (const occurrences of [1, 2]) {
+    const pageText = '[x=0.100, y=0.100, w=0.300, h=0.030] Tolerance ±5%';
+    const adapter = new PagedDocumentAdapter('drawing.pdf', {
+      sourceFormat: 'PDF', pageCount: 1,
+      pages: [{ number: 1, widthPoints: 612, heightPoints: 792, warningCount: 0, warnings: [], svg: '<svg><text>Tolerance ±5%</text></svg>' }],
+    } as unknown as PreviewReport, 'symbol-document');
+    const model = new ScriptedModel([
+      modelResponse([functionCall('get_document_outline', {}, { callId: 'symbol-outline' })]),
+      modelResponse([functionCall('inspect_page', {}, { callId: 'symbol-inspect' })]),
+      modelResponse([functionCall('select_text', { text: '±' }, { callId: 'symbol-select' })]),
+      modelResponse([functionCall('annotate_text', {
+        text: '±', label: 'TOLERANCE', note: 'Tolerance sign.',
+        reason: 'The visible symbol denotes tolerance.', confidence: null, reviewPriority: 'medium', requiresReview: true,
+      }, { callId: 'symbol-annotate' })]),
+      modelResponse([assistantMessage('The positioned symbol was checked.')]),
+    ]);
+    const result = await runDocumentAgent({
+      model: 'gpt-6-astra', reasoningEffort: 'low', instruction: 'Mark the exact tolerance sign.',
+      guidelines: '', correction: '', humanDecisions: '',
+      pageText: occurrences === 1 ? pageText : pageText + '\n[x=0.100, y=0.200, w=0.300, h=0.030] Tolerance ±2%',
+      imageDataUrl: 'data:image/png;base64,AA==', pageNumber: 1, totalPages: 1,
+      mode: 'observe', documentId: 'symbol-document', documentAdapters: [adapter],
+    }, model);
+
+    model.assertComplete();
+    assert.equal(result.annotations.length, occurrences === 1 ? 1 : 0);
+    if (occurrences === 1) {
+      assert.equal(result.annotations[0]?.textAnchor?.quote.exact, '±');
+      assert.equal(result.annotations[0]?.fragments?.length, 1);
+      assert.ok(result.annotations[0]!.width < 0.3, 'the location must not enclose the whole line');
+    } else {
+      assert.match(result.toolEvents.find((event) => event.toolName === 'annotate_text')?.detail ?? '', /not resolve/);
+    }
+    assert.deepEqual(adapter.listAnnotations(), []);
+  }
+});
+
 test('get_selected_region returns the viewer-selected annotation location to the Agent', async () => {
   const selected = { id: 'viewer-region', pageNumber: 2, x: 0.2, y: 0.3, width: 0.25, height: 0.05, label: 'HIGH RISK', note: 'Manual reviewer selection.', excerpt: 'Either party may terminate.', reviewPriority: 'high' as const, status: 'active' as const };
   const model = new ScriptedModel([

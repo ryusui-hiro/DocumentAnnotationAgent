@@ -545,7 +545,7 @@ const regionParameters = z.object({
   requiresReview: z.boolean(),
 }).strict();
 const textAnnotationParameters = z.object({
-  text: z.string().min(2).max(1000),
+  text: z.string().min(1).max(1000),
   label: z.string().min(1).max(60),
   note: z.string().max(500),
   reason: z.string().min(1).max(500),
@@ -1341,7 +1341,7 @@ export async function runDocumentAgent(args: {
   const selectText = tool({
     name: 'select_text',
     description: 'Find an exact phrase in positioned, selectable text on the currently open page. Returns per-line fragments, a normalized bounding box, and quote/position selectors; repeated matches are marked ambiguous. This tool is read-only.',
-    parameters: z.object({ text: z.string().min(2).max(1000) }).strict(),
+    parameters: z.object({ text: z.string().min(1).max(1000) }).strict(),
     execute: async ({ text }) => {
       const matches = findPositionedTextTargets(navigation.currentPagePositionedText, text, 8);
       const unique = matches.length === 1 && matches[0]?.occurrences === 1;
