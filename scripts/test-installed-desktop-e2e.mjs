@@ -330,7 +330,17 @@ async function runScenario(scenario, fixture, index, total, apiBaseUrl) {
   await waitForScript('the packaged page and workspace restore to finish', `
     const image = document.querySelector('.document-page-image');
     const runButton = document.querySelector('.page-run-button');
-    return Boolean(document.querySelector('#ai-prompt') && image && image.complete && image.naturalWidth > 0 && runButton && !runButton.disabled);
+    if (document.querySelector('#ai-prompt') && image && image.complete && image.naturalWidth > 0 && runButton && !runButton.disabled) return true;
+    // Say which part is missing, so a timeout explains itself.
+    throw new Error('not ready: ' + JSON.stringify({
+      url: location.href,
+      prompt: Boolean(document.querySelector('#ai-prompt')),
+      image: image ? { complete: image.complete, width: image.naturalWidth, src: String(image.currentSrc || image.src).slice(0, 120) } : null,
+      runButton: runButton ? { disabled: runButton.disabled, text: runButton.textContent.trim() } : null,
+      agentStatus: document.querySelector('.agent-status-pill')?.textContent.trim() ?? null,
+      busy: Array.from(document.querySelectorAll('[aria-busy="true"]')).map((element) => element.className).slice(0, 5),
+      heading: document.querySelector('h1, h2')?.textContent.trim().slice(0, 80) ?? null,
+    }));
   `, [], 45_000);
   await executeScript(installBrowserDiagnosticsScript);
   await executeScript(installJsonAnchorHookScript);
