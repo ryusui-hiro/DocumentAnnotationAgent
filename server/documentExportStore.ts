@@ -25,7 +25,8 @@ function metadataFromId(id: string) {
 }
 
 export function createDocumentExportStore(store: typeof privateRecordStore = privateRecordStore) {
-  const prune = async (requiredBytes = 0) => {
+  const prune = async (incomingBytes?: number) => {
+    const retainedLimit = incomingBytes === undefined ? maxArtifacts : maxArtifacts - 1;
     const now = Date.now();
     const active: Array<{ id: string; createdAt: number; bytes: number }> = [];
     for (const id of await store.list(namespace)) {
@@ -35,7 +36,7 @@ export function createDocumentExportStore(store: typeof privateRecordStore = pri
     }
     active.sort((left, right) => left.createdAt - right.createdAt);
     let totalBytes = active.reduce((total, item) => total + item.bytes, 0);
-    while (active.length >= maxArtifacts || totalBytes + requiredBytes > maxTotalArtifactBytes) {
+    while (active.length > retainedLimit || totalBytes + (incomingBytes ?? 0) > maxTotalArtifactBytes) {
       const expired = active.shift();
       if (expired) {
         totalBytes -= expired.bytes;
