@@ -101,10 +101,15 @@ lines.on('line', (line) => {
     const baseUrl = `http://127.0.0.1:${port}`;
     api = startApiServer(port, join(directory, 'api-state'), binary, statePath);
     await waitForApi(baseUrl, api);
-    const check = (model = 'gpt-6-astra') => fetch(`${baseUrl}/api/ai/test`, {
+    const check = (model = 'gpt-6-astra', reasoningEffort = 'low') => fetch(`${baseUrl}/api/ai/test`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model, settings: { provider: 'codex-app-server', reasoningEffort: 'low' } }),
+      body: JSON.stringify({ model, settings: { provider: 'codex-app-server', reasoningEffort } }),
     });
+    const health = await (await fetch(`${baseUrl}/api/health`)).json();
+    assert.deepEqual(health.models, ['gpt-6.3-astra', 'gpt-6-astra', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna'], 'The server lists models from the shared capability table, newest default first.');
+    const astraNone = await check('gpt-6.3-astra', 'none');
+    assert.equal(astraNone.status, 400, 'GPT-6.3 Astra documents no `none` effort, so it is refused before any provider call.');
+    assert.match((await astraNone.json()).error, /GPT-6\.3 Astra/);
 
     const missing = await check();
     assert.equal(missing.status, 401);
@@ -115,6 +120,9 @@ lines.on('line', (line) => {
     const signedIn = await check();
     assert.equal(signedIn.status, 200);
     assert.deepEqual(await signedIn.json(), { ok: true, provider: 'codex-app-server', model: 'gpt-6-astra', reasoningEffort: 'low' });
+
+    const codexUltra = await check('gpt-6.3-astra', 'ultra');
+    assert.equal(codexUltra.status, 409, 'Codex-only `ultra` passes validation; the live Codex catalog then decides (this fake catalog lacks the model).');
 
     const unknownModel = await check('gpt-5.6-sol');
     assert.equal(unknownModel.status, 409, 'Authenticated accounts still require an available selected model.');

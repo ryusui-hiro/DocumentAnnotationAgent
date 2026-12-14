@@ -16,7 +16,7 @@ const temporaryDirectory = await mkdtemp(join(tmpdir(), 'astra-annotator-pdf-age
 const children = [];
 const openAiKey = process.env.OPENAI_API_KEY?.trim() ?? '';
 const liveModel = process.env.ANNOTATION_STUDIO_LIVE_MODEL?.trim() || 'gpt-5.6-sol';
-const supportedLiveModels = new Set(['gpt-6-astra', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna']);
+const supportedLiveModels = new Set(['gpt-6.3-astra', 'gpt-6-astra', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna']);
 if (!supportedLiveModels.has(liveModel)) throw new Error(`Unsupported recording model: ${liveModel}`);
 const isExecutable = (path) => {
   try { accessSync(path, constants.X_OK); return true; } catch { return false; }
@@ -146,7 +146,8 @@ try {
     await settings.getByRole('button', { name: 'モデル一覧を確認' }).click();
     await settings.locator('.codex-model-result').waitFor({ state: 'visible', timeout: 30_000 });
     const availableModels = await settings.locator('.codex-model-result').innerText();
-    const selectedModelLabel = liveModel === 'gpt-6-astra' ? /GPT[- ]6 Astra|gpt-6-astra/i
+    const selectedModelLabel = liveModel === 'gpt-6.3-astra' ? /GPT[- ]6\.3 Astra|gpt-6\.3-astra/i
+      : liveModel === 'gpt-6-astra' ? /GPT[- ]6 Astra|gpt-6-astra/i
       : liveModel === 'gpt-5.6-sol' ? /GPT[- ]5\.6[- ]Sol|gpt-5\.6-sol/i
         : liveModel === 'gpt-5.6-terra' ? /GPT[- ]5\.6[- ]Terra|gpt-5\.6-terra/i
           : /GPT[- ]5\.6[- ]Luna|gpt-5\.6-luna/i;

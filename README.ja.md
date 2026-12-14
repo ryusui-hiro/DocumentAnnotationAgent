@@ -40,7 +40,7 @@ npm run dev
 
 `http://127.0.0.1:5173` を開くと、英語のシンプルな初期画面が表示されます。`?view=advanced` では従来の冷却ファンサンプル付きワークスペースも使えます。手動注釈、ラベル・メモ編集、ページ切り替え、PNG抽出はキーなしでも使えます。通常のサンプルでは、AI未接続時に固定候補を表示することがあります。実モデルの解析結果ではありません。「契約レビュー例」は固定スクリプトの架空契約書デモです。別の「実AIデモ」メニューから、ラベル未記入の架空契約PDF、`Churn Risk`列が空欄の18件の顧客解約リスクExcel、または出力列が空欄の16件の顧客フィードバックExcelを個別に開けます。各デモは専用の指示とガイドラインを読み込みます。ファイルを開いただけではモデルを呼ばず、ユーザーがAgentの実行ボタンを押したときだけ解析を始めます。実AIデモはライブのAIプロバイダー接続が必須です。未接続で実行すると固定ラベルに置き換えず、設定画面を開きます。サンプルは合成データで、実在顧客の情報は含みません。契約例は法的助言ではありません。サンプルは`npm run create:termination-demo`、`npm run create:product-hunt-demo`、`npm run create:product-hunt-churn-demo`で再生成できます。Product Hunt用の実演手順、掲載文、事前確認は[demo kit](docs/product-hunt-demo-kit.md)を参照してください。
 
-設定画面でOpenAI API、Azure OpenAI、OpenAI互換APIを選び、endpoint、API key、モデル、推論レベルを入力します。GPT-6 AstraとGPT-5.6 Sol / Terra / Lunaに対応します。Azureではendpoint、key、deployment名を入力します。サーバー環境変数 OPENAI_API_KEY / AZURE_OPENAI_* は、画面にAPIキーを入力しない場合のローカル用fallbackです。
+設定画面でOpenAI API、Azure OpenAI、OpenAI互換APIを選び、endpoint、API key、モデル、推論レベルを入力します。GPT-6.3 Astra（既定）、GPT-6 Astra、GPT-5.6 Sol / Terra / Lunaに対応します。選べる推論レベルはモデルに合わせて変わり、GPT-6.3 AstraはLow〜Maxです。以前のバージョンで保存した設定のモデルはそのまま使います。Azureではendpoint、key、deployment名を入力します。サーバー環境変数 OPENAI_API_KEY / AZURE_OPENAI_* は、画面にAPIキーを入力しない場合のローカル用fallbackです。
 
 APIキーは現在のブラウザータブのメモリにのみ保持し、ブラウザー/Tauri WebViewの保存領域には書き込みません。再読み込みまたはタブを閉じると消去されます。AI解析ではページ画像、位置を正規化した抽出テキスト、指示、ガイドライン、任意の修正ルール、人が確定した判断例を設定先へ送信します。文書全体を解析するとページごとにAgentを実行し、Tool操作に複数のモデル要求が必要な場合があります。実際のtoken usageと要求数を集計します。OpenAI Responses APIには `store: false` を設定し、SDK tracingは無効にしています。リモートAPIサーバーへ接続する場合はHTTPSを使ってください。
 
@@ -101,7 +101,7 @@ CIではUbuntu用の本番`.deb`もインストールし、`tauri-driver` / WebK
 - フォルダー情報は端末に保存。アプリ再起動後はフォルダーへ再接続してアクセスを許可。Web版のファイル本体は現在のセッション中に保持。
 - 注釈と確認待ちの構造化JSON / CSV、ページ画像に注釈枠を重ねたPDF、選択範囲PNGを出力。
 - 構造化JSONにはページ領域とシートセル変更を共通形式で含め、文書ID、対象位置、根拠、説明、レビュー優先度、状態を記録。状態は自動追加・確認待ち・提案どおりの承認・人の修正・却下を区別します。
-- OpenAI Responses APIでページ画像から注釈候補を生成し、GPT-6 Astra / GPT-5.6 Sol / Terra / Lunaと推論レベルを選択。
+- OpenAI Responses APIでページ画像から注釈候補を生成し、GPT-6.3 Astra / GPT-6 Astra / GPT-5.6 Sol / Terra / Lunaと推論レベルを選択。
 - Azure OpenAI / OpenAI互換APIは設定画面のendpointとkeyで接続。Azure deployment名にも対応。
 - Codex App ServerはローカルCodex CLIのモデルカタログ、推論レベル、thread単位token usageに接続。
 - 入力 / 出力 / 推論 / cached / total token数をモデル別に記録し、設定画面で確認。
@@ -133,7 +133,7 @@ CIではUbuntu用の本番`.deb`もインストールし、`tauri-driver` / WebK
 ## 接続設定とデスクトップ版
 
 - 設定画面で OpenAI API、Azure OpenAI、OpenAI互換API、Codex App Server を切り替えます。
-- APIモードではエンドポイントとAPIキーを設定し、GPT-6 Astra / GPT-5.6 Sol / GPT-5.6 Terra / GPT-5.6 Luna、推論レベルを選べます。
+- APIモードではエンドポイントとAPIキーを設定し、GPT-6.3 Astra / GPT-6 Astra / GPT-5.6 Sol / GPT-5.6 Terra / GPT-5.6 Luna、推論レベルを選べます。
 - APIキーは端末へ保存されません。現在のブラウザータブのメモリにのみ保持します。
 - Codex App Serverモードは同じホスト上のCodex CLIを使います。CLIのログイン済みアカウント、利用可能モデル、推論設定を引き継ぎます。
 - Tauri 2デスクトップ版は文書処理APIを同梱して自動起動します。設定のサーバーURLを空欄にすると同梱APIを使い、URLを指定するとローカルまたは社内APIに接続します。

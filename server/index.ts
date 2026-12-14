@@ -22,7 +22,8 @@ import { createCorrectionRuleDraft, parseCorrectionRuleDraft, type CorrectionRul
 import { SpreadsheetDocumentAdapter } from './spreadsheetAdapter';
 import { PagedDocumentAdapter, type DocumentAdapter } from './documentAdapter';
 import { documentExportStore } from './documentExportStore';
-import type { DocumentAnnotationRecord, NormalizedTextBox } from '../src/types';
+import type { DocumentAnnotationRecord, ModelId, NormalizedTextBox } from '../src/types';
+import { DEFAULT_MODEL_ID, isModelId, isReasoningEffortAllowed, modelCapabilities, modelIds } from '../src/modelCapabilities';
 import { privateRecordStore } from './privateRecordStore';
 import { isAllowedRequestOrigin, maxUploadMegabytesFromEnvironment } from './requestSecurity';
 import { inspectionScopeKey, mergeInspectionCheckpoint, sanitizeInspectionCheckpoints, type InspectionCheckpoint } from './inspectionCheckpoint';
@@ -72,7 +73,6 @@ app.use((request, response, next) => {
   next();
 });
 
-type ModelId = 'gpt-6-astra' | 'gpt-5.6-sol' | 'gpt-5.6-terra' | 'gpt-5.6-luna';
 type ProviderId = 'openai-api' | 'azure-openai' | 'openai-compatible' | 'codex-app-server';
 type ReasoningEffort = 'none' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra';
 type AISettings = { provider?: ProviderId; endpoint?: string; apiKey?: string; azureDeployment?: string; reasoningEffort?: ReasoningEffort };
@@ -141,7 +141,6 @@ const correctionRuleInputSchema = z.object({
   }).strict(),
   correction: z.object({ label: z.string().max(60), note: z.string().max(500) }).strict(),
 }).strict();
-const modelIds: ModelId[] = ['gpt-6-astra', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna'];
 const reasoningEfforts: ReasoningEffort[] = ['none', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
 type DocumentSession = { id: string; fileName: string; sourceHash: string; report: PreviewReport; pageAdapter: PagedDocumentAdapter; createdAt: number; inspectionCheckpoints?: Record<string, InspectionCheckpoint>; sourceBuffer?: Buffer; workbookBuffer?: Buffer; wordBuffer?: Buffer; presentationBuffer?: Buffer; spreadsheet?: SpreadsheetDocumentAdapter; originalSpreadsheetPromise?: Promise<SpreadsheetDocumentAdapter>; originalSpreadsheetReaders?: number; originalSpreadsheetIdleTimer?: NodeJS.Timeout };
 type PersistedDocumentSession = {
@@ -215,6 +214,7 @@ function configuredModel(model: ModelId, settings?: AISettings): { client: OpenA
     const endpoint = settings?.endpoint?.trim() || process.env.AZURE_OPENAI_ENDPOINT;
     const apiKey = settings?.apiKey?.trim() || process.env.AZURE_OPENAI_API_KEY;
     const deploymentEnv: Record<ModelId, string> = {
+      'gpt-6.3-astra': 'AZURE_OPENAI_DEPLOYMENT_GPT63',
       'gpt-6-astra': 'AZURE_OPENAI_DEPLOYMENT_GPT6',
       'gpt-5.6-sol': 'AZURE_OPENAI_DEPLOYMENT_GPT56_SOL',
       'gpt-5.6-terra': 'AZURE_OPENAI_DEPLOYMENT_GPT56_TERRA',
@@ -1043,17 +1043,17 @@ function readAIRequest(body: Record<string, unknown>) {
   if (settings.provider !== undefined && !providerIds.includes(settings.provider)) {
     throw Object.assign(new Error('AIプロバイダーの設定が正しくありません。'), { status: 400 });
   }
-  const rawModel = String(body.model ?? 'gpt-6-astra');
-  if (!modelIds.includes(rawModel as ModelId)) throw Object.assign(new Error('未対応のモデルです。'), { status: 400 });
-  const model = rawModel as ModelId;
+  const rawModel = String(body.model ?? DEFAULT_MODEL_ID);
+  if (!isModelId(rawModel)) throw Object.assign(new Error('未対応のモデルです。'), { status: 400 });
+  const model = rawModel;
   const rawEffort = String(settings.reasoningEffort ?? 'medium');
   if (!reasoningEfforts.includes(rawEffort as ReasoningEffort)) throw Object.assign(new Error('推論レベルが正しくありません。'), { status: 400 });
   const effort = rawEffort as ReasoningEffort;
   if (settings.provider !== 'codex-app-server' && effort === 'ultra') {
     throw Object.assign(new Error('推論レベル ultra はCodex App Serverでのみ選択できます。'), { status: 400 });
   }
-  if (model === 'gpt-6-astra' && effort === 'none') {
-    throw Object.assign(new Error('GPT-6 Astraでは推論レベル none は選べません。'), { status: 400 });
+  if (!isReasoningEffortAllowed(model, settings.provider, effort)) {
+    throw Object.assign(new Error(`${modelCapabilities(model).label}では推論レベル ${effort} は選べません。`), { status: 400 });
   }
   return { settings, model, effort };
 }
@@ -1106,6 +1106,12 @@ app.post('/api/ai/test', aiRequestRateLimit, async (request, response, next) => 
     response.json({ ok: true, provider: config.provider, model, output: result.output_text, usage: normalizeUsage(result.usage) });
   } catch (error) {
     const settings = (request.body as Record<string, unknown> | undefined)?.settings;
+    // Request validation (unknown model, effort the model does not accept) is not a Codex failure.
+    const status = error && typeof error === 'object' && 'status' in error ? Number(error.status) : 0;
+    if (status === 400) {
+      response.status(400).json({ error: error instanceof Error ? error.message : 'Invalid request.' });
+      return;
+    }
     if (settings && typeof settings === 'object' && (settings as Record<string, unknown>).provider === 'codex-app-server') {
       response.status(502).json({ error: safeCodexAppServerError(error) });
       return;

@@ -25,7 +25,7 @@ npm run dev
 
 单独的“实AI演示”菜单可打开未预填标签的虚构合同 PDF、`Churn Risk` 列为空的 18 行客户流失风险工作簿，或保留的 16 行客户反馈工作簿。每个演示都有自己的任务和指南；打开文件不会调用模型，只有用户启动 Agent 后才会开始分析。演示使用合成数据，不含真实客户记录；未配置模型时，启动会转到设置，不会生成固定替代标签。使用 `npm run create:product-hunt-contract-demo`、`npm run create:product-hunt-churn-demo` 和 `npm run create:product-hunt-demo` 可重新生成这些素材。Product Hunt 演示流程见[演示套件](docs/product-hunt-demo-kit.md)。
 
-在 Settings 中选择 OpenAI API、Azure OpenAI 或兼容 OpenAI 的 API，并填写 endpoint、API key、模型和推理级别。支持 GPT-6 Astra 以及 GPT-5.6 Sol / Terra / Luna。Azure 还需要填写 deployment 名称。如果未在应用中输入密钥，也可以使用本地环境变量 `OPENAI_API_KEY` 和 `AZURE_OPENAI_*` 作为备用配置。
+在 Settings 中选择 OpenAI API、Azure OpenAI 或兼容 OpenAI 的 API，并填写 endpoint、API key、模型和推理级别。支持 GPT-6.3 Astra（默认）、GPT-6 Astra 以及 GPT-5.6 Sol / Terra / Luna。可选的推理级别随所选模型变化，GPT-6.3 Astra 支持 Low 到 Max。旧版本保存的设置会保留原来选择的模型。Azure 还需要填写 deployment 名称。如果未在应用中输入密钥，也可以使用本地环境变量 `OPENAI_API_KEY` 和 `AZURE_OPENAI_*` 作为备用配置。
 
 API 密钥仅保存在当前浏览器标签页的内存中，不会写入浏览器或 Tauri WebView 存储。刷新页面或关闭标签页后会清除密钥。AI 分析会将页面图片、带归一化位置的提取文本、指令、指南、可选修正规则以及人工确认的判断发送给所选服务。整份文档会逐页运行 Agent；工具操作可能触发多次模型请求，应用会按实际请求统计 token 用量和请求数。OpenAI Responses API 请求使用 `store: false`，并禁用 SDK tracing。连接远程 API 服务时请使用 HTTPS。
 
@@ -85,7 +85,7 @@ CI 还会安装生产版 Ubuntu `.deb`，并通过 `tauri-driver` / WebKitWebDri
 - 项目文件夹信息保存在本机。重启桌面应用或刷新网页后，需要重新连接文件夹以授予访问权限；Web 文件仅在当前会话中可用。
 - 导出结构化 JSON / CSV、注释版 PDF，以及选定区域的 PNG。
 - 结构化 JSON 将页面区域和工作表单元格变更归一为同一格式，记录文档 ID、目标位置、证据、说明、审核优先级和状态。状态区分自动结果、待审核、按建议批准、人工更正和拒绝。
-- 通过 OpenAI Responses API、Azure OpenAI、兼容 OpenAI 的 endpoint 或 Codex App Server 使用 GPT-6 Astra / GPT-5.6 Sol / Terra / Luna，并设置推理级别。
+- 通过 OpenAI Responses API、Azure OpenAI、兼容 OpenAI 的 endpoint 或 Codex App Server 使用 GPT-6.3 Astra / GPT-6 Astra / GPT-5.6 Sol / Terra / Luna，并设置推理级别。
 - 通过 Codex App Server 使用本机 Codex CLI 的模型列表、推理设置和 thread token 用量。
 - 在 Settings 中按模型查看输入、输出、推理、缓存输入和总 token 用量。
 - 为 macOS、Windows 和 Linux 构建 Tauri 2 桌面外壳。
@@ -113,7 +113,7 @@ CI 还会安装生产版 Ubuntu `.deb`，并通过 `tauri-driver` / WebKitWebDri
 ## API 与桌面端设置
 
 - Settings 可在 OpenAI API、Azure OpenAI、兼容 OpenAI 的 API 和 Codex App Server 之间切换。
-- API 模式支持 endpoint、API key、GPT-6 Astra / GPT-5.6 Sol / Terra / Luna 和推理级别。Azure 还需要 deployment 名称。
+- API 模式支持 endpoint、API key、GPT-6.3 Astra / GPT-6 Astra / GPT-5.6 Sol / Terra / Luna 和推理级别。Azure 还需要 deployment 名称。
 - API 密钥不会写入设备存储，仅保存在当前浏览器标签页的内存中。
 - Codex App Server 使用同一主机上的 Codex CLI，包括其登录账户、可用模型和推理设置。
 - Tauri 2 桌面版会自动启动已打包的文档处理 API。服务器 URL 留空时使用内置 API，填写 URL 时连接本地或公司 Annotation Studio API。

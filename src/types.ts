@@ -1,4 +1,4 @@
-export type ModelId = 'gpt-6-astra' | 'gpt-5.6-sol' | 'gpt-5.6-terra' | 'gpt-5.6-luna';
+export type ModelId = 'gpt-6.3-astra' | 'gpt-6-astra' | 'gpt-5.6-sol' | 'gpt-5.6-terra' | 'gpt-5.6-luna';
 export type ReasoningEffort = 'none' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra';
 export type ProviderId = 'openai-api' | 'azure-openai' | 'openai-compatible' | 'codex-app-server';
 export type AgentMode = 'observe' | 'suggest' | 'assist' | 'autopilot';
