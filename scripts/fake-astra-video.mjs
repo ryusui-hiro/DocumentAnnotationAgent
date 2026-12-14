@@ -71,7 +71,8 @@ export function startFakeAstraVideoServer(port = 0) {
           usage: { input_tokens: 1200, output_tokens: 600, total_tokens: 1800, input_tokens_details: { cached_tokens: 0 }, output_tokens_details: { reasoning_tokens: 0 } },
         }));
       } catch (error) {
-        response.writeHead(400, { 'Content-Type': 'application/json' }); response.end(JSON.stringify({ error: { message: String(error) } }));
+        console.error('fake-astra-video: bad request', error);
+        response.writeHead(400, { 'Content-Type': 'application/json' }); response.end(JSON.stringify({ error: { message: 'Bad request' } }));
       }
     });
   });

@@ -4,6 +4,19 @@ import type { PoseKeypoint, PoseTrack, VideoTimeRange } from './types';
 import { BLAZEPOSE_KEYPOINT_COUNT, poseAt, skeletonConnections } from './videoMotion';
 
 /**
+ * Video sources here are object URLs of files the user opened, inline video
+ * data, or this app's own bundled samples. Refuse anything else (for example a
+ * javascript: URL or another site) before it reaches a media element.
+ */
+export function trustedVideoSource(source: string): string {
+  if (/^blob:/i.test(source)) return source;
+  if (/^data:video\/[\w.+-]+;base64,/i.test(source)) return source;
+  const url = new URL(source, window.location.href);
+  if (url.protocol === window.location.protocol && url.host === window.location.host) return url.href;
+  throw new Error('This video source is not allowed. Open the file from this device instead.');
+}
+
+/**
  * Pose model weights. MediaPipe's own hosting is the default; set
  * VITE_POSE_MODEL_URL to self-host (for offline desktop installs).
  * The full BlazePose GHUM model trades ~9 MB for better accuracy on
@@ -76,7 +89,7 @@ export function seekVideo(video: HTMLVideoElement, time: number, signal?: AbortS
  */
 export async function estimatePoseTrack(source: string, estimator: PoseEstimator, options: { sampleFps?: number; signal?: AbortSignal; onProgress?: (done: number, total: number) => void } = {}): Promise<PoseTrack> {
   const video = document.createElement('video');
-  video.muted = true; video.playsInline = true; video.preload = 'auto'; video.src = source;
+  video.muted = true; video.playsInline = true; video.preload = 'auto'; video.src = trustedVideoSource(source);
   await new Promise<void>((resolve, reject) => {
     video.addEventListener('loadeddata', () => resolve(), { once: true });
     video.addEventListener('error', () => reject(new Error('This video format cannot be decoded by the browser. Try MP4 (H.264) or WebM.')), { once: true });
@@ -119,7 +132,7 @@ export function drawSkeleton(context: CanvasRenderingContext2D, track: PoseTrack
 /** JPEG stills at the given times, with the skeleton drawn in, for the model. */
 export async function sampleFrames(source: string, track: PoseTrack | null, times: number[], options: { maxSide?: number; signal?: AbortSignal; quality?: number } = {}): Promise<Array<{ t: number; imageDataUrl: string }>> {
   const video = document.createElement('video');
-  video.muted = true; video.playsInline = true; video.preload = 'auto'; video.src = source;
+  video.muted = true; video.playsInline = true; video.preload = 'auto'; video.src = trustedVideoSource(source);
   await new Promise<void>((resolve, reject) => {
     video.addEventListener('loadeddata', () => resolve(), { once: true });
     video.addEventListener('error', () => reject(new Error('The video could not be decoded for frame sampling.')), { once: true });
@@ -172,7 +185,7 @@ export function clipRecordingSupported() {
 export async function recordSegmentClip(source: string, track: PoseTrack | null, range: VideoTimeRange, options: { overlay?: boolean; signal?: AbortSignal; maxSide?: number } = {}): Promise<{ blob: Blob; extension: string }> {
   if (!clipRecordingSupported()) throw new Error('This browser cannot record clips. Export timestamps instead.');
   const video = document.createElement('video');
-  video.muted = true; video.playsInline = true; video.preload = 'auto'; video.src = source;
+  video.muted = true; video.playsInline = true; video.preload = 'auto'; video.src = trustedVideoSource(source);
   await new Promise<void>((resolve, reject) => {
     video.addEventListener('loadeddata', () => resolve(), { once: true });
     video.addEventListener('error', () => reject(new Error('The video could not be decoded for clip export.')), { once: true });

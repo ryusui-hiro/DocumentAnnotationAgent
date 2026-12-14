@@ -11,7 +11,7 @@ import { mergeVideoSegmentResults, reviewVideoSegment, videoSegmentRecord, video
 import type { AppSettings, PoseTrack, ProviderId, TokenUsage, VeteranAspect, VeteranAssessment, VideoSegmentAnnotation } from '../types';
 import { buildMotionSeries, idleIntervals, motionMetricCatalog, scoreVeteranLikeness, trackCycles, type MotionFeatures, type MotionMetricKey } from '../videoMotion';
 import { poseTrackSchema, referenceFeatures, videoCapableModels, type VideoAnalysisResult } from '../videoAnalysis';
-import { blobToDataUrl, clipRecordingSupported, createMediaPipePoseEstimator, drawSkeleton, estimatePoseTrack, frameTimes, recordSegmentClip, sampleFrames } from '../videoPose';
+import { blobToDataUrl, clipRecordingSupported, createMediaPipePoseEstimator, drawSkeleton, estimatePoseTrack, frameTimes, recordSegmentClip, sampleFrames, trustedVideoSource } from '../videoPose';
 import './video-workspace.css';
 
 export type VideoSession = {
@@ -412,7 +412,7 @@ export default function VideoWorkspace({ session, settings, apiKey, headerSlot, 
         </div>
       </div>
       <div className="vid-stage" ref={stageRef}>
-        <video ref={videoRef} src={session.url} playsInline muted preload="auto" data-testid="video-player" onClick={togglePlay}
+        <video ref={videoRef} src={trustedVideoSource(session.url)} playsInline muted preload="auto" data-testid="video-player" onClick={togglePlay}
           onLoadedMetadata={(event) => { const video = event.currentTarget; if (!session.durationS || !session.width) update((value) => ({ ...value, durationS: video.duration, width: video.videoWidth, height: video.videoHeight })); }} />
         <canvas ref={canvasRef} className="vid-overlay" aria-hidden="true" />
       </div>
