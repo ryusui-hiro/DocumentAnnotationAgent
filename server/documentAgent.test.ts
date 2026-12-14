@@ -2006,3 +2006,43 @@ test('the Validator is not called when full-document coverage is incomplete or a
   assert.equal(noExport.validator?.status, 'not_run');
   assert.equal(noExport.toolEvents.some((event) => event.toolName === 'validate_annotations'), false);
 });
+
+test('search_page_text includes late hits in the original script without changing page or result limits', async () => {
+  const query = '設定圧力 110 kPa';
+  const lines = [
+    '短い行：' + query,
+    ...[319, 341, 600].map((n) => '測'.repeat(n) + query + '。'),
+    'İ'.repeat(400) + query + '。'.repeat(500), // Lowercasing the prefix can change its length.
+    '🌸'.repeat(201) + '値' + query + '🌸'.repeat(200),
+    '測'.repeat(450) + query + '\u0301'.repeat(400),
+    '最初' + query + '測'.repeat(700) + '次' + query,
+    ...Array.from({ length: 2 }, (_, i) => '欄' + i + query),
+  ];
+  const model = new ScriptedModel([
+    modelResponse([functionCall('search_page_text', { query: '設定圧力 110 KPA' }, { callId: 'late-hit' })]),
+    modelResponder((call) => {
+      const output = readToolResult(call, 'search_page_text');
+      assert.equal(output.pageNumber, 2);
+      assert.equal(output.totalMatches, lines.length);
+      const matches = output.matches as string[];
+      assert.equal(matches.length, 8);
+      assert.equal(matches[0], lines[0]);
+      assert.ok(matches[7]!.startsWith('最初' + query));
+      matches.forEach((excerpt, index) => {
+        assert.ok(excerpt.length <= 320);
+        assert.ok(lines[index]!.includes(excerpt));
+        assert.ok(excerpt.includes(query), 'missing hit in line ' + index);
+        assert.doesNotMatch(excerpt, /^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/);
+      });
+      return [assistantMessage('The matches are navigation hints.')];
+    }),
+  ]);
+  const result = await runDocumentAgent({
+    model: 'gpt-6-astra', reasoningEffort: 'medium', instruction: 'Locate the pressure on this page.',
+    guidelines: '', correction: '', humanDecisions: '', pageText: lines.join('\n'),
+    imageDataUrl: 'data:image/png;base64,AA==', pageNumber: 2, totalPages: 3,
+    mode: 'observe',
+  }, model);
+  model.assertComplete();
+  assert.deepEqual(result.annotations, []);
+});

@@ -10,6 +10,7 @@ import { createDocumentAnnotatorAgent, documentAnnotatorLimits, parseDocumentAnn
 import { documentExportStore } from './documentExportStore';
 import { SpreadsheetDocumentAdapter, type SpreadsheetCellChange, type SpreadsheetValue } from './spreadsheetAdapter';
 import { PagedDocumentAdapter, type DocumentAdapter, type DocumentOutline } from './documentAdapter';
+import { pageSearchExcerpt } from './searchExcerpt';
 import { privateRecordStore } from './privateRecordStore';
 import { findPositionedTextTargets, parsePositionedTextLines, type PositionedTextBlock, type PositionedTextTarget } from './textTarget';
 import { runAnnotationValidator, type ValidatedFinding, type ValidatorAnnotation } from './annotationValidator';
@@ -1335,10 +1336,17 @@ export async function runDocumentAgent(args: {
     parameters: z.object({ query: z.string().min(1).max(200) }).strict(),
     execute: async ({ query }) => {
       const normalizedQuery = query.trim().toLocaleLowerCase();
-      const allMatches = navigation.currentPageTextLines.filter((line) => line.toLocaleLowerCase().includes(normalizedQuery));
-      const matches = allMatches.slice(0, 8).map((line) => line.slice(0, 320));
+      let totalMatches = 0;
+      const matches: string[] = [];
+      for (const line of navigation.currentPageTextLines) {
+        const lower = line.toLocaleLowerCase();
+        const index = lower.indexOf(normalizedQuery);
+        if (index < 0) continue;
+        totalMatches++;
+        if (matches.length < 8) matches.push(pageSearchExcerpt(line, lower, index, normalizedQuery.length, 320));
+      }
       recordToolActivity({ toolName: 'search_page_text', phase: 'Searching', detail: `Searched page ${navigation.currentPage} for “${query.trim()}”; ${matches.length} text match${matches.length === 1 ? '' : 'es'}.`, status: 'complete', pageNumber: navigation.currentPage });
-      return JSON.stringify({ pageNumber: navigation.currentPage, query: query.trim(), matches, totalMatches: allMatches.length, note: navigation.currentPageTextLines.length ? undefined : 'No extractable text; inspect the page image.' });
+      return JSON.stringify({ pageNumber: navigation.currentPage, query: query.trim(), matches, totalMatches, note: navigation.currentPageTextLines.length ? undefined : 'No extractable text; inspect the page image.' });
     },
   });
 
