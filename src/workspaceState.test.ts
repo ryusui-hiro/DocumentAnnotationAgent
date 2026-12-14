@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readWorkspaceState, writeWorkspaceState, type WorkspaceStateStorage } from './workspaceState';
+import { attemptWorkspaceSave, readWorkspaceState, writeWorkspaceState, type WorkspaceStateStorage } from './workspaceState';
 
 function memoryStorage(): WorkspaceStateStorage {
   const values = new Map<string, string>();
@@ -37,4 +37,27 @@ test('reports a changed latest source without returning annotations from that so
   assert.deepEqual(readWorkspaceState(storage, 'deck.pptx', current), {
     status: 'changed', raw: null, previousSourceHash: previous,
   });
+});
+
+test('workspace save only reports success after the record and latest-version pointer are written', () => {
+  for (const failAt of [1, 2, Infinity]) {
+    const storage = memoryStorage();
+    let writes = 0;
+    const state = { version: 4, sourceHash: 'revision', documentAnnotations: [{ id: 'human-note' }] };
+    const saved = attemptWorkspaceSave(() => writeWorkspaceState({
+      getItem: storage.getItem,
+      setItem(key, value) {
+        if (++writes === failAt) throw new DOMException('Storage is full', 'QuotaExceededError');
+        storage.setItem(key, value);
+      },
+    }, 'contract.pdf', state.sourceHash, state));
+    assert.equal(saved, failAt === Infinity);
+    assert.equal(readWorkspaceState(storage, 'contract.pdf', state.sourceHash).status, failAt === 1 ? 'missing' : 'match');
+    assert.equal(readWorkspaceState(storage, 'contract.pdf').status, failAt === Infinity ? 'match' : 'missing');
+    assert.equal(state.documentAnnotations[0].id, 'human-note');
+  }
+});
+
+test('workspace save can report blocked localStorage without discarding the in-memory state', () => {
+  assert.equal(attemptWorkspaceSave(() => { throw new DOMException('Storage is blocked', 'SecurityError'); }), false);
 });
