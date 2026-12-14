@@ -1,3 +1,4 @@
+import { DOMParser } from '@xmldom/xmldom';
 import type { PreviewReport } from 'document-svg';
 import sharp from 'sharp';
 import type { Annotation, DocumentAnnotationRecord } from '../src/types';
@@ -112,6 +113,27 @@ function extractSvgText(svg: string) {
     .filter(Boolean);
 }
 
+function extractPdfSearchText(svg: string) {
+  // Read mixed pages once in source order. An outline label is a navigation
+  // hint, not character geometry: never synthesize selectable text from it.
+  const elements = new DOMParser().parseFromString(svg, 'image/svg+xml').getElementsByTagName('*');
+  const lines: string[] = [];
+  for (let index = 0; index < elements.length; index += 1) {
+    const element = elements.item(index);
+    if (!element || (element.namespaceURI && element.namespaceURI !== 'http://www.w3.org/2000/svg')) continue;
+    if (element.localName === 'text') {
+      // The converter may put each glyph in a tspan; tags are not word breaks.
+      const line = element.textContent?.replace(/\s+/gu, ' ').trim();
+      if (line) lines.push(line);
+    } else if (element.localName === 'path' && element.getAttribute('data-content-kind') === 'text-outline'
+      && element.getAttribute('data-semantic-role') === 'text') {
+      const label = element.getAttribute('aria-label');
+      if (label?.trim()) lines.push(label);
+    }
+  }
+  return lines;
+}
+
 function inferPdfHeadingCandidates(blocks: PositionedTextBlock[]): PdfHeadingCandidate[] {
   const fontSizes = blocks.map((block) => block.fontSize).filter((size): size is number => typeof size === 'number' && Number.isFinite(size) && size > 0).sort((left, right) => left - right);
   if (!fontSizes.length) return [];
@@ -217,7 +239,7 @@ export class PagedDocumentAdapter implements DocumentAdapter {
     if (cached) return [...cached];
     const view = this.inspect({ kind: 'page', pageNumber });
     if (view.kind !== 'page') return [];
-    const lines = extractSvgText(view.svg);
+    const lines = this.report.sourceFormat.toLowerCase() === 'pdf' ? extractPdfSearchText(view.svg) : extractSvgText(view.svg);
     this.textCache.set(pageNumber, lines);
     return [...lines];
   }
@@ -258,7 +280,9 @@ export class PagedDocumentAdapter implements DocumentAdapter {
   }
 
   search(query: string, limit = 20): DocumentSearchResult[] {
-    const normalizedQuery = query.trim().toLocaleLowerCase();
+    const pdf = this.report.sourceFormat.toLowerCase() === 'pdf';
+    const searchKey = (value: string) => (pdf ? value.normalize('NFC').replace(/\s+/gu, ' ') : value).toLocaleLowerCase();
+    const normalizedQuery = searchKey(query.trim());
     if (normalizedQuery.length < 2) return [];
     const boundedLimit = Math.min(Math.max(Math.floor(limit), 1), 50);
     const results: DocumentSearchResult[] = [];
@@ -266,7 +290,7 @@ export class PagedDocumentAdapter implements DocumentAdapter {
       if (results.length >= boundedLimit) break;
       const lines = this.getPageText(page.number);
       for (const line of lines) {
-        if (line.toLocaleLowerCase().includes(normalizedQuery)) {
+        if (searchKey(line).includes(normalizedQuery)) {
           results.push({ location: { kind: 'page', pageNumber: page.number }, excerpt: line.slice(0, 300), matchType: 'text' });
           if (results.length >= boundedLimit) break;
         }

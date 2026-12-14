@@ -1004,6 +1004,34 @@ test('the agent can search across the full paged document through the shared ada
   assert.equal(result.toolEvents.find((event) => event.toolName === 'search_document')?.detail, 'Searched the full document for “termination”; found 1 text or cell matches.');
 });
 
+test('search_document returns the original PDF outline excerpt without treating its page as inspected', async () => {
+  const adapter = new PagedDocumentAdapter('reference.pdf', {
+    sourceFormat: 'PDF', pageCount: 2,
+    pages: [
+      { number: 1, widthPoints: 200, heightPoints: 100, warningCount: 0, warnings: [], svg: '<svg><text>Index</text></svg>' },
+      { number: 2, widthPoints: 200, heightPoints: 100, warningCount: 0, warnings: [],
+        svg: '<svg><path data-content-kind="text-outline" data-semantic-role="text" aria-label="Reference: Cafe&#769;"/></svg>' },
+    ],
+  } as unknown as PreviewReport);
+  const model = new ScriptedModel([
+    modelResponse([functionCall('search_document', { query: 'Café' }, { callId: 'outline-search' })]),
+    modelResponder((call) => {
+      const output = readToolResult(call, 'search_document');
+      assert.deepEqual(output.results, [{ location: { kind: 'page', pageNumber: 2 }, excerpt: 'Reference: Cafe\u0301', matchType: 'text' }]);
+      return [assistantMessage('Page 2 still needs visual review.')];
+    }),
+  ]);
+  const result = await runDocumentAgent({
+    model: 'gpt-6-astra', reasoningEffort: 'medium', instruction: 'Locate Café in this PDF.',
+    guidelines: '', correction: '', humanDecisions: '', pageText: 'Index',
+    imageDataUrl: 'data:image/png;base64,AA==', pageNumber: 1, totalPages: 2,
+    mode: 'observe', documentAdapters: [adapter], allowNavigation: true,
+  }, model);
+  model.assertComplete();
+  assert.deepEqual(result.remainingPages, [2]);
+  assert.deepEqual(adapter.listAnnotations(), []);
+});
+
 test('the annotator delegates reading, then resumes the same RunState after human approval', async () => {
   const adapter = new PagedDocumentAdapter('accounts.pdf', {
     sourceFormat: 'PDF', pageCount: 2,
