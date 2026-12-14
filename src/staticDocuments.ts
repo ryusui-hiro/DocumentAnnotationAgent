@@ -1,4 +1,5 @@
 import JSZip from 'jszip';
+import { excelColumnIndex, excelColumnLetters } from './workbookPreview';
 import type { ConvertedDocument, ConvertedPage } from './types';
 
 export const STATIC_MAX_FILE_BYTES = 30 * 1024 * 1024;
@@ -187,6 +188,50 @@ export function staticPackagePath(base: string, target: string): string | null {
   return parts.join('/');
 }
 
+/** Only worksheet/sheetData/row/c determines cell positions. Extension
+ * records, merged ranges, tables and the declared used range do not. */
+function* worksheetChildren(parent: Element, name: string): Generator<Element> {
+  for (let node = parent.firstChild; node; node = node.nextSibling) {
+    if (node.nodeType !== 1) continue;
+    const element = node as Element;
+    if (element.localName === name && element.namespaceURI === parent.namespaceURI) yield element;
+  }
+}
+
+function* worksheetCells(document: Document) {
+  const [sheetData, duplicate] = worksheetChildren(document.documentElement, 'sheetData');
+  // Other workbook parts such as chart sheets have no cell table.
+  // Keep their empty text preview rather than failing the whole book.
+  if (!sheetData && document.documentElement.localName !== 'worksheet') return;
+  if (!sheetData || duplicate) throw new Error('The workbook contains an invalid worksheet cell table.');
+  let rowIndex = 0;
+  let lastColumn = 0;
+  let cellCount = 0;
+  for (const row of worksheetChildren(sheetData, 'row')) {
+    const reference = row.getAttribute('r');
+    const nextRow = reference === null ? rowIndex + 1 : Number(reference);
+    if ((reference !== null && !/^\+?\d+$/.test(reference.trim())) || nextRow < 1 || nextRow > 1_048_576 || nextRow < rowIndex) {
+      throw new Error('The workbook contains an invalid row index.');
+    }
+    // A repeated explicit row index must not overwrite an earlier cell.
+    if (nextRow !== rowIndex) lastColumn = 0;
+    rowIndex = nextRow;
+    let column = 0;
+    for (const cell of worksheetChildren(row, 'c')) {
+      if (++cellCount > 30_000) throw new Error('A worksheet has too many populated cells for the browser text preview. Split it or use a backend.');
+      // MS-OI29500 §2.1.590 (ISO 29500-1 §18.3.1.4): a missing r means A or the next column,
+      // including after an empty cell. Never repair a bad explicit r.
+      const address = cell.getAttribute('r');
+      const match = address === null ? null : /^([A-Z]{1,3})([1-9]\d{0,6})$/.exec(address);
+      if (address !== null && (!match || Number(match[2]) !== rowIndex)) throw new Error('The workbook contains an invalid cell address.');
+      column = match ? excelColumnIndex(match[1]) : column + 1;
+      if (column <= lastColumn || column > 16_384) throw new Error('The workbook contains an invalid cell address.');
+      lastColumn = column;
+      yield { cell, address: address ?? excelColumnLetters(column) + rowIndex };
+    }
+  }
+}
+
 async function officePages(source: Uint8Array, extension: string, fileName: string): Promise<PreviewPage[]> {
   const zip = await JSZip.loadAsync(source);
   if (Object.keys(zip.files).length > 4000) throw new Error('This Office archive contains too many parts for the browser. Use a backend.');
@@ -242,13 +287,9 @@ async function officePages(source: Uint8Array, extension: string, fileName: stri
       const path = rels.get(relationshipId(sheet));
       if (!path) throw new Error(`Worksheet ${sheet.getAttribute('name') ?? ''} does not have a supported internal source.`);
       const document = await xml(path);
-      const cells = descendants(document, 'c');
-      if (cells.length > 30_000) throw new Error('A worksheet has too many populated cells for the browser text preview. Split it or use a backend.');
       const rows: string[] = [];
       let uncachedFormula = false;
-      for (const cell of cells) {
-        const address = cell.getAttribute('r') ?? '';
-        if (!/^[A-Z]{1,3}[1-9]\d{0,6}$/.test(address)) throw new Error('The workbook contains an invalid cell address.');
+      for (const { cell, address } of worksheetCells(document)) {
         const type = cell.getAttribute('t');
         const value = descendants(cell, 'v')[0]?.textContent ?? '';
         const formula = descendants(cell, 'f')[0]?.textContent;
