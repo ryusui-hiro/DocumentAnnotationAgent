@@ -105,6 +105,18 @@ function fail(message: string, status = 400): Error & { status: number } {
   return Object.assign(new Error(message), { status });
 }
 
+// ExcelJS redirects a merged member's value setter to the top-left cell.
+// Inspect only the actual writes (including nulls and ragged rows), before
+// mutating any cells or recording an edit against a misleading address.
+function checkWriteTargets(worksheet: ExcelJS.Worksheet, start: { row: number; column: number }, values: SpreadsheetValue[][]) {
+  values.forEach((row, dy) => row.forEach((_, dx) => {
+    const cell = worksheet.findCell(start.row + dy, start.column + dx);
+    if (cell?.isMerged && cell.master !== cell) {
+      throw fail(`Cannot write to merged cell ${worksheet.name}!${cell.address}. Target its top-left cell ${cell.master.address} instead.`);
+    }
+  }));
+}
+
 function normalizeValue(value: unknown): SpreadsheetValue {
   if (value === null || value === undefined) return null;
   if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return value;
@@ -237,6 +249,7 @@ export class SpreadsheetDocumentAdapter implements DocumentAdapter, SpreadsheetI
       if (target.start.row !== start.row || target.start.column !== start.column || target.end.row !== expectedEndRow || target.end.column !== expectedEndColumn) {
         throw fail('The declared cell range must match the full write-range values.');
       }
+      if (!rejected) checkWriteTargets(worksheet, start, values);
       change = this.recordChange({
         operation: 'write_range', sheetName: worksheet.name, range: `${cellAddress(start.row, start.column)}:${cellAddress(expectedEndRow, expectedEndColumn)}`, values, reason,
         confidence: annotation.confidence, reviewPriority: annotation.reviewPriority, requiresReview,
@@ -249,6 +262,7 @@ export class SpreadsheetDocumentAdapter implements DocumentAdapter, SpreadsheetI
       const value = values[0]?.[0];
       if (value === undefined) throw fail('Cell annotations must provide exactly one value.');
       if (annotation.operation === 'create_column' && (typeof value !== 'string' || !value.trim() || value.length > 120)) throw fail('Column headers must contain 1 to 120 characters.');
+      if (!rejected) checkWriteTargets(worksheet, cell, [[value]]);
       change = this.recordChange({
         operation: annotation.operation, sheetName: worksheet.name, range: cellAddress(cell.row, cell.column), values: [[value]], reason,
         confidence: annotation.confidence, reviewPriority: annotation.reviewPriority, requiresReview,
@@ -385,7 +399,7 @@ export class SpreadsheetDocumentAdapter implements DocumentAdapter, SpreadsheetI
     const existing = this.changes.get(change.id);
     if (existing) return existing;
     if (!change.requiresReview || change.approved || change.rejected) throw fail('Only unresolved spreadsheet changes can be registered.', 409);
-    this.getWorksheet(change.sheetName);
+    const worksheet = this.getWorksheet(change.sheetName);
 
     let normalized = { ...change, values: change.values.map((row) => [...row]) };
     if (change.operation === 'write_range') {
@@ -400,6 +414,8 @@ export class SpreadsheetDocumentAdapter implements DocumentAdapter, SpreadsheetI
     }
     if (change.operation === 'write_range') parseRangeBounds(normalized.range);
     else if (parseRange(normalized.range).count !== 1) throw fail('A single-cell spreadsheet change must target one cell.');
+    const start = parseCellAddress(normalized.range.split(':')[0]!);
+    checkWriteTargets(worksheet, start, normalized.operation === 'write_range' ? normalized.values : [[null]]);
     this.changes.set(normalized.id, normalized);
     this.annotations.set(normalized.id, this.annotationFromChange(normalized));
     return normalized;
@@ -477,6 +493,7 @@ export class SpreadsheetDocumentAdapter implements DocumentAdapter, SpreadsheetI
       ? existing.range
       : undefined;
     const address = existingAddress ?? this.nextEmptyColumnAddress(sheetName, headerRow);
+    checkWriteTargets(worksheet, parseCellAddress(address), [[header]]);
     const change = this.recordChange({ operation: 'create_column', sheetName: worksheet.name, range: address, values: [[header.trim()]], reason, requiresReview: Boolean(options.requiresReview), ...(options.requiresReview ? {} : { approved: true }) }, options.id);
     if (!options.requiresReview) this.applyChange(change);
     return change;
@@ -495,7 +512,8 @@ export class SpreadsheetDocumentAdapter implements DocumentAdapter, SpreadsheetI
     const searchEnd = Math.min(maxWorkbookColumns, Math.max(worksheet.columnCount, maxReservedColumn) + 1);
     let column = 0;
     for (let index = 1; index <= searchEnd; index += 1) {
-      if (normalizeValue(row.getCell(index).value) === null && !reservedColumns.has(index)) { column = index; break; }
+      const cell = row.getCell(index);
+      if (cell.master === cell && normalizeValue(cell.value) === null && !reservedColumns.has(index)) { column = index; break; }
     }
     if (column === 0) throw fail('The worksheet has no available column.');
     return cellAddress(headerRow, column);
@@ -504,6 +522,7 @@ export class SpreadsheetDocumentAdapter implements DocumentAdapter, SpreadsheetI
   writeCell(sheetName: string, address: string, value: SpreadsheetValue, reason: string, confidence: number | undefined, requiresReview: boolean, id?: string) {
     const worksheet = this.getWorksheet(sheetName);
     const parsed = parseCellAddress(address);
+    checkWriteTargets(worksheet, parsed, [[value]]);
     if (!requiresReview) worksheet.getCell(parsed.row, parsed.column).value = value;
     return this.recordChange({ operation: 'write_cell', sheetName: worksheet.name, range: cellAddress(parsed.row, parsed.column), values: [[value]], reason, confidence, requiresReview, ...(!requiresReview ? { approved: true } : {}) }, id);
   }
@@ -516,6 +535,7 @@ export class SpreadsheetDocumentAdapter implements DocumentAdapter, SpreadsheetI
     if (cellCount > maxRangeCells || start.row + values.length - 1 > maxWorkbookRows || start.column + Math.max(...values.map((row) => row.length)) - 1 > maxWorkbookColumns) {
       throw fail(`A write range may contain at most ${maxRangeCells} cells and must fit within Excel limits.`, 413);
     }
+    checkWriteTargets(worksheet, start, values);
     if (!requiresReview) values.forEach((row, rowIndex) => row.forEach((value, columnIndex) => {
       worksheet.getCell(start.row + rowIndex, start.column + columnIndex).value = value;
     }));
@@ -532,7 +552,12 @@ export class SpreadsheetDocumentAdapter implements DocumentAdapter, SpreadsheetI
     if (!change) throw fail('Spreadsheet change not found.', 404);
     if (change.rejected) throw fail('A rejected spreadsheet change cannot be approved.', 409);
     if (change.reviewOutcome && !change.requiresReview) return change;
-    if (!change.approved) this.applyChange(change);
+    if (!change.approved) {
+      // A pending edit may predate merged-cell validation.
+      const start = parseCellAddress(change.range.split(':')[0]!);
+      checkWriteTargets(this.getWorksheet(change.sheetName), start, change.operation === 'write_range' ? change.values : [[null]]);
+      this.applyChange(change);
+    }
     const approved = { ...change, requiresReview: false, approved: true, reviewOutcome: 'approved' as const };
     this.changes.set(changeId, approved);
     this.annotations.set(changeId, this.annotationFromChange(approved));
