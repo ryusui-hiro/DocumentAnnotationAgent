@@ -10,7 +10,8 @@ import { safeExtractionName } from '../extraction';
 import { mergeVideoSegmentResults, reviewVideoSegment, videoSegmentRecord, videoSegmentStatus, type VideoReviewDecision } from '../documentAnnotations';
 import type { AppSettings, PoseTrack, ProviderId, TokenUsage, VeteranAspect, VeteranAssessment, VideoSegmentAnnotation } from '../types';
 import { buildMotionSeries, idleIntervals, motionMetricCatalog, scoreVeteranLikeness, trackCycles, type MotionFeatures, type MotionMetricKey } from '../videoMotion';
-import { poseTrackSchema, referenceFeatures, videoCapableModels, type VideoAnalysisResult } from '../videoAnalysis';
+import { poseTrackSchema, referenceFeatures, type VideoAnalysisResult } from '../videoAnalysis';
+import { modelCapabilities, videoCapableModelLabels, videoUnavailableReason } from '../modelCapabilities';
 import { blobToDataUrl, clipRecordingSupported, createMediaPipePoseEstimator, drawSkeleton, estimatePoseTrack, frameTimes, recordSegmentClip, sampleFrames, trustedVideoSource } from '../videoPose';
 import './video-workspace.css';
 
@@ -109,10 +110,18 @@ export default function VideoWorkspace({ session, settings, apiKey, headerSlot, 
   const confirmed = segments.filter((segment) => ['auto', 'approved', 'corrected'].includes(videoSegmentStatus(segment)));
   const selected = segments.find((segment) => segment.id === selectedId) ?? null;
   const current = segments.find((segment) => time >= segment.timeRange.start && time < segment.timeRange.end && !segment.rejected);
-  const videoCapable = videoCapableModels.has(settings.model);
+  // The capability table decides whether the clip can be sent; frames, skeleton and measurements are always sent.
+  const clipUnavailable = videoUnavailableReason(settings.model, settings.provider);
+  const videoCapable = clipUnavailable === null;
+  const modelLabel = modelCapabilities(settings.model)?.label ?? settings.model;
   const exportReady = segments.length > 0 && pending.length === 0 && !busy;
   const primary: 'pose' | 'run' | 'review' | 'export' = !session.track ? 'pose' : !segments.length ? 'run' : pending.length ? 'review' : 'export';
   const providerName = settings.provider === 'codex-app-server' ? 'Codex App Server' : settings.provider === 'azure-openai' ? 'Azure OpenAI' : settings.provider === 'openai-compatible' ? 'Compatible API' : 'OpenAI API';
+  const clipNote = clipUnavailable === 'model'
+    ? tr({ ja: '{model}は動画を受け付けないため、骨格入りのフレームと計測値だけを送ります。動画も送るには設定で{models}を選んでください。', en: '{model} doesn’t accept video, so it gets frames with the skeleton and the measurements only. To send the clip too, choose {models} in Settings.', 'zh-CN': '{model} 不接受视频，因此只发送带骨架的帧和测量值。若要同时发送视频，请在设置中选择 {models}。' }, { model: modelLabel, models: videoCapableModelLabels().join(' / ') })
+    : clipUnavailable === 'provider'
+      ? tr({ ja: '{provider}では動画を送れないため、{model}には骨格入りのフレームと計測値だけを送ります。動画も送るにはOpenAI APIかOpenAI互換APIを選んでください。', en: '{provider} can’t carry video, so {model} gets frames with the skeleton and the measurements only. To send the clip too, choose OpenAI API or a compatible API.', 'zh-CN': '{provider} 无法传送视频，因此 {model} 只收到带骨架的帧和测量值。若要同时发送视频，请选择 OpenAI API 或兼容 API。' }, { provider: providerName, model: modelLabel })
+      : '';
   const assessmentName = (value: VeteranAssessment) => ({
     veteran: tr({ ja: '熟練', en: 'Veteran', 'zh-CN': '熟练' }), developing: tr({ ja: '習熟中', en: 'Developing', 'zh-CN': '熟练中' }),
     novice: tr({ ja: '未熟', en: 'Novice', 'zh-CN': '新手' }), unclear: tr({ ja: '判定不可', en: 'Unclear', 'zh-CN': '无法判断' }),
@@ -231,6 +240,7 @@ export default function VideoWorkspace({ session, settings, apiKey, headerSlot, 
         const blob: Blob = session.file ? session.file : await (await fetch(session.url)).blob();
         const type = blob.type || 'video/mp4';
         if (blob.size <= maxClipBytes && /^video\/(mp4|webm|quicktime)$/u.test(type)) clip = { dataUrl: (await blobToDataUrl(blob)).replace(/^data:[^;]+;/u, `data:${type};`) };
+        else setNotice(tr({ ja: 'この動画は{size} MBを超えるかMP4・WebM・MOV以外のため、フレームと計測値だけを送ります。', en: 'This video is over {size} MB or not MP4, WebM or MOV, so only frames and measurements are sent.', 'zh-CN': '该视频超过 {size} MB 或不是 MP4、WebM、MOV，因此只发送帧和测量值。' }, { size: String(Math.floor(maxClipBytes / 1_000_000)) }));
       }
       setTask({ kind: 'run', label: measureOnly ? tr({ ja: '計測中', en: 'Measuring', 'zh-CN': '正在测量' }) : tr({ ja: '{model} が解析中', en: '{model} is analyzing', 'zh-CN': '{model} 正在分析' }, { model: settings.model }) });
       const response = await apiFetch('/api/ai/video-analysis', {
@@ -450,12 +460,13 @@ export default function VideoWorkspace({ session, settings, apiKey, headerSlot, 
         </details>
         <div className="ocr-run-row">
           <select className="vid-mode" aria-label={tr({ ja: '解析方法', en: 'Analysis', 'zh-CN': '分析方式' })} value={measureOnly ? 'measure' : 'ai'} disabled={busy} onChange={(event) => setMeasureOnly(event.target.value === 'measure')} data-testid="video-mode">
-            <option value="ai">{`${providerName} · ${settings.model}${videoCapable ? '' : ` (${tr({ ja: 'フレームのみ', en: 'frames only', 'zh-CN': '仅帧' })})`}`}</option>
+            <option value="ai">{`${providerName} · ${modelLabel}${videoCapable ? '' : ` (${tr({ ja: 'フレームのみ', en: 'frames only', 'zh-CN': '仅帧' })})`}`}</option>
             <option value="measure">{tr({ ja: '計測のみ（AIなし）', en: 'Measure only (no AI)', 'zh-CN': '仅测量（不用 AI）' })}</option>
           </select>
           {task?.kind === 'run' ? <button className="ocr-button" onClick={stop}><StopCircle size={14} />{tr({ ja: '停止', en: 'Stop', 'zh-CN': '停止' })}</button>
             : <button className={`ocr-button${primary === 'run' ? ' ocr-dark' : ''}`} data-testid="run-video" disabled={busy || !session.track || instruction.trim().length < 2} onClick={() => void run()}><Sparkles size={14} />{segments.length ? tr({ ja: 'もう一度実行', en: 'Run again', 'zh-CN': '重新运行' }) : tr({ ja: '実行', en: 'Run', 'zh-CN': '运行' })}</button>}
         </div>
+        {!measureOnly && clipNote && <p className="vid-privacy vid-clip-note" role="note" data-testid="video-clip-unavailable"><CircleAlert size={12} /><span>{clipNote}{onOpenSettings && <> <button className="ocr-text-button" disabled={busy} onClick={onOpenSettings}>{tr({ ja: '設定を開く', en: 'Open Settings', 'zh-CN': '打开设置' })}</button></>}</span></p>}
         {task?.kind === 'run' && <div className="vid-task" role="status"><LoaderCircle className="spin" size={13} /><span>{task.label}</span></div>}
         {task?.kind === 'clips' && <div className="vid-task" role="status"><LoaderCircle className="spin" size={13} /><span>{task.label} {(task.done ?? 0) + 1}/{task.total}</span><button className="ocr-text-button" onClick={stop}>{tr({ ja: '停止', en: 'Stop', 'zh-CN': '停止' })}</button></div>}
       </section>

@@ -25,7 +25,6 @@ const extension = (dataUrl: string) => dataUrl.startsWith('data:image/png') ? 'p
 export function createCodexVideoAdapter(createClient: () => VideoAppServerClient = () => new AppServerClient()): VideoModelAdapter {
   return {
     provider: 'codex-app-server',
-    acceptsVideo: false,
     async analyze(request) {
       if (process.env.CODEX_APP_SERVER_DISABLED === 'true') throw new Error('Codex App Server is disabled.');
       request.signal?.throwIfAborted();

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   DEFAULT_MODEL_ID, effortForModel, isModelId, isReasoningEffortAllowed, modelAcceptsVideo, modelCapabilities,
-  modelCapabilityTable, modelIds, supportedReasoningEfforts, videoInputMode,
+  modelCapabilityTable, modelIds, supportedReasoningEfforts, videoCapableModelLabels, videoInputMode, videoUnavailableReason,
 } from './modelCapabilities';
 import { defaultSettings, modelCatalog } from './settings';
 
@@ -65,4 +65,15 @@ test('video input is a capability of the model and the provider, not a model-nam
   for (const model of ['gpt-6-astra', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'unknown-model']) {
     assert.equal(modelAcceptsVideo(model, 'openai-api'), false, model);
   }
+});
+
+test('the reason a clip cannot be sent separates the model from the provider', () => {
+  assert.equal(videoUnavailableReason('gpt-6.3-astra'), null);
+  assert.equal(videoUnavailableReason('gpt-6.3-astra', 'openai-api'), null);
+  assert.equal(videoUnavailableReason('gpt-6.3-astra', 'azure-openai'), 'provider');
+  assert.equal(videoUnavailableReason('gpt-6.3-astra', 'codex-app-server'), 'provider');
+  assert.equal(videoUnavailableReason('gpt-6.3-astra', 'local-measurement'), 'provider');
+  assert.equal(videoUnavailableReason('gpt-6-astra', 'openai-api'), 'model');
+  assert.equal(videoUnavailableReason('gpt-6-astra', 'azure-openai'), 'model', 'the model reason wins: changing provider alone would not help');
+  assert.deepEqual(videoCapableModelLabels(), ['GPT-6.3 Astra']);
 });

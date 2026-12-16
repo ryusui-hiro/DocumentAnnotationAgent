@@ -2,13 +2,14 @@
 // The model sees sampled frames (and the clip when the provider accepts video)
 // plus a skeleton-derived motion summary. Its JSON is untrusted: it is parsed
 // with zod, bounded, and every metric it cites is re-measured locally.
-import type OpenAI from 'openai';
+import { toFile, type default as OpenAI } from 'openai';
 import { z } from 'zod';
 import type { PoseTrack, TokenUsage, VeteranAspect, VideoSegmentAnnotation, VideoTimeRange } from './types';
 import {
   BLAZEPOSE_KEYPOINT_COUNT, buildMotionSeries, motionMetricCatalog, motionMetricKeys, motionSummary, proposeSegments,
   scoreVeteranLikeness, segmentFeatures, trackCycles, type MotionFeatures, type MotionMetricKey, type MotionSeries, type MotionSummary,
 } from './videoMotion';
+import { videoUnavailableReason } from './modelCapabilities';
 
 export const videoAnalysisLimits = {
   frames: 32,
@@ -138,32 +139,49 @@ export type VideoModelRequest = {
 export type VideoModelResponse = { outputText: string; usage: TokenUsage; videoInput: 'clip' | 'frames'; warnings: string[] };
 
 /**
- * One provider. GPT-6.3-Astra's video input shape is not documented in this
- * repository, so the OpenAI adapter below assumes a Responses API content part
- * `{ type: 'input_video', video_url: 'data:video/mp4;base64,…' }` that mirrors
- * `input_image`, and falls back to frames only when the provider rejects it.
+ * One provider. Whether the clip is sent is decided by the model capability
+ * table (src/modelCapabilities.ts) from the model and `provider`, not here.
  */
 export interface VideoModelAdapter {
   readonly provider: 'openai-api' | 'azure-openai' | 'openai-compatible' | 'codex-app-server' | 'local-measurement';
-  readonly acceptsVideo: boolean;
   analyze(request: VideoModelRequest): Promise<VideoModelResponse>;
 }
 
 export const zeroTokenUsage = (): TokenUsage => ({ inputTokens: 0, outputTokens: 0, reasoningTokens: 0, cachedInputTokens: 0, totalTokens: 0 });
-/** Models this app sends the clip to. Others receive sampled frames only. */
-export const videoCapableModels = new Set(['gpt-6.3-astra']);
 
+function errorStatus(error: unknown) {
+  return error && typeof error === 'object' && 'status' in error ? Number((error as { status?: unknown }).status) : 0;
+}
 function looksLikeUnsupportedVideo(error: unknown) {
-  const status = error && typeof error === 'object' && 'status' in error ? Number((error as { status?: unknown }).status) : 0;
+  const status = errorStatus(error);
   const message = error instanceof Error ? error.message : '';
-  return (status === 400 || status === 415 || status === 422) && /video|input_video|unsupported|content type|invalid.*(type|content)/iu.test(message);
+  return (status === 400 || status === 415 || status === 422) && /video|input_video_reference|video_read|tool|unsupported|content type|invalid.*(type|content)/iu.test(message);
 }
 
-export function createOpenAIVideoAdapter(args: { client: OpenAI; deployment?: string; provider?: 'openai-api' | 'azure-openai' | 'openai-compatible'; acceptsVideo?: boolean }): VideoModelAdapter {
+/** Decodes a validated `data:video/…;base64,` URL into an uploadable file. Browser-safe. */
+async function clipFile(dataUrl: string) {
+  const match = /^data:(video\/(?:mp4|webm|quicktime));base64,(.*)$/u.exec(dataUrl);
+  if (!match) throw new Error('The video clip is not a base64 data URL.');
+  const binary = atob(match[2]);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  const extension = match[1] === 'video/quicktime' ? 'mov' : match[1].slice(6);
+  return toFile(bytes, `clip.${extension}`, { type: match[1] });
+}
+
+/**
+ * Responses API adapter. GPT-6.3 Astra reads video through the hosted
+ * `video_read` tool (developers.openai.com/api/docs/guides/tools-video-understanding):
+ * the clip is uploaded with the Files API (`purpose: 'user_data'`), referenced as
+ * `{ type: 'input_video_reference', execution: 'server', file_id }`, and deleted
+ * once the response finishes. If the upload or the tool is refused, the same
+ * request is retried with frames only and a warning says so.
+ */
+export function createOpenAIVideoAdapter(args: { client: OpenAI; deployment?: string; provider?: 'openai-api' | 'azure-openai' | 'openai-compatible' }): VideoModelAdapter {
   const provider = args.provider ?? 'openai-api';
-  const send = async (request: VideoModelRequest, withClip: boolean) => {
+  const send = async (request: VideoModelRequest, clipFileId?: string) => {
     const content: Array<Record<string, unknown>> = [{ type: 'input_text', text: request.summaryText }];
-    if (withClip && request.clipDataUrl) content.push({ type: 'input_video', video_url: request.clipDataUrl });
+    if (clipFileId) content.push({ type: 'input_video_reference', execution: 'server', file_id: clipFileId });
     for (const frame of request.frames) {
       content.push({ type: 'input_text', text: `Frame at t=${frame.t.toFixed(2)} s` });
       content.push({ type: 'input_image', image_url: frame.imageDataUrl, detail: 'low' });
@@ -172,7 +190,8 @@ export function createOpenAIVideoAdapter(args: { client: OpenAI; deployment?: st
       model: args.deployment || request.model, store: false, max_output_tokens: 16000,
       reasoning: { effort: (request.reasoningEffort || 'medium') as 'low' | 'medium' | 'high' },
       instructions: request.instructions,
-      // `input_video` is not in the SDK's types yet; see the interface comment.
+      // `video_read` and `input_video_reference` are not in the SDK's types yet.
+      ...(clipFileId ? { tools: [{ type: 'video_read', execution: 'server' }] as never } : {}),
       input: [{ role: 'user', content: content as never }],
       text: { format: { type: 'json_schema', name: 'video_veteran_segments', strict: true, schema: request.outputSchema } },
     }, { signal: request.signal });
@@ -183,17 +202,30 @@ export function createOpenAIVideoAdapter(args: { client: OpenAI; deployment?: st
       usage: usage ? { inputTokens: usage.input_tokens, outputTokens: usage.output_tokens, reasoningTokens: usage.output_tokens_details?.reasoning_tokens ?? 0, cachedInputTokens: usage.input_tokens_details?.cached_tokens ?? 0, totalTokens: usage.total_tokens } : zeroTokenUsage(),
     };
   };
-  const acceptsVideo = args.acceptsVideo ?? true;
+  const framesOnly = async (request: VideoModelRequest, warning: string): Promise<VideoModelResponse> =>
+    ({ ...(await send(request)), videoInput: 'frames', warnings: [warning] });
   return {
-    provider, acceptsVideo,
+    provider,
     async analyze(request) {
-      const withClip = acceptsVideo && Boolean(request.clipDataUrl);
+      if (!request.clipDataUrl) return { ...(await send(request)), videoInput: 'frames', warnings: [] };
+      let fileId: string;
       try {
-        return { ...(await send(request, withClip)), videoInput: withClip ? 'clip' : 'frames', warnings: [] };
+        fileId = (await args.client.files.create({ file: await clipFile(request.clipDataUrl), purpose: 'user_data' }, { signal: request.signal })).id;
       } catch (error) {
         request.signal?.throwIfAborted();
-        if (!withClip || !looksLikeUnsupportedVideo(error)) throw error;
-        return { ...(await send(request, false)), videoInput: 'frames', warnings: ['The provider did not accept the video clip, so the analysis used sampled frames and the skeleton summary only.'] };
+        const status = errorStatus(error);
+        if (status < 400 || status >= 500) throw error;
+        return framesOnly(request, 'The provider did not accept the video upload, so the analysis used sampled frames and the skeleton summary only.');
+      }
+      try {
+        return { ...(await send(request, fileId)), videoInput: 'clip', warnings: [] };
+      } catch (error) {
+        request.signal?.throwIfAborted();
+        if (!looksLikeUnsupportedVideo(error)) throw error;
+        return framesOnly(request, 'The provider did not accept the video_read tool, so the analysis used sampled frames and the skeleton summary only.');
+      } finally {
+        // The clip is only needed for this response; do not leave it in the account's file storage.
+        await args.client.files.delete(fileId).catch(() => undefined);
       }
     },
   };
@@ -206,7 +238,7 @@ export function createOpenAIVideoAdapter(args: { client: OpenAI; deployment?: st
  */
 export function createLocalMeasurementAdapter(options: { actionLabels?: string[] } = {}): VideoModelAdapter {
   return {
-    provider: 'local-measurement', acceptsVideo: false,
+    provider: 'local-measurement',
     async analyze(request) {
       // The summary text is generated by motionSummaryText in this module.
       const context = JSON.parse(request.summaryText) as { motion: MotionSummary; reference?: MotionFeatures };
@@ -356,7 +388,8 @@ export function prepareVideoAnalysis(request: VideoAnalysisRequest) {
 export async function runVideoAnalysis(request: VideoAnalysisRequest, adapter: VideoModelAdapter, options: { model: string; reasoningEffort?: string; signal?: AbortSignal; idPrefix?: string }): Promise<VideoAnalysisResult> {
   options.signal?.throwIfAborted();
   const { series, summary, reference } = prepareVideoAnalysis(request);
-  const videoInput = adapter.acceptsVideo && request.clip && videoCapableModels.has(options.model) ? 'clip' : 'frames';
+  const unavailable = request.clip ? videoUnavailableReason(options.model, adapter.provider) : null;
+  const videoInput = request.clip && !unavailable ? 'clip' : 'frames';
   const response = await adapter.analyze({
     model: options.model,
     reasoningEffort: options.reasoningEffort,
@@ -374,8 +407,10 @@ export async function runVideoAnalysis(request: VideoAnalysisRequest, adapter: V
       if (!request.actionLabels.includes(segment.label)) throw new Error(`The model returned an action outside the supplied labels: ${segment.label}`);
     }
   }
-  const clipSkipped = request.clip && videoInput === 'frames'
-    ? [adapter.acceptsVideo ? `${options.model} is not marked as video-capable here, so the clip was not sent; the analysis used sampled frames and the skeleton summary.` : 'This provider does not accept video, so the clip was not sent; the analysis used sampled frames and the skeleton summary.']
+  const clipSkipped = unavailable && adapter.provider !== 'local-measurement'
+    ? [unavailable === 'model'
+      ? `${options.model} does not accept video, so the clip was not sent; the analysis used sampled frames and the skeleton summary.`
+      : 'This provider does not accept video, so the clip was not sent; the analysis used sampled frames and the skeleton summary.']
     : [];
   return {
     ...grounded,
