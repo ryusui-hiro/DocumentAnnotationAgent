@@ -46,7 +46,10 @@ const aiRequestRateLimit = rateLimit({ windowMs: 60_000, limit: 120, standardHea
 const pagePreviewRateLimit = rateLimit({ windowMs: 60_000, limit: 240, standardHeaders: 'draft-8', legacyHeaders: false });
 const frontendRateLimit = rateLimit({ windowMs: 60_000, limit: 600, standardHeaders: 'draft-8', legacyHeaders: false });
 
-app.use(express.json({ limit: '12mb' }));
+const jsonBody = express.json({ limit: '12mb' });
+// Video analysis carries a pose track, sampled frames and optionally the clip itself.
+const videoJsonBody = express.json({ limit: '40mb' });
+app.use((request, response, next) => (request.path === '/api/ai/video-analysis' ? videoJsonBody : jsonBody)(request, response, next));
 const allowedOrigins = new Set([
   'http://127.0.0.1:5173',
   'http://localhost:5173',
@@ -644,6 +647,48 @@ app.post('/api/ai/intent-stream', aiRequestRateLimit, async (request, response, 
     else if (status >= 400 && status < 500) response.status(status).json({ error: message });
     else next(error);
   } finally { releasePageRun?.(); response.off('close', onClose); }
+});
+
+const videoAnalysisRuns = new Set<string>();
+app.post('/api/ai/video-analysis', aiRequestRateLimit, async (request, response, next) => {
+  if (!request.body || typeof request.body !== 'object' || Array.isArray(request.body)) { response.status(400).json({ error: 'A video analysis request body is required.' }); return; }
+  const body = request.body as Record<string, unknown>;
+  const abort = new AbortController();
+  const onClose = () => { if (!response.writableEnded) abort.abort(); };
+  response.on('close', onClose);
+  const runKey = typeof body.videoId === 'string' ? body.videoId.slice(0, 100) : '';
+  let acquired = false;
+  try {
+    const { settings, model, effort } = readAIRequest(body);
+    const { parseVideoAnalysisRequest, runVideoAnalysis, createOpenAIVideoAdapter, createLocalMeasurementAdapter, createCodexVideoAdapter } = await import('./videoAnalyzer');
+    const { videoId: _videoId, settings: _settings, model: _model, measureOnly, ...payload } = body;
+    const parsed = parseVideoAnalysisRequest(payload);
+    if (!runKey) { response.status(400).json({ error: 'A video identifier is required.' }); return; }
+    if (videoAnalysisRuns.has(runKey)) { response.status(409).json({ error: 'This video is already being analyzed. Wait for it to finish or stop it first.' }); return; }
+    if (videoAnalysisRuns.size >= 3) { response.status(429).json({ error: 'Three videos are already being analyzed. Retry when one finishes.' }); return; }
+    let adapter;
+    if (measureOnly === true) adapter = createLocalMeasurementAdapter({ actionLabels: parsed.actionLabels });
+    else if (settings.provider === 'codex-app-server') adapter = createCodexVideoAdapter();
+    else {
+      const config = configuredModel(model, settings);
+      if (!config) { response.status(503).json({ error: 'Connect an API in settings, or choose Codex App Server with an authenticated local CLI.' }); return; }
+      adapter = createOpenAIVideoAdapter({ client: config.client, deployment: config.deployment, provider: config.provider as 'openai-api' | 'azure-openai' | 'openai-compatible' });
+    }
+    videoAnalysisRuns.add(runKey); acquired = true;
+    const result = await runVideoAnalysis(parsed, adapter, { model, reasoningEffort: effort, signal: abort.signal, idPrefix: `${runKey.slice(0, 40)}-${Date.now().toString(36)}` });
+    if (!abort.signal.aborted) response.set('Cache-Control', 'no-store').json(result);
+  } catch (error) {
+    if (abort.signal.aborted) return;
+    const codex = (body.settings as Record<string, unknown> | undefined)?.provider === 'codex-app-server';
+    const status = error && typeof error === 'object' && 'status' in error ? Number(error.status) : 0;
+    if (status >= 400 && status < 500) response.status(status).json({ error: error instanceof Error ? error.message : 'Invalid video analysis request.' });
+    else if (codex) response.status(502).json({ error: safeCodexAppServerError(error) });
+    else if (error instanceof Error && /schema|JSON|outside the supplied labels|bounded size/u.test(error.message)) response.status(502).json({ error: error.message });
+    else next(error);
+  } finally {
+    if (acquired) videoAnalysisRuns.delete(runKey);
+    response.off('close', onClose);
+  }
 });
 
 app.get('/api/demo/termination-contract', demoFileRateLimit, async (_request, response, next) => {

@@ -1,4 +1,4 @@
-import type { Annotation, AnnotationCandidate, AnnotationReviewPriority, DocumentAnnotationRecord, NormalizedTextBox, SpreadsheetCellChange, TextAnchor } from './types';
+import type { Annotation, AnnotationCandidate, AnnotationReviewPriority, DocumentAnnotationRecord, NormalizedTextBox, SpreadsheetCellChange, TextAnchor, VeteranRationale, VideoSegmentAnnotation, VideoSegmentDetail, VideoTimeRange } from './types';
 import { annotationReviewStatus } from './annotationStatus';
 
 function visualTarget(annotation: Annotation, fileType: string): DocumentAnnotationRecord['target'] {
@@ -364,4 +364,139 @@ export function readStoredDocumentAnnotationRecords(raw: string | null, document
   } catch {
     return [];
   }
+}
+
+// ---- Video segments ------------------------------------------------------------
+// Video segments share the canonical record and review states with documents:
+// an AI segment is `auto` or `needs_review`, a human decision makes it
+// `approved`, `corrected` or `rejected`, and later AI runs never overwrite it.
+
+export function videoSegmentStatus(segment: Pick<VideoSegmentAnnotation, 'rejected' | 'reviewOutcome' | 'reviewedByHuman' | 'source' | 'requiresReview'>): DocumentAnnotationRecord['status'] {
+  return segment.rejected ? 'rejected' : annotationReviewStatus(segment);
+}
+
+export function videoSegmentRecord(videoId: string, sourceHash: string | undefined, segment: VideoSegmentAnnotation): DocumentAnnotationRecord {
+  const status = videoSegmentStatus(segment);
+  const evidence = segment.detail.rationale.flatMap((item) => item.evidence.map((value) => `${value.metric}=${value.value}${value.unit === 'ratio' || value.unit === 'count' || value.unit === 'score' ? '' : ` ${value.unit}`}`));
+  return {
+    id: segment.id,
+    documentId: videoId,
+    ...(sourceHash ? { sourceHash } : {}),
+    target: { kind: 'video', timeRange: { ...segment.timeRange } },
+    label: segment.label,
+    evidence: [...new Set(evidence)].join('; '),
+    explanation: segment.note,
+    reviewPriority: segment.reviewPriority ?? (status === 'needs_review' ? 'high' : 'medium'),
+    status,
+    ...(segment.confidence !== undefined ? { confidence: segment.confidence } : {}),
+    note: segment.note,
+    reason: segment.reviewReason ?? '',
+    ...(segment.color ? { color: segment.color } : {}),
+    source: segment.source,
+    requiresReview: status === 'needs_review',
+    reviewedByHuman: status === 'approved' || status === 'corrected' || (status === 'rejected' && Boolean(segment.reviewedByHuman)),
+    video: structuredClone(segment.detail),
+  };
+}
+
+const veteranAspectSet = new Set(['posture', 'timing', 'economy', 'consistency', 'safety']);
+const veteranAssessmentSet = new Set(['veteran', 'developing', 'novice', 'unclear']);
+const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+
+function readVideoDetail(value: unknown, fallbackAction: string): VideoSegmentDetail | null {
+  if (!isRecord(value)) return null;
+  const rationale = Array.isArray(value.rationale) ? value.rationale.slice(0, 6).flatMap((item) => {
+    if (!isRecord(item) || !veteranAspectSet.has(String(item.aspect)) || typeof item.claim !== 'string') return [];
+    const evidence = Array.isArray(item.evidence) ? item.evidence.slice(0, 6).flatMap((entry) => isRecord(entry) && typeof entry.metric === 'string' && finite(entry.value)
+      ? [{
+        metric: entry.metric.slice(0, 60), value: entry.value, unit: typeof entry.unit === 'string' ? entry.unit.slice(0, 20) : '',
+        ...(finite(entry.reference) ? { reference: entry.reference } : {}),
+        ...(typeof entry.verified === 'boolean' ? { verified: entry.verified } : {}),
+        ...(finite(entry.claimed) ? { claimed: entry.claimed } : {}),
+      }] : []) : [];
+    return [{ aspect: item.aspect as VeteranRationale['aspect'], claim: item.claim.slice(0, 600), evidence }];
+  }) : [];
+  const features = isRecord(value.features) ? Object.fromEntries(Object.entries(value.features).slice(0, 40).filter(([, number]) => finite(number))) as Record<string, number> : {};
+  return {
+    action: typeof value.action === 'string' && value.action.trim() ? value.action.slice(0, 120) : fallbackAction,
+    ...(Number.isInteger(value.step) && Number(value.step) >= 1 ? { step: Number(value.step) } : {}),
+    assessment: veteranAssessmentSet.has(String(value.assessment)) ? value.assessment as VideoSegmentDetail['assessment'] : 'unclear',
+    veteranLikeness: boundedNumber(value.veteranLikeness, 0, 0, 1),
+    rationale,
+    keyFrameTimes: Array.isArray(value.keyFrameTimes) ? value.keyFrameTimes.filter(finite).slice(0, 6) : [],
+    features,
+  };
+}
+
+/** Restores UI segments from canonical records, ignoring anything that is not a well-formed video record. */
+export function restoreVideoSegments(value: unknown): VideoSegmentAnnotation[] {
+  if (!Array.isArray(value)) return [];
+  const byId = new Map<string, VideoSegmentAnnotation>();
+  for (const raw of value.slice(0, 500)) {
+    if (!isRecord(raw) || typeof raw.id !== 'string' || typeof raw.label !== 'string' || !isRecord(raw.target) || raw.target.kind !== 'video' || !isRecord(raw.target.timeRange)) continue;
+    const start = Number(raw.target.timeRange.start); const end = Number(raw.target.timeRange.end);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start || end > 24 * 3600) continue;
+    const label = raw.label.slice(0, 120);
+    const detail = readVideoDetail(raw.video, label);
+    if (!detail) continue;
+    const status = annotationStatuses.has(String(raw.status)) ? raw.status as DocumentAnnotationRecord['status'] : 'auto';
+    const source = raw.source === 'manual' ? 'manual' : raw.source === 'demo' ? 'demo' : 'ai';
+    byId.set(raw.id, {
+      id: raw.id.slice(0, 100), timeRange: { start, end }, label,
+      note: typeof raw.note === 'string' ? raw.note.slice(0, 2000) : typeof raw.explanation === 'string' ? raw.explanation.slice(0, 2000) : '',
+      ...(typeof raw.color === 'string' && /^#[0-9a-f]{6}$/iu.test(raw.color) ? { color: raw.color } : {}),
+      source,
+      ...(finite(raw.confidence) ? { confidence: Math.min(1, Math.max(0, raw.confidence)) } : {}),
+      reviewPriority: reviewPriorities.has(String(raw.reviewPriority)) ? raw.reviewPriority as AnnotationReviewPriority : status === 'needs_review' ? 'high' : 'medium',
+      requiresReview: status === 'needs_review',
+      ...(typeof raw.reason === 'string' && raw.reason ? { reviewReason: raw.reason.slice(0, 1000) } : {}),
+      reviewedByHuman: status === 'approved' || status === 'corrected' || (status === 'rejected' && raw.reviewedByHuman === true),
+      ...(status === 'approved' || status === 'corrected' ? { reviewOutcome: status } : {}),
+      ...(status === 'rejected' ? { rejected: true } : {}),
+      detail,
+    });
+  }
+  return [...byId.values()].sort((a, b) => a.timeRange.start - b.timeRange.start);
+}
+
+export type VideoReviewDecision =
+  | { action: 'approve' }
+  | { action: 'correct'; patch: Partial<Pick<VideoSegmentAnnotation, 'label' | 'note' | 'timeRange'>> & { assessment?: VideoSegmentDetail['assessment'] } }
+  | { action: 'reject' };
+
+/** Applies one human decision. The same three actions as document review (HumanDecisionAction). */
+export function reviewVideoSegment(segment: VideoSegmentAnnotation, decision: VideoReviewDecision): VideoSegmentAnnotation {
+  const base = { ...segment, requiresReview: false, reviewedByHuman: true, reviewReason: undefined };
+  if (decision.action === 'reject') return { ...base, rejected: true, reviewOutcome: undefined };
+  if (decision.action === 'approve') return { ...base, rejected: false, reviewOutcome: segment.source === 'manual' ? 'corrected' : 'approved' };
+  const { assessment, ...patch } = decision.patch;
+  const timeRange = patch.timeRange && Number.isFinite(patch.timeRange.start) && Number.isFinite(patch.timeRange.end) && patch.timeRange.end > patch.timeRange.start && patch.timeRange.start >= 0
+    ? { start: patch.timeRange.start, end: patch.timeRange.end } : segment.timeRange;
+  const label = patch.label?.trim() ? patch.label.trim().slice(0, 120) : segment.label;
+  return {
+    ...base, ...patch, label, timeRange, rejected: false, reviewOutcome: 'corrected',
+    note: (patch.note ?? segment.note).slice(0, 2000),
+    detail: { ...segment.detail, action: label, ...(assessment ? { assessment } : {}) },
+  };
+}
+
+const temporalIou = (a: VideoTimeRange, b: VideoTimeRange) => {
+  const intersection = Math.max(0, Math.min(a.end, b.end) - Math.max(a.start, b.start));
+  const union = Math.max(a.end, b.end) - Math.min(a.start, b.start);
+  return union > 0 ? intersection / union : 0;
+};
+
+/**
+ * Merges a new AI run into the current segments. Manual and human-reviewed
+ * segments stay as they are; earlier unreviewed AI segments are replaced. An
+ * incoming segment is dropped when it reuses a protected ID or repeats a
+ * rejected or reviewed one (same action, ≥80% temporal overlap).
+ */
+export function mergeVideoSegmentResults(current: VideoSegmentAnnotation[], incoming: VideoSegmentAnnotation[]): VideoSegmentAnnotation[] {
+  const kept = current.filter((segment) => segment.source === 'manual' || segment.reviewedByHuman || segment.rejected);
+  const protectedIds = new Set(kept.map((segment) => segment.id));
+  const normalized = (label: string) => label.trim().toLowerCase().replace(/\s+/gu, ' ');
+  const fresh = incoming.filter((segment) => !protectedIds.has(segment.id) && !kept.some((other) =>
+    normalized(other.label) === normalized(segment.label) && temporalIou(other.timeRange, segment.timeRange) >= 0.8));
+  return [...kept, ...fresh].sort((a, b) => a.timeRange.start - b.timeRange.start);
 }

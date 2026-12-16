@@ -2,6 +2,7 @@ import OpenAI, { type ClientOptions } from 'openai';
 import { runIntentAnnotationWithOpenAI, type IntentAnnotationInput } from './intentAnnotation';
 import type { PaperBlock, PaperPageResult } from './paperOcrTypes';
 import type { AppSettings, ProviderId } from './types';
+import { createLocalMeasurementAdapter, createOpenAIVideoAdapter, parseVideoAnalysisRequest, runVideoAnalysis, type VideoAnalysisResult } from './videoAnalysis';
 
 /** Supplied by the user for this session; this module never persists credentials. */
 export type StaticProviderSettings = AppSettings & { apiKey: string };
@@ -82,6 +83,28 @@ export async function runStaticIntent(args: StaticIntentInput, transport: Static
     return { ...result, status: 'complete', blocks: result.blocks.map(block => ({ ...block, source: 'ai', provisional: false })) };
   } catch (error) {
     args.signal?.throwIfAborted();
+    throw publicProviderError(error, settings.apiKey);
+  }
+}
+
+/** Video analysis in the browser: the same validation, prompt and grounding as the server. */
+export async function runStaticVideoAnalysis(body: Record<string, unknown>, signal?: AbortSignal, transport: StaticProviderTransport = {}): Promise<VideoAnalysisResult> {
+  signal?.throwIfAborted();
+  const { videoId, settings: rawSettings, model: rawModel, measureOnly, ...payload } = body;
+  if (typeof videoId !== 'string' || !videoId) throw Object.assign(new Error('A video identifier is required.'), { status: 400 });
+  const request = parseVideoAnalysisRequest(payload);
+  const settings = { ...(rawSettings as StaticProviderSettings) };
+  const model = typeof rawModel === 'string' ? rawModel : settings.model;
+  const idPrefix = `${videoId.slice(0, 40)}-${Date.now().toString(36)}`;
+  if (measureOnly === true) return runVideoAnalysis(request, createLocalMeasurementAdapter({ actionLabels: request.actionLabels }), { model, signal, idPrefix });
+  const client = new OpenAI(staticClientOptions(settings, transport));
+  try {
+    return await runVideoAnalysis(request, createOpenAIVideoAdapter({
+      client, provider: settings.provider as 'openai-api' | 'azure-openai' | 'openai-compatible',
+      deployment: settings.provider === 'azure-openai' ? settings.azureDeployment.trim() : undefined,
+    }), { model, reasoningEffort: settings.reasoningEffort, signal, idPrefix });
+  } catch (error) {
+    signal?.throwIfAborted();
     throw publicProviderError(error, settings.apiKey);
   }
 }

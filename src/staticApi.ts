@@ -1,6 +1,6 @@
 import { assetUrl } from './runtime';
 import { importStaticDocument } from './staticDocuments';
-import { runStaticIntent, staticTestConnection } from './staticProvider';
+import { runStaticIntent, runStaticVideoAnalysis, staticTestConnection } from './staticProvider';
 import { createSvgPreviewUrl, revokeSvgPreviewUrl } from 'document-svg/preview-ui';
 import type { ConvertedDocument } from './types';
 import type { PaperOcrDemo } from './paperOcrTypes';
@@ -115,6 +115,11 @@ export async function staticApiFetch(path: string, init?: RequestInit): Promise<
     const body=typeof init?.body==='string'?JSON.parse(init.body):{};
     if(route==='/api/ai/test')return json(await staticTestConnection(body.settings,body.model,init?.signal??undefined));
     if(route==='/api/ai/intent-stream')return streamIntent(body,init?.signal);
+    if(route==='/api/ai/video-analysis'){
+      if(!body.measureOnly&&!body.settings?.apiKey?.trim())throw failure('Enter your API endpoint and key in Settings first.');
+      if(!body.measureOnly&&body.settings?.provider==='codex-app-server')throw failure('Codex App Server requires a connected document API server. GitHub Pages cannot start a local CLI.',503);
+      return json(await runStaticVideoAnalysis(body,init?.signal??undefined));
+    }
     const exportMatch=route.match(/^\/api\/documents\/([^/]+)\/export$/);
     if(exportMatch) {
       const { exportStaticPdf } = await import('./staticPdfExport');
