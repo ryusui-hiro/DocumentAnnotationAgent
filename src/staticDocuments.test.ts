@@ -183,3 +183,31 @@ test('animation detection checks container metadata rather than compressed image
   png.set(new TextEncoder().encode('acTL'), 12);
   assert.equal(staticImageIsAnimated(png, 'image/png'), true);
 });
+
+test('Excel browser import separates phonetic guides from shared and inline cell values', async () => {
+  const build = (phonetics: boolean) => {
+    const zip = workbookFixture();
+    const ns = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+    const guide = (reading: string) => phonetics
+      ? '<rPh sb="0" eb="2"><t>' + reading + '</t></rPh><phoneticPr fontId="1"/>' : '';
+    zip.file('xl/sharedStrings.xml', '<sst xmlns="' + ns + '">'
+      + '<si><t>東京</t>' + guide('トウキョウ') + '</si>'
+      + '<si><r><t>京都</t></r><r><t xml:space="preserve"> Station</t></r>' + guide('キョウト') + '</si></sst>');
+    zip.file('xl/worksheets/sheet1.xml', '<worksheet xmlns="' + ns + '"><sheetData><row r="1">'
+      + '<c r="A1" t="s"><v>0</v></c>'
+      + '<c r="B1" t="inlineStr"><is><t>大阪</t>' + guide('オオサカ') + '</is></c>'
+      + '<c r="C1" t="s"><v>1</v></c>'
+      + '<c r="D1" t="inlineStr"><is><r><t>神戸</t></r><r><t>港</t></r>' + guide('コウベ') + '</is></c>'
+      + '<c r="E1" t="inlineStr"><is><r><t>ABC</t></r><r><t>123</t></r></is></c>'
+      + '</row></sheetData></worksheet>');
+    return importZip(zip, 'readings.xlsx');
+  };
+  const original = await build(true);
+  const control = await build(false);
+  const svg = original.svgs.join('');
+  for (const text of ['A1: 東京', 'B1: 大阪', 'C1: 京都 Station', 'D1: 神戸港', 'E1: ABC123']) {
+    assert.ok(svg.includes('>' + text + '</text>'), text);
+  }
+  assert.deepEqual(original.svgs, control.svgs);
+  assert.notEqual(original.document.sourceHash, control.document.sourceHash);
+});
