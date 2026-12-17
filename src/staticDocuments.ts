@@ -291,14 +291,20 @@ async function officePages(source: Uint8Array, extension: string, fileName: stri
       let uncachedFormula = false;
       for (const { cell, address } of worksheetCells(document)) {
         const type = cell.getAttribute('t');
-        const value = descendants(cell, 'v')[0]?.textContent ?? '';
+        const [cachedValue] = worksheetChildren(cell, 'v');
+        const value = cachedValue?.textContent ?? '';
         const formula = descendants(cell, 'f')[0]?.textContent;
         let text = type === 's' ? strings[Number(value)] : type === 'inlineStr' ? textRuns(cell) : type === 'b' ? (value === '1' ? 'TRUE' : 'FALSE') : value;
         if (type === 's' && (!/^\d+$/.test(value) || text === undefined)) throw new Error('The workbook contains an invalid shared-string reference.');
-        if (formula && !value) { text = `[Formula without a cached result: =${formula}]`; uncachedFormula = true; }
+        // A shared formula follower can have an empty <f/>. Only t="str"
+        // with an explicit <v/> records an empty string rather than a missing result.
+        if (formula != null && !value && !(type === 'str' && cachedValue)) {
+          text = formula ? `[Formula without a cached result: =${formula}]` : '[Formula without a cached result]';
+          uncachedFormula = true;
+        }
         if (text) rows.push(`${address}: ${text}`);
       }
-      append(`${fileName} · ${sheet.getAttribute('name') ?? 'Worksheet'}`, rows, [OFFICE_WARNING, 'Worksheet cells are listed with their addresses; numeric dates are shown as stored values. Formula results are cached values and are not recalculated.', ...(uncachedFormula ? ['Some formulas have no cached result; their formulas are shown instead of calculated values.'] : [])]);
+      append(`${fileName} · ${sheet.getAttribute('name') ?? 'Worksheet'}`, rows, [OFFICE_WARNING, 'Worksheet cells are listed with their addresses; numeric dates are shown as stored values. Formula results are cached values and are not recalculated.', ...(uncachedFormula ? ['Some formulas have no cached result; these cells are marked and formula text is shown when available.'] : [])]);
     }
   }
   if (!pages.length) throw new Error('The Office file contains no readable document parts.');
