@@ -4,6 +4,7 @@ import sharp from 'sharp';
 import type { Annotation, DocumentAnnotationRecord } from '../src/types';
 import { appendPdfTextComment } from '../src/pdfAnnotation';
 import { documentAnnotationsToCsv } from './annotationCsv';
+import { pageSearchExcerpt } from './searchExcerpt';
 import { extractPositionedTextBlocks, type PositionedTextBlock } from './textTarget';
 
 export type DocumentLocation =
@@ -74,7 +75,7 @@ export interface DocumentAdapter {
   open(): DocumentOutline;
   getStructure(): DocumentOutline;
   inspect(location: DocumentLocation): DocumentView;
-  search(query: string, limit?: number): DocumentSearchResult[];
+  search(query: string, limit?: number, excerptLimit?: 200 | 300): DocumentSearchResult[];
   annotate(annotation: DocumentAnnotationRecord): DocumentAnnotationRecord;
   replaceAnnotations(annotations: DocumentAnnotationRecord[]): void;
   listAnnotations(): DocumentAnnotationRecord[];
@@ -279,7 +280,7 @@ export class PagedDocumentAdapter implements DocumentAdapter {
     return inferPageTextRowHints(this.getPositionedPageTextBlocks(pageNumber));
   }
 
-  search(query: string, limit = 20): DocumentSearchResult[] {
+  search(query: string, limit = 20, excerptLimit: 200 | 300 = 300): DocumentSearchResult[] {
     const pdf = this.report.sourceFormat.toLowerCase() === 'pdf';
     const searchKey = (value: string) => (pdf ? value.normalize('NFC').replace(/\s+/gu, ' ') : value).toLocaleLowerCase();
     const normalizedQuery = searchKey(query.trim());
@@ -290,8 +291,11 @@ export class PagedDocumentAdapter implements DocumentAdapter {
       if (results.length >= boundedLimit) break;
       const lines = this.getPageText(page.number);
       for (const line of lines) {
-        if (searchKey(line).includes(normalizedQuery)) {
-          results.push({ location: { kind: 'page', pageNumber: page.number }, excerpt: line.slice(0, 300), matchType: 'text' });
+        const key = searchKey(line);
+        const index = key.indexOf(normalizedQuery);
+        if (index >= 0) {
+          const excerpt = pageSearchExcerpt(line, key, index, normalizedQuery.length, excerptLimit === 200 ? 200 : 300, pdf);
+          results.push({ location: { kind: 'page', pageNumber: page.number }, excerpt, matchType: 'text' });
           if (results.length >= boundedLimit) break;
         }
       }

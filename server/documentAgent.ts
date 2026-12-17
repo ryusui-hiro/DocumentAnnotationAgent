@@ -1516,7 +1516,9 @@ export async function runDocumentAgent(args: {
     description: 'Search text across the full document and workbook, returning at most 20 short matching excerpts with page or sheet-cell locations. Use it to prioritize likely target locations before visually inspecting every page in the requested document scope.',
     parameters: z.object({ query: z.string().min(2).max(200) }).strict(),
     execute: async ({ query }) => {
-      const results = args.documentAdapters!.flatMap((adapter) => adapter.search(query, 20)).slice(0, 20).map((result) => ({ ...result, excerpt: result.excerpt.slice(0, 200) }));
+      // Let paged adapters choose context at the final budget, before the fallback cap for other adapters.
+      const results = args.documentAdapters!.flatMap((adapter) => adapter.search(query, 20, 200))
+        .slice(0, 20).map((result) => ({ ...result, excerpt: result.excerpt.slice(0, 200) }));
       if (args.spreadsheet) workbookEvidenceRead = true;
       const locations = results.map((result) => result.location.kind === 'page'
         ? `P.${result.location.pageNumber}`

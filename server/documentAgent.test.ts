@@ -2046,3 +2046,77 @@ test('search_page_text includes late hits in the original script without changin
   model.assertComplete();
   assert.deepEqual(result.annotations, []);
 });
+
+test('search_document keeps late hits visible through both excerpt limits without inspecting the pages', async () => {
+  const query = '設定圧力 110 kPa';
+  const lines = ['目次', ...[199, 250, 341].map((n) => '測'.repeat(n) + query + '。許容値を確認してください。')];
+  const adapter = new PagedDocumentAdapter('pressure.pdf', {
+    sourceFormat: 'PDF', pageCount: lines.length,
+    pages: lines.map((line, i) => ({
+      number: i + 1, widthPoints: 200, heightPoints: 100, warningCount: 0, warnings: [], svg: '<svg><text>' + line + '</text></svg>',
+    })),
+  } as unknown as PreviewReport);
+  const check = (matches: ReturnType<typeof adapter.search>, cap: number) => {
+    assert.deepEqual(matches.map((r) => r.location), [2, 3, 4].map((pageNumber) => ({ kind: 'page', pageNumber })));
+    for (const [i, { excerpt }] of matches.entries()) {
+      assert.ok(excerpt.includes(query), 'missing hit on page ' + (i + 2));
+      assert.ok(lines[i + 1].includes(excerpt));
+      assert.ok(excerpt.length <= cap);
+    }
+  };
+  const model = new ScriptedModel([
+    modelResponse([functionCall('search_document', { query }, { callId: 'late-global-hit' })]),
+    modelResponder((call) => {
+      const output = readToolResult(call, 'search_document');
+      check(output.results as ReturnType<typeof adapter.search>, 200);
+      return [assistantMessage('Review the page images separately.')];
+    }),
+  ]);
+  const result = await runDocumentAgent({
+    model: 'gpt-6-astra', reasoningEffort: 'medium', instruction: 'Find the specified pressure.',
+    guidelines: '', correction: '', humanDecisions: '', pageText: lines[0],
+    imageDataUrl: 'data:image/png;base64,AA==', pageNumber: 1, totalPages: lines.length,
+    mode: 'observe', documentAdapters: [adapter], allowNavigation: true,
+  }, model);
+  model.assertComplete();
+  check(adapter.search(query), 300);
+  assert.deepEqual(result.remainingPages, [2, 3, 4]);
+  assert.deepEqual(result.annotations, []);
+  assert.deepEqual(adapter.listAnnotations(), []);
+});
+
+test('paged search slices the original hit even when case expansion cancels NFC and whitespace shrinkage', () => {
+  const phrase = 'Cafe\u0301    圧力';
+  const lines = [
+    phrase,
+    'İ'.repeat(400) + phrase + 'e\u0301'.repeat(396),
+    'e\u0301'.repeat(360) + phrase + '🌸'.repeat(201),
+    '測'.repeat(400) + ' '.repeat(350) + phrase + '末'.repeat(201),
+    '最初' + phrase + '回'.repeat(340) + phrase,
+    '前'.repeat(410) + '長' + '🌸'.repeat(185) + '終',
+    ...[198, 199].map((n) => '前'.repeat(400) + '語' + ' '.repeat(n) + '端' + '後'.repeat(300)),
+  ];
+  const adapter = new PagedDocumentAdapter('labels.pdf', {
+    sourceFormat: 'PDF', pageCount: 1,
+    pages: [{ number: 1, widthPoints: 200, heightPoints: 100, warningCount: 0, warnings: [],
+      svg: '<svg>' + lines.map((line) => '<path data-content-kind="text-outline" data-semantic-role="text" aria-label="' + line + '"/>').join('') + '</svg>' }],
+  } as unknown as PreviewReport);
+  const matches = adapter.search('CAFÉ 圧力');
+  assert.equal(matches.length, 5);
+  assert.equal(matches[0].excerpt, phrase);
+  assert.equal(adapter.search('CAFÉ 圧力', 2).length, 2);
+  assert.equal(adapter.search('cafe 圧力').length, 0);
+  assert.ok(matches[4].excerpt.startsWith('最初'));
+  matches.forEach(({ excerpt }, i) => {
+    assert.ok(lines[i].includes(excerpt));
+    assert.ok(excerpt.includes(phrase));
+    assert.ok(excerpt.length <= 300);
+    assert.doesNotMatch(excerpt, /^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/);
+  });
+  const long = '長' + '🌸'.repeat(185) + '終';
+  assert.equal(adapter.search(long)[0].excerpt, '長' + '🌸'.repeat(149));
+  assert.deepEqual(adapter.search('語 端', 20, 200).map((r) => r.excerpt), [
+    '語' + ' '.repeat(198) + '端',
+    '語' + ' '.repeat(199),
+  ]);
+});
