@@ -52,7 +52,7 @@ import { findInconsistentRepeatedExcerpts, restoreAnnotationConsistencyIssues, t
 import { agentAnnotationProtectedIds, mergeAgentAnnotationResults, normalizeDocumentAnnotationRecords, readStoredDocumentAnnotationRecords, reconcileRejectedAnnotationTargets, resolveCandidateReview, restoreDocumentAnnotationRecords, spreadsheetChangeStatusLabel } from './documentAnnotations';
 import { annotationReviewStatus } from './annotationStatus';
 import { escapeCsvCell } from './csv';
-import { createExtractionArchive, cropAnnotationImage, excerptsMarkdown, extractableAnnotations, loadExtractionImage, safeExtractionName } from './extraction';
+import { type ExtractionMode, createExtractionArchive, cropAnnotationImage, excerptsMarkdown, extractableAnnotations, loadExtractionImage, safeExtractionName } from './extraction';
 import { buildValidatorSnapshotPayload, validatorSnapshotSignature as computeValidatorSnapshotSignature, type ValidatorSnapshotAnnotation } from './validatorSnapshotSignature';
 import { excelColumnLetters, parseExcelCellAddress, spreadsheetChangeAtCell, workbookColumnStartForCell, workbookColumnWindow } from './workbookPreview';
 import { mergePreparedDocumentExports, preparedExportsForSource, readCurrentPreparedExports } from './preparedExports';
@@ -1618,6 +1618,7 @@ function App() {
   const currentPage = documentData?.pages.find((page) => page.pageNumber === pageNumber) ?? null;
   const currentAnnotations = useMemo(() => annotations.filter((item) => item.pageNumber === pageNumber), [annotations, pageNumber]);
   const currentCandidates = useMemo(() => candidates.filter((item) => item.pageNumber === pageNumber), [candidates, pageNumber]);
+  const confirmedExtractions = useMemo(() => extractableAnnotations(annotations), [annotations]);
   const selectedAnnotation = annotations.find((item) => item.id === selectedId) ?? null;
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
 
@@ -3834,15 +3835,15 @@ function App() {
     }
   };
 
-  const exportSelection = async () => {
+  const exportSelection = async (mode: ExtractionMode = 'selection') => {
     if (!selectedAnnotation || !documentData || extracting) return;
     const annotation = { ...selectedAnnotation };
     setExtracting(true);
     try {
       // Load the annotation's page, independently of a possibly changing viewer.
       const image = await loadExtractionImage(await rasterizeDocumentPage(annotation.pageNumber));
-      const blob = await cropAnnotationImage(image, annotation);
-      downloadBlob(blob, `${safeExtractionName(annotation.label)}-page-${annotation.pageNumber}.png`);
+      const blob = await cropAnnotationImage(image, annotation, mode);
+      downloadBlob(blob, `${safeExtractionName(annotation.label)}-page-${annotation.pageNumber}${mode === 'context' ? '-context' : ''}.png`);
       addAgentActivity('Exporting', t("{value1} の範囲をPNGで抽出しました。", { value1: String(annotation.label) }), 'complete', annotation.pageNumber);
       setMessage(t("選択した範囲をPNGで書き出しました。"));
     } catch (error) {
@@ -3850,14 +3851,14 @@ function App() {
     } finally { setExtracting(false); }
   };
 
-  const exportAllExtractions = async () => {
-    if (!documentData || extracting || !extractableAnnotations(annotations).length) return;
+  const exportAllExtractions = async (mode: ExtractionMode = 'selection') => {
+    if (!documentData || extracting || !confirmedExtractions.length) return;
     setExtracting(true);
-    setExtractionProgress({ done: 0, total: extractableAnnotations(annotations).length });
+    setExtractionProgress({ done: 0, total: confirmedExtractions.length });
     try {
-      const archive = await createExtractionArchive({ document: documentData, annotations, loadPage: rasterizeDocumentPage,
+      const archive = await createExtractionArchive({ document: documentData, mode, annotations, loadPage: rasterizeDocumentPage,
         onProgress: (done, total) => setExtractionProgress({ done, total }) });
-      downloadBlob(archive, `${safeExtractionName(documentData.fileName.replace(/\.[^.]+$/, ''))}-extractions.zip`);
+      downloadBlob(archive, `${safeExtractionName(documentData.fileName.replace(/\.[^.]+$/, ''))}-extractions${mode === 'context' ? '-context' : ''}.zip`);
       addAgentActivity('Exporting', t("確定注釈の範囲画像・抜粋・ラベルをZIPで抽出しました。"));
       setMessage(t("PNG画像・抜粋ノート・ラベルとページ座標をZIPにまとめました。"));
     } catch (error) {
@@ -4141,12 +4142,16 @@ function App() {
               onClick={(event) => { if ((event.target as HTMLElement).closest('button')) setExportMenuOpen(false); }}
             >
               {selectedAnnotation && <button role="menuitem" type="button" onClick={() => void exportSelection()} disabled={extracting}><Download size={15} />  {t("選択範囲をPNGで保存")}</button>}
+              {Boolean(selectedAnnotation?.fragments?.length) && <button role="menuitem" type="button" onClick={() => void exportSelection('context')} disabled={extracting}><Download size={15} />  {t("周辺を含むPNGを保存")}</button>}
               <button role="menuitem" className="export-native-action" type="button" onClick={exportCurrentNativeFormat} disabled={!nativeExportEnabled || exportingPdf || exportingWord || exportingPowerPoint}>
                 {fileTypeKey === 'xlsx' ? <FileSpreadsheet size={15} /> : <FileText size={15} />}{nativeExportLabel}
               </button>
               {(fileTypeKey === 'docx' || fileTypeKey === 'pptx') && <button role="menuitem" type="button" onClick={() => void exportAnnotatedPdf()} disabled={!documentData || exportingPdf}><FileText size={15} />  {t("PDFプレビューを保存")}</button>}
-              {fileTypeKey !== 'xlsx' && <button role="menuitem" type="button" disabled={extracting || !extractableAnnotations(annotations).length} onClick={() => void exportAllExtractions()}><Files size={15} />  {t("確定範囲をまとめて抽出（ZIP）")}</button>}
-              <button role="menuitem" type="button" disabled={!extractableAnnotations(annotations).length} onClick={exportExcerptNotes}><MessageSquareText size={15} />  {t("抜粋・注釈をMarkdownで保存")}</button>
+              {fileTypeKey !== 'xlsx' && <button role="menuitem" type="button" disabled={extracting || !confirmedExtractions.length} onClick={() => void exportAllExtractions()}><Files size={15} />  {t("確定範囲をまとめて抽出（ZIP）")}</button>}
+              {fileTypeKey !== 'xlsx' && confirmedExtractions.some((item) => item.fragments?.length) && (
+                <button role="menuitem" type="button" disabled={extracting} onClick={() => void exportAllExtractions('context')}><Files size={15} /> {t("周辺を含むZIPを保存")}</button>
+              )}
+              <button role="menuitem" type="button" disabled={!confirmedExtractions.length} onClick={exportExcerptNotes}><MessageSquareText size={15} />  {t("抜粋・注釈をMarkdownで保存")}</button>
               <div className="export-menu-divider" role="separator" />
               <button role="menuitem" type="button" onClick={exportCsv}><FileText size={15} />  {t("注釈一覧をCSVで保存")}</button>
               <button role="menuitem" type="button" onClick={exportJson}><FileText size={15} />  {t("構造化JSONを保存")}</button>
