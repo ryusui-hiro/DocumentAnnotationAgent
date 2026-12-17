@@ -307,3 +307,70 @@ test('opens default-namespace drawing XML and preserves embedded images when exp
   assert.equal(reopened.workbook.worksheets[0]?.getImages().length, 1);
   assert.deepEqual(source, originalSource, 'normalization and editing leave uploaded source bytes unchanged');
 });
+
+test('keeps merged edits on the selected sheet and refuses redirects before writing or recording a range', async () => {
+  const book = new ExcelJS.Workbook();
+  const image = book.addImage({
+    buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+cZl8AAAAASUVORK5CYII=', 'base64') as never,
+    extension: 'png',
+  });
+  for (const name of ['東', '西']) {
+    const sheet = book.addWorksheet(name);
+    sheet.mergeCells('B3:C4');
+    sheet.getCell('B3').value = name;
+    sheet.addImage(image, 'E2:F3');
+    sheet.addImage(image, 'G4:H5');
+  }
+  const source = Buffer.from(await book.xlsx.writeBuffer());
+  const open = () => SpreadsheetDocumentAdapter.fromBuffer('summary.xlsx', source, 'review');
+  const adapter = await open();
+  for (const pending of [false, true]) {
+    assert.throws(() => adapter.writeCell('東', 'C4', null, 'clear', undefined, pending), /東!C4.*B3/);
+    assert.throws(() => adapter.writeRange('西', 'A3', [['new', 'first', 'last']], 'range', 1, pending), /西!C3.*B3/);
+  }
+  assert.deepEqual(adapter.readRange('西', 'A3:B3').rows[0]?.map(c => c.value), [null, '西']);
+  assert.equal(adapter.getChanges().length, 0);
+  assert.equal(adapter.listAnnotations().length, 0);
+  const change = adapter.writeCell('東', 'B3', 'east', 'edit anchor', 1, true);
+  adapter.approveChange(change.id);
+  // The second row does not write B4 even though it is in the bounding rectangle.
+  adapter.writeRange('西', 'A3', [['left', 'west'], ['below']], 'ragged', 1, false);
+  const records = JSON.parse((await adapter.export({ format: 'annotations-json' })).buffer.toString()).documentAnnotations;
+  assert.deepEqual(records.map((record: {target: unknown}) => record.target), [
+    { kind: 'sheet', sheet: '東', cellRange: 'B3' }, { kind: 'sheet', sheet: '西', cellRange: 'A3:B4' },
+  ]);
+  const restored = await open();
+  restored.replaceAnnotations(records);
+  for (const version of [adapter, restored]) {
+    const output = await version.export({ format: 'native-annotated' });
+    const reopened = await SpreadsheetDocumentAdapter.fromBuffer('out.xlsx', output.buffer);
+    for (const [sheet, value] of [['東', 'east'], ['西', 'west']] as const) {
+      const ws = reopened.workbook.getWorksheet(sheet)!;
+      assert.equal(ws.getCell('B3').value, value);
+      assert.equal(ws.getCell('C4').master.address, 'B3');
+      assert.equal(ws.getImages().length, 2);
+    }
+  }
+});
+
+test('guards merged members during replay, staging, column selection and legacy approval', async () => {
+  const book = new ExcelJS.Workbook();
+  book.addWorksheet('Plan').mergeCells('A1:B1');
+  const source = Buffer.from(await book.xlsx.writeBuffer());
+  const adapter = await SpreadsheetDocumentAdapter.fromBuffer('test.xlsx', source);
+  const pending = { id: 'old', operation: 'write_cell' as const, sheetName: 'Plan', range: 'B1', values: [['x']], requiresReview: true, reason: 'proposal' };
+  assert.throws(() => adapter.registerPendingChange(pending), /Plan!B1.*A1/);
+  const old = await SpreadsheetDocumentAdapter.fromSavedState('test.xlsx', source, [pending]);
+  assert.throws(() => old.approveChange('old'), /Plan!B1.*A1/);
+  assert.equal(old.getChanges()[0]?.requiresReview, true);
+  assert.equal(old.readRange('Plan', 'A1').rows[0]?.[0]?.value, null);
+  const record = old.listAnnotations()[0]!;
+  for (const operation of ['write_cell', 'create_column', 'write_range'] as const) {
+    assert.throws(() => adapter.annotate({ ...record, operation, status: 'approved' }), /Plan!B1.*A1/);
+  }
+  assert.equal(adapter.getChanges().length, 0);
+  adapter.annotate({ ...record, status: 'rejected' });
+  assert.equal(adapter.getChanges()[0]?.rejected, true);
+  assert.equal(adapter.createColumn('Plan', 'A', 1, 'first', { requiresReview: true }).range, 'A1');
+  assert.equal(adapter.createColumn('Plan', 'C', 1, 'next', { requiresReview: true }).range, 'C1');
+});
