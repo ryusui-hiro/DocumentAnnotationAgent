@@ -47,6 +47,40 @@ test('PowerPoint follows presentation relationship order and never follows exter
   await assert.rejects(importZip(zip, 'external.pptx'), /supported internal source/);
 });
 
+test('Office relationship IDs use the namespace, not the attribute prefix or unqualified ID', async () => {
+  const strict = 'http://purl.oclc.org/ooxml/officeDocument/relationships';
+  const variants = [`alt:id="first" xmlns:alt="${strict}"`, `alt:id="first" xmlns:alt="${R}"`];
+  const invalid = ['xmlns:r="urn:foreign" r:id="first"', ''];
+  for (const ext of ['xlsx', 'pptx'] as const) {
+    const workbook = ext === 'xlsx';
+    const part = workbook ? 'xl/workbook.xml' : 'ppt/presentation.xml';
+    const rels = workbook ? 'xl/_rels/workbook.xml.rels' : 'ppt/_rels/presentation.xml.rels';
+    const zip = new JSZip();
+    const folder = workbook ? 'worksheets' : 'slides';
+    zip.file(rels, relationships(`<Relationship Id="first" Target="${folder}/a.xml"/><Relationship Id="second" Target="${folder}/b.xml"/>`));
+    for (const marker of ['a', 'b']) {
+      const body = workbook ? `<worksheet><sheetData><row><c r="A1" t="inlineStr"><is><t>marker-${marker}</t></is></c></row></sheetData></worksheet>`
+        : `<sld><p><r><t>marker-${marker}</t></r></p></sld>`;
+      zip.file(`${workbook ? 'xl' : 'ppt'}/${folder}/${marker}.xml`, body);
+    }
+    const root = workbook ? 'workbook' : 'presentation';
+    const list = workbook ? 'sheets' : 'sldIdLst';
+    const item = workbook ? 'sheet' : 'sldId';
+    const setXml = (first: string) => zip.file(part, `<${root} xmlns:kept="${strict}"><${list}><${item} name="Alpha" id="first" ${first}/><${item} name="Beta" id="second" kept:id="second"/></${list}></${root}>`);
+    for (const good of variants) {
+      setXml(good);
+      const { svgs } = await importZip(zip, `alias.${ext}`);
+      assert.equal(svgs.length, 2);
+      assert.match(svgs[0], /marker-a/);
+      assert.match(svgs[1], /marker-b/);
+    }
+    for (const bad of invalid) {
+      setXml(bad);
+      await assert.rejects(importZip(zip, `invalid.${ext}`), /supported internal source/);
+    }
+  }
+});
+
 function workbookFixture(): JSZip {
   const zip = new JSZip();
   zip.file('xl/workbook.xml', `<workbook xmlns="urn:x" xmlns:r="${R}"><sheets><sheet name="入力シート" r:id="sheet1"/></sheets></workbook>`);
