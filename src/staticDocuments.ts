@@ -158,9 +158,16 @@ async function imagePages(source: Uint8Array, extension: string): Promise<Previe
 const descendants = (element: Document | Element, name: string): Element[] => Array.from(element.getElementsByTagNameNS('*', name));
 const textRuns = (element: Element): string => descendants(element, 't').map((item) => item.textContent ?? '').join('');
 
-function paragraphText(element: Element): string {
+const WORD_NAMESPACES = new Set([
+  'http://schemas.openxmlformats.org/wordprocessingml/2006/main',
+  'http://purl.oclc.org/ooxml/wordprocessingml/main',
+]);
+const isMovedFrom = (element: Element) =>
+  element.localName === 'moveFrom' && WORD_NAMESPACES.has(element.namespaceURI ?? '');
+
+function paragraphText(element: Element, isWord = false): string {
   const read = (node: Element): string => {
-    if (['del', 'drawing', 'pict'].includes(node.localName)) return '';
+    if ((isWord && isMovedFrom(node)) || ['del', 'drawing', 'pict'].includes(node.localName)) return '';
     if (node.localName === 't') return node.textContent ?? '';
     if (node.localName === 'tab') return '\t';
     if (node.localName === 'br' || node.localName === 'cr') return '\n';
@@ -262,11 +269,11 @@ async function officePages(source: Uint8Array, extension: string, fileName: stri
     const body = (await xml('word/document.xml')).documentElement;
     const paragraphs = descendants(body, 'p').filter((paragraph) => {
       for (let ancestor = paragraph.parentNode; ancestor?.nodeType === 1; ancestor = ancestor.parentNode) {
-        if (['del', 'drawing', 'pict'].includes((ancestor as Element).localName)) return false;
+        if (isMovedFrom(ancestor as Element) || ['del', 'drawing', 'pict'].includes((ancestor as Element).localName)) return false;
       }
       return true;
-    }).map(paragraphText);
-    append(fileName, paragraphs, [OFFICE_WARNING, 'Only main-document body text is included; headers, footers, notes, and tracked deletions are excluded.']);
+    }).map((paragraph) => paragraphText(paragraph, true));
+    append(fileName, paragraphs, [OFFICE_WARNING, 'Only main-document body text is included; headers, footers, notes, tracked deletions, and tracked move sources are excluded.']);
   } else if (extension === 'pptx') {
     const presentation = await xml('ppt/presentation.xml');
     const rels = relationships(await xml('ppt/_rels/presentation.xml.rels'), 'ppt/presentation.xml');
@@ -276,7 +283,7 @@ async function officePages(source: Uint8Array, extension: string, fileName: stri
       const path = rels.get(relationshipId(slide));
       if (!path) throw new Error(`Slide ${index + 1} does not have a supported internal source.`);
       const document = await xml(path);
-      append(`${fileName} · Slide ${index + 1}`, descendants(document, 'p').map(paragraphText), [OFFICE_WARNING, 'Slide text is shown in document order. Speaker notes, diagrams, and visual reading order are not represented.']);
+      append(`${fileName} · Slide ${index + 1}`, descendants(document, 'p').map((paragraph) => paragraphText(paragraph)), [OFFICE_WARNING, 'Slide text is shown in document order. Speaker notes, diagrams, and visual reading order are not represented.']);
     }
   } else {
     const workbook = await xml('xl/workbook.xml');
