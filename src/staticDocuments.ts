@@ -188,6 +188,22 @@ export function staticPackagePath(base: string, target: string): string | null {
   return parts.join('/');
 }
 
+/** Transitional and ISO Strict URIs for relationship-ID attributes such as r:id. */
+export const OFFICE_RELATIONSHIP_NAMESPACES = [
+  'http://schemas.openxmlformats.org/officeDocument/2006/relationships',
+  'http://purl.oclc.org/ooxml/officeDocument/relationships',
+] as const;
+
+/** A relationship ID is identified by namespace URI and local name `id`, never by
+ * the prefix the producer happened to choose (W3C Namespaces in XML §5).
+ * Unqualified `id` and attributes in other namespaces are not relationship IDs. */
+export function staticRelationshipId(element: Element): string {
+  for (const namespace of OFFICE_RELATIONSHIP_NAMESPACES) {
+    if (element.hasAttributeNS(namespace, 'id')) return element.getAttributeNS(namespace, 'id') ?? '';
+  }
+  return '';
+}
+
 /** Only worksheet/sheetData/row/c determines cell positions. Extension
  * records, merged ranges, tables and the declared used range do not. */
 function* worksheetChildren(parent: Element, name: string): Generator<Element> {
@@ -257,7 +273,7 @@ async function officePages(source: Uint8Array, extension: string, fileName: stri
     const id = relation.getAttribute('Id');
     return path && id ? [[id, path] as const] : [];
   }));
-  const relationshipId = (element: Element) => element.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id') ?? element.getAttribute('r:id') ?? '';
+  const relationshipId = staticRelationshipId;
   if (extension === 'docx') {
     const body = (await xml('word/document.xml')).documentElement;
     const paragraphs = descendants(body, 'p').filter((paragraph) => {
