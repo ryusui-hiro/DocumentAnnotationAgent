@@ -183,3 +183,20 @@ test('animation detection checks container metadata rather than compressed image
   png.set(new TextEncoder().encode('acTL'), 12);
   assert.equal(staticImageIsAnimated(png, 'image/png'), true);
 });
+
+test('Word reflow omits tracked move sources but keeps destination and paragraph-mark text', async () => {
+  for (const ns of [W, 'http://purl.oclc.org/ooxml/wordprocessingml/main']) {
+    const zip = new JSZip();
+    zip.file('word/document.xml', `<w:document xmlns:w="${ns}" xmlns:other="urn:other"><w:body>
+      <w:moveFrom><w:p><w:r><w:t>stale block</w:t></w:r></w:p></w:moveFrom>
+      <w:p><w:pPr><w:rPr><w:moveFrom/></w:rPr></w:pPr><w:r><w:t>ordinary text</w:t></w:r>
+        <w:moveFrom><w:r><w:t>stale inline</w:t></w:r></w:moveFrom>
+        <w:moveTo><w:r><w:t>current text</w:t></w:r><w:ins><w:r><w:t> edited</w:t></w:r></w:ins></w:moveTo>
+        <other:moveFrom><w:r><w:t> foreign wrapper</w:t></w:r></other:moveFrom></w:p>
+    </w:body></w:document>`);
+    const { svgs } = await importZip(zip, 'tracked.docx');
+    const content = svgs.join('');
+    assert.doesNotMatch(content, /stale block|stale inline/);
+    assert.match(content, /ordinary textcurrent text edited foreign wrapper/);
+  }
+});
