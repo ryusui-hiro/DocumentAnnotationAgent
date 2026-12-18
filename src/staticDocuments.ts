@@ -257,7 +257,7 @@ async function officePages(source: Uint8Array, extension: string, fileName: stri
     const id = relation.getAttribute('Id');
     return path && id ? [[id, path] as const] : [];
   }));
-  const relationshipId = (element: Element) => element.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id') ?? element.getAttribute('r:id') ?? '';
+  const relationshipId = (element: Element) => element.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id') ?? element.getAttributeNS('http://purl.oclc.org/ooxml/officeDocument/relationships', 'id') ?? '';
   if (extension === 'docx') {
     const body = (await xml('word/document.xml')).documentElement;
     const paragraphs = descendants(body, 'p').filter((paragraph) => {
