@@ -220,6 +220,9 @@
 .ocr-review-bar > span { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
 .ocr-review-bar b { font-variant-numeric: tabular-nums; }
 .ocr-review-bar .ocr-button { min-height: 32px; font-size: 12px; }
+.ocr-review-bar { flex-wrap: wrap; }
+.ocr-review-actions { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-left: auto; }
+.ocr-review-bar .ocr-review-actions .ocr-button:not(.ocr-dark) { border-color: var(--ocr-warn-line); background: var(--ocr-surface); color: var(--ocr-warn); }
 .ocr-review-bar.is-done { padding-block: 10px; border-color: #cfe1dc; background: #f3f8f6; color: var(--ocr-accent); }
 .ocr-search { position: relative; display: flex; align-items: center; margin: 0 16px 10px; color: var(--ocr-muted); }
 .ocr-search > svg { position: absolute; left: 10px; pointer-events: none; }

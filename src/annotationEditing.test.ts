@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { matchSnippet, moveBox, resizeBox, restoreBlock, searchAnnotations } from './annotationEditing';
+import { confirmBlocks, matchSnippet, moveBox, resizeBox, restoreBlock, revertBlocks, searchAnnotations } from './annotationEditing';
 import type { PaperBlock, PaperPageResult } from './paperOcrTypes';
 
 const block = (id: string, extra: Partial<PaperBlock> = {}): PaperBlock => ({ id, type: 'region', bbox: { x: .1, y: .2, width: .3, height: .1 }, extractedText: '', latex: null, uncertain: false, uncertaintyReason: '', ...extra });
@@ -56,4 +56,15 @@ test('undo puts a deleted block back at its old position', () => {
   assert.deepEqual(restoreBlock(removed, original.blocks[1], 1).blocks.map((item) => item.id), ['a', 'b', 'c']);
   assert.deepEqual(restoreBlock({ ...removed, blocks: [] }, original.blocks[1], 5).blocks.map((item) => item.id), ['b']);
   assert.equal(restoreBlock(original, original.blocks[1], 1), original);
+});
+
+test('bulk confirm clears review flags only on the listed blocks, and revert restores them', () => {
+  const original = page(1, [block('a', { uncertain: true, uncertaintyReason: 'Low contrast' }), block('b', { provisional: true }), block('c', { uncertain: true })]);
+  const confirmed = confirmBlocks(original, new Set(['a', 'b']));
+  assert.deepEqual(confirmed.blocks.map((item) => [item.id, item.uncertain, Boolean(item.provisional), item.uncertaintyReason]), [['a', false, false, ''], ['b', false, false, ''], ['c', true, false, '']]);
+  assert.ok(confirmed.blocks[0].editedByHuman && !confirmed.blocks[2].editedByHuman);
+  const afterDelete = { ...confirmed, blocks: confirmed.blocks.filter((item) => item.id !== 'b') };
+  const reverted = revertBlocks(afterDelete, original.blocks.slice(0, 2));
+  assert.deepEqual(reverted.blocks.map((item) => item.id), ['a', 'c']);
+  assert.deepEqual(reverted.blocks[0], original.blocks[0]);
 });
