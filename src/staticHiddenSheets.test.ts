@@ -59,3 +59,9 @@ test('non-Excel imports carry no worksheet metadata', async () => {
   const result = await importStaticDocument(new File([new Uint8Array(await zip.generateAsync({ type: 'uint8array' })).buffer], 'a.docx'), { worksheets: 'visible' });
   assert.equal(result.document.worksheets, undefined);
 });
+
+test('browser imports name their converter and hash each page layout', async () => {
+  const result = await importWorkbook([{ name: 'One', value: 1 }]);
+  assert.deepEqual(result.document.converter, { name: 'astra-browser-preview', version: '1' });
+  assert.match(result.document.pages[0]!.layoutHash ?? '', /^[0-9a-f]{32}$/);
+});
