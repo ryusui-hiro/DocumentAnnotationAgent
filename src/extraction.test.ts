@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import JSZip from 'jszip';
-import { createExtractionArchive, cropPixels, excerptsMarkdown, extractableAnnotations, safeExtractionName } from './extraction';
+import { createExtractionArchive, cropPixels, planExtraction, excerptsMarkdown, extractableAnnotations, safeExtractionName } from './extraction';
 import type { Annotation, ConvertedDocument } from './types';
 
 const mark = (patch: Partial<Annotation> = {}): Annotation => ({ id: 'a', pageNumber: 1, x: .1, y: .2, width: .3, height: .2, label: '仕様', note: '注釈', color: '#147f7c', source: 'manual', ...patch });
@@ -80,4 +80,33 @@ test('ZIP notes identify the same document revision as the archive manifest', as
   assert.equal(note, excerptsMarkdown(source.fileName, annotations, source.sourceHash));
   assert.ok(note.includes(`Source hash: ${manifest.document.sourceHash}`));
   assert.match(note, /Review status: auto/);
+});
+
+test('fragment crops use displayed raster coordinates, even after a quarter turn, not the larger parent box', () => {
+  const first = { x: .1, y: .1, width: .2, height: .2 };
+  const second = { x: .6, y: .5, width: .3, height: .1 };
+  const region = mark({ x: 0, y: 0, width: 1, height: 1, fragments: [first, second] });
+  const exact = planExtraction(region, 100, 200);
+  assert.deepEqual(exact.crop, { mode: 'fragments', rasterWidth: 100, rasterHeight: 200, left: 10, top: 20, width: 80, height: 100 });
+  assert.deepEqual(exact.clips, [{ left: 10, top: 20, width: 20, height: 40 }, { left: 60, top: 100, width: 30, height: 20 }]);
+  assert.deepEqual(planExtraction(region, 100, 200, 'context'), {
+    crop: { mode: 'context', rasterWidth: 100, rasterHeight: 200, left: 0, top: 0, width: 100, height: 200 }, clips: [],
+  });
+  for (const fragments of [undefined, []]) {
+    const rectangle = planExtraction(mark({ fragments }), 100, 200);
+    assert.deepEqual(rectangle.crop, { mode: 'rectangle', rasterWidth: 100, rasterHeight: 200, left: 10, top: 40, width: 30, height: 40 });
+    assert.deepEqual(rectangle.clips, []);
+  }
+});
+
+test('fractional and overlapping fragments clip to the page; bad lists never widen to a rectangle', () => {
+  const piece = { x: -.01, y: .101, width: .512, height: .91 };
+  const overlapping = { x: .401, y: .11, width: .609, height: .21 };
+  const plan = planExtraction(mark({ fragments: [piece, overlapping] }), 100, 100);
+  assert.deepEqual(plan.clips, [{ left: 0, top: 10, width: 51, height: 90 }, { left: 40, top: 11, width: 60, height: 21 }]);
+  assert.deepEqual(plan.crop, { mode: 'fragments', rasterWidth: 100, rasterHeight: 100, left: 0, top: 10, width: 100, height: 90 });
+  for (const fragments of [null, {}, [piece, null], [piece, { ...piece, x: 2 }], [piece, { ...piece, width: NaN }],
+    [piece, { ...piece, height: 0 }], new Array(2), Array(33).fill(piece)]) {
+    assert.throws(() => planExtraction(mark({ fragments: fragments as Annotation['fragments'] }), 100, 100));
+  }
 });
