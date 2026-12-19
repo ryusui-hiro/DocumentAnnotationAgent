@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type PointerEvent } from 'react';
-import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, Copy, Download, ExternalLink, Eye, FileText, Film, GitFork, Globe2, LoaderCircle, Maximize2, MessageSquareText, MousePointer2, Pencil, ScanLine, Settings2, Sparkles, Square, StopCircle, Trash2, Upload, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, Copy, Download, ExternalLink, Eye, EyeOff, FileText, Film, GitFork, Globe2, LoaderCircle, Maximize2, MessageSquareText, MousePointer2, Pencil, ScanLine, Settings2, Sparkles, Square, StopCircle, Trash2, Upload, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { createSvgPreviewUrl, revokeSvgPreviewUrl } from 'document-svg/preview-ui';
 import { apiFetch } from '../api';
 import { readResponseJson } from '../responseJson';
@@ -87,6 +87,8 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
   const stopRef = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
   const dragDepth = useRef(0);
+  /** Browser runtime only: original files, so an Excel workbook can be reopened with a different sheet scope. */
+  const sourceFiles = useRef(new Map<string, File>());
   const drawingRef = useRef<{ x: number; y: number; pointerId: number } | null>(null);
   const activeVideo = videos.find((item) => item.id === activeVideoId) ?? null;
   const session = activeVideo ? null : sessions.find((item) => item.document.documentId === activeId) ?? null;
@@ -222,24 +224,35 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
     const clip = createSampleClip();
     openVideo({ id: `video-sample-${crypto.randomUUID().slice(0, 8)}`, fileName: sampleVideo.fileName, url: assetUrl(`demos/${sampleVideo.fileName}`), demo: true, durationS: clip.durationS, width: sampleVideo.width, height: sampleVideo.height, track: clip.track, segments: [] });
   };
-  const openFiles = async (incoming: File[]) => {
-    if (locked || !incoming.length) return;
-    if (incoming.some((file) => !supportedFiles.test(file.name))) { setError(tr({ ja: 'PDF、Office文書、画像、または動画を選択してください。', en: 'Choose PDF, Office documents, images, or videos.', 'zh-CN': '请选择 PDF、Office 文档、图像或视频。' })); return; }
+  const openFiles = async (incoming: File[], worksheets?: 'all' | 'visible'): Promise<boolean> => {
+    if (locked || !incoming.length) return false;
+    if (incoming.some((file) => !supportedFiles.test(file.name))) { setError(tr({ ja: 'PDF、Office文書、画像、または動画を選択してください。', en: 'Choose PDF, Office documents, images, or videos.', 'zh-CN': '请选择 PDF、Office 文档、图像或视频。' })); return false; }
     for (const file of incoming.filter((item) => videoFiles.test(item.name))) openVideo({ id: `video-${crypto.randomUUID()}`, fileName: file.name, url: URL.createObjectURL(file), file, durationS: 0, width: 0, height: 0, track: null, segments: [] });
     const files = incoming.filter((item) => !videoFiles.test(item.name));
-    if (!files.length) { if (fileRef.current) fileRef.current.value = ''; return; }
+    if (!files.length) { if (fileRef.current) fileRef.current.value = ''; return true; }
     const abort = new AbortController(); abortRef.current = abort; setLoading(true); setError('');
     try {
       for (const file of files) {
-        const form = new FormData(); form.append('file', file);
+        const form = new FormData(); form.append('file', file); if (worksheets) form.append('worksheets', worksheets);
         const response = await apiFetch('/api/convert', { method: 'POST', body: form, signal: abort.signal }, settings.apiServerUrl);
         const doc = await readResponseJson<ConvertedDocument & { error?: string; paperSource?: PaperOcrDemo['paper'] }>(response);
         if (!response.ok) throw new Error(doc.error || 'Could not open document.');
         if (!doc.documentId || !doc.pages?.length) throw new Error('The document contains no readable pages.');
+        if (doc.worksheets) sourceFiles.current.set(doc.documentId, file);
         openSession({ document: doc, paper: doc.paperSource ?? { title: file.name, sourceUrl: '', pdfUrl: '', sourcePages: doc.pages.map((page) => page.pageNumber) }, pages: [], provenance: { kind: 'user-upload', uploadedAt: new Date().toISOString(), sourceFileName: file.name } });
       }
-    } catch (cause) { if (!abort.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause)); }
+      return true;
+    } catch (cause) { if (!abort.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause)); return false; }
     finally { if (abortRef.current === abort) setLoading(false); if (fileRef.current) fileRef.current.value = ''; }
+  };
+  /** Reopens the current workbook with or without its hidden sheets; only offered before anything is annotated. */
+  const reopenWorkbook = async (worksheets: 'all' | 'visible') => {
+    if (!session || locked || allBlocks.length) return;
+    const previousId = session.document.documentId;
+    const file = sourceFiles.current.get(previousId);
+    if (!file || !await openFiles([file], worksheets)) return;
+    sourceFiles.current.delete(previousId);
+    setSessions((previous) => previous.filter((item) => item.document.documentId !== previousId));
   };
   const dropFiles = (event: DragEvent<HTMLDivElement>) => { event.preventDefault(); dragDepth.current = 0; setDragging(false); void openFiles(Array.from(event.dataTransfer.files)); };
 
@@ -589,6 +602,14 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
             </article>;
           }) : <div className="ocr-no-results"><ScanLine size={22} /><p>{tr({ ja: 'このページに注釈はまだありません。指示を実行するか、範囲ツールでページを囲みます。', en: 'No annotations on this page yet. Run your instruction, or mark a region with the Rectangle tool.', 'zh-CN': '此页还没有注释。运行指令，或用矩形工具框选区域。' })}</p></div>}</div>
         </section>
+        {session?.document.worksheets && session.document.worksheets.hidden + session.document.worksheets.veryHidden > 0 && (() => {
+          const scope = session.document.worksheets; const hiddenSheets = scope.hidden + scope.veryHidden;
+          const canReopen = sourceFiles.current.has(session.document.documentId) && !allBlocks.length && !locked;
+          return <div className="ocr-sheet-scope" role="status"><EyeOff size={14} aria-hidden="true" /><span>{scope.included === 'visible'
+            ? tr({ ja: '非表示シート{count}枚を除き、表示シートだけを開いています。', en: '{count} hidden sheets are left out; only visible sheets are open.', 'zh-CN': '已排除 {count} 个隐藏工作表，只打开了可见工作表。' }, { count: hiddenSheets })
+            : tr({ ja: 'このブックには非表示シートが{count}枚あります（{total}枚中）。該当ページの見出しに[Hidden]が付いています。', en: 'This workbook has {count} hidden sheets out of {total}. Their pages are marked [Hidden] in the heading.', 'zh-CN': '此工作簿 {total} 个工作表中有 {count} 个隐藏工作表，相应页面标题带有 [Hidden]。' }, { count: hiddenSheets, total: scope.total })}</span>
+            {sourceFiles.current.has(session.document.documentId) && <button className="ocr-button" disabled={!canReopen} title={allBlocks.length ? tr({ ja: '注釈があるため開き直せません。注釈を書き出してから開き直してください。', en: 'Reopening would discard the annotations. Export them first, then reopen.', 'zh-CN': '重新打开会丢失注释。请先导出注释再重新打开。' }) : undefined} onClick={() => void reopenWorkbook(scope.included === 'visible' ? 'all' : 'visible')}>{scope.included === 'visible' ? tr({ ja: 'すべてのシートで開き直す', en: 'Reopen with all sheets', 'zh-CN': '包含所有工作表重新打开' }) : tr({ ja: '表示シートだけで開き直す', en: 'Reopen visible sheets only', 'zh-CN': '只用可见工作表重新打开' })}</button>}</div>;
+        })()}
         {(activities.length > 0 || conversionWarnings.length > 0 || (pageResult?.warnings.length ?? 0) > 0 || pageResult?.generatedAt) && <div className="ocr-quality-note">{conversionWarnings.length > 0 && <details className="ocr-preview-warnings"><summary>{tr({ ja: 'プレビューの警告（{count}件）', en: 'Preview warnings ({count})', 'zh-CN': '预览警告（{count} 条）' }, { count: conversionWarnings.length })}</summary>{conversionWarnings.map((warning, index) => <p key={index}>{warning}</p>)}</details>}{pageResult?.warnings.map((warning, index) => <p key={index}>{warning}</p>)}{activities.length > 0 && <details><summary>{tr({ ja: '実行ログ', en: 'Run activity', 'zh-CN': '运行记录' })}</summary>{activities.map((item, index) => <p key={index}>P.{item.pageNumber} · {item.phase}: {item.message}</p>)}</details>}{pageResult?.generatedAt && <small>{new Date(pageResult.generatedAt).toLocaleString(language)}{pageResult.usage ? ` · ${pageResult.usage.totalTokens.toLocaleString(language)} tokens` : ''}</small>}</div>}
       </aside>}
     </div>

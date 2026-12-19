@@ -1,6 +1,6 @@
 import JSZip from 'jszip';
 import { excelColumnIndex, excelColumnLetters } from './workbookPreview';
-import type { ConvertedDocument, ConvertedPage } from './types';
+import type { ConvertedDocument, ConvertedPage, WorksheetScope } from './types';
 
 export const STATIC_MAX_FILE_BYTES = 30 * 1024 * 1024;
 export const STATIC_MAX_PAGES = 120;
@@ -238,7 +238,7 @@ export function worksheetState(sheet: Element): 'visible' | 'hidden' | 'veryHidd
   return state === 'hidden' || state === 'veryHidden' ? state : 'visible';
 }
 
-async function officePages(source: Uint8Array, extension: string, fileName: string): Promise<PreviewPage[]> {
+async function officePages(source: Uint8Array, extension: string, fileName: string, options: StaticImportOptions = {}, scope?: { worksheets?: WorksheetScope }): Promise<PreviewPage[]> {
   const zip = await JSZip.loadAsync(source);
   if (Object.keys(zip.files).length > 4000) throw new Error('This Office archive contains too many parts for the browser. Use a backend.');
   let xmlBytes = 0;
@@ -253,6 +253,7 @@ async function officePages(source: Uint8Array, extension: string, fileName: stri
     return parseOfficeXml(new TextDecoder().decode(content));
   };
   const pages: PreviewPage[] = [];
+  let excludedWarning = '';
   const append = (title: string, paragraphs: string[], warnings: string[] = [OFFICE_WARNING]) => {
     pages.push(...staticTextPages(title, paragraphs, warnings));
     if (pages.length > STATIC_MAX_PAGES) throw new Error(`The reflowed document exceeds ${STATIC_MAX_PAGES} pages. Split it or use a backend.`);
@@ -295,11 +296,17 @@ async function officePages(source: Uint8Array, extension: string, fileName: stri
     const states = sheets.map(worksheetState);
     const hiddenCount = states.filter((state) => state === 'hidden').length;
     const veryHiddenCount = states.filter((state) => state === 'veryHidden').length;
+    const visibleOnly = options.worksheets === 'visible';
+    if (scope) scope.worksheets = { total: sheets.length, hidden: hiddenCount, veryHidden: veryHiddenCount, included: visibleOnly ? 'visible' : 'all' };
     const hiddenSummary = hiddenCount + veryHiddenCount
-      ? `${hiddenCount + veryHiddenCount} of ${sheets.length} worksheets are hidden in Excel (${hiddenCount} hidden, ${veryHiddenCount} very hidden). They are included in this preview and labelled on their pages; check them separately from the visible sheets.`
+      ? visibleOnly
+        ? `${hiddenCount + veryHiddenCount} of ${sheets.length} worksheets are hidden in Excel (${hiddenCount} hidden, ${veryHiddenCount} very hidden) and were left out of this preview. Only visible sheets are shown.`
+        : `${hiddenCount + veryHiddenCount} of ${sheets.length} worksheets are hidden in Excel (${hiddenCount} hidden, ${veryHiddenCount} very hidden). They are included in this preview and labelled on their pages; check them separately from the visible sheets.`
       : '';
+    if (visibleOnly && hiddenSummary) excludedWarning = hiddenSummary;
     for (const [sheetIndex, sheet] of sheets.entries()) {
       const state = states[sheetIndex];
+      if (visibleOnly && state !== 'visible') continue;
       const path = rels.get(relationshipId(sheet));
       if (!path) throw new Error(`Worksheet ${sheet.getAttribute('name') ?? ''} does not have a supported internal source.`);
       const document = await xml(path);
@@ -327,10 +334,16 @@ async function officePages(source: Uint8Array, extension: string, fileName: stri
     }
   }
   if (!pages.length) throw new Error('The Office file contains no readable document parts.');
+  if (excludedWarning) pages[0].warnings = [excludedWarning, ...pages[0].warnings];
   return pages;
 }
 
-export async function importStaticDocument(file: File): Promise<StaticDocumentImport> {
+export type StaticImportOptions = {
+  /** Excel only: 'visible' leaves hidden and veryHidden worksheets out of the preview. */
+  worksheets?: 'all' | 'visible';
+};
+
+export async function importStaticDocument(file: File, options: StaticImportOptions = {}): Promise<StaticDocumentImport> {
   const startedAt = performance.now();
   if (!file.size) throw new Error('The selected file is empty.');
   if (file.size > STATIC_MAX_FILE_BYTES) throw new Error('Browser imports are limited to 30 MB per file. Use a smaller file or a backend.');
@@ -339,10 +352,11 @@ export async function importStaticDocument(file: File): Promise<StaticDocumentIm
   const sourceBuffer = new Uint8Array(await file.arrayBuffer());
   const hash = await crypto.subtle.digest('SHA-256', sourceBuffer);
   const sourceHash = Array.from(new Uint8Array(hash), (value) => value.toString(16).padStart(2, '0')).join('');
-  const pages = extension === 'pdf' ? await pdfPages(sourceBuffer) : ['docx', 'pptx', 'xlsx'].includes(extension) ? await officePages(sourceBuffer, extension, file.name) : await imagePages(sourceBuffer, extension);
+  const scope: { worksheets?: WorksheetScope } = {};
+  const pages = extension === 'pdf' ? await pdfPages(sourceBuffer) : ['docx', 'pptx', 'xlsx'].includes(extension) ? await officePages(sourceBuffer, extension, file.name, options, scope) : await imagePages(sourceBuffer, extension);
   if (!pages.length || pages.length > STATIC_MAX_PAGES) throw new Error(`Documents must contain between 1 and ${STATIC_MAX_PAGES} preview pages.`);
   if (pages.reduce((total, page) => total + page.svg.length, 0) > MAX_PREVIEW_BYTES) throw new Error('The document preview exceeds the browser memory limit. Split it or use a backend.');
   const warnings = [...new Set(pages.flatMap((page) => page.warnings))];
   const metadata: ConvertedPage[] = pages.map((page, index) => ({ pageNumber: index + 1, width: page.width, height: page.height, warnings: page.warnings, warningCount: page.warnings.length }));
-  return { document: { documentId: crypto.randomUUID(), sourceHash, fileName: file.name, fileType: extension, pageCount: pages.length, elapsedMs: Math.round(performance.now() - startedAt), needsReview: Boolean(warnings.length), warnings, pages: metadata, demo: false }, sourceBuffer, svgs: pages.map((page) => page.svg), ...(extension === 'pdf' ? { pdfTransforms: pages.map((page) => page.pdfTransform!) } : {}) };
+  return { document: { documentId: crypto.randomUUID(), sourceHash, fileName: file.name, fileType: extension, pageCount: pages.length, elapsedMs: Math.round(performance.now() - startedAt), needsReview: Boolean(warnings.length), warnings, pages: metadata, demo: false, ...(scope.worksheets ? { worksheets: scope.worksheets } : {}) }, sourceBuffer, svgs: pages.map((page) => page.svg), ...(extension === 'pdf' ? { pdfTransforms: pages.map((page) => page.pdfTransform!) } : {}) };
 }
