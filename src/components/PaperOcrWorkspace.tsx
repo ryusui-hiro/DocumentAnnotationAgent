@@ -15,7 +15,7 @@ import { escapeCsvCell } from '../csv';
 import { paperBlockColors, paperOcrMarkdown, type PaperBlock, type PaperBlockType, type PaperOcrDemo, type PaperPageResult } from '../paperOcrTypes';
 import { consumeIntentStream, type IntentActivity } from '../intentStream';
 import { confirmedWorkspaceBlock, markIntentPageIncomplete, reconcileIntentPage, scopeIntentResult } from '../documentWorkspaceState';
-import { moveBox, resizeBox, restoreBlock, searchAnnotations, type ResizeHandle } from '../annotationEditing';
+import { confirmBlocks, moveBox, resizeBox, restoreBlock, revertBlocks, searchAnnotations, type ResizeHandle } from '../annotationEditing';
 import FormulaPreview from './FormulaPreview';
 import VideoWorkspace, { type VideoSession } from './VideoWorkspace';
 import { createSampleClip, sampleVideo } from '../videoSample';
@@ -32,7 +32,9 @@ const supportedFiles = /\.(pdf|docx|pptx|xlsx|png|jpe?g|webp|tiff?|mp4|m4v|webm|
 const videoFiles = /\.(mp4|m4v|webm|mov)$/iu;
 const acceptFiles = '.pdf,.docx,.pptx,.xlsx,.png,.jpg,.jpeg,.webp,.tif,.tiff,.mp4,.m4v,.webm,.mov';
 type ManualTool = 'select' | 'rectangle' | 'note';
-type DeletedBlock = { documentId: string; pageNumber: number; index: number; block: PaperBlock };
+type UndoAction =
+  | { kind: 'delete'; documentId: string; pageNumber: number; index: number; block: PaperBlock }
+  | { kind: 'confirm'; documentId: string; pageNumber: number; before: PaperBlock[] };
 const resizeHandles: ResizeHandle[] = ['nw', 'ne', 'sw', 'se'];
 type WorkspaceProps = {
   settings: AppSettings; apiKey: string; onBack?: () => void; onOpenSettings?: () => void;
@@ -86,7 +88,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
   const [headerSlot, setHeaderSlot] = useState<HTMLElement | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [boxEdit, setBoxEdit] = useState<{ id: string; bbox: NormalizedTextBox } | null>(null);
-  const [lastDeleted, setLastDeleted] = useState<DeletedBlock | null>(null);
+  const [lastUndo, setLastUndo] = useState<UndoAction | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const boxDragRef = useRef<{ id: string; mode: 'move' | ResizeHandle; pointerId: number; x: number; y: number; bbox: NormalizedTextBox; moved: boolean } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -130,7 +132,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
   }, [busy]);
   useEffect(() => () => abortRef.current?.abort(), []);
   useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(''), 5000); return () => clearTimeout(timer); }, [notice]);
-  useEffect(() => { if (!lastDeleted) return; const timer = setTimeout(() => setLastDeleted(null), 8000); return () => clearTimeout(timer); }, [lastDeleted]);
+  useEffect(() => { if (!lastUndo) return; const timer = setTimeout(() => setLastUndo(null), 8000); return () => clearTimeout(timer); }, [lastUndo]);
 
   const updateSession = (id: string, update: (value: PaperOcrDemo) => PaperOcrDemo) => setSessions((previous) => previous.map((item) => item.document.documentId === id ? update(item) : item));
   const openSession = (value: PaperOcrDemo) => {
@@ -194,15 +196,30 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
     const removed = index >= 0 ? pageResult?.blocks[index] : undefined;
     updateSession(session.document.documentId, (previous) => ({ ...previous, pages: previous.pages.map((page) => page.pageNumber === pageNumber ? { ...page, blocks: page.blocks.filter((block) => block.id !== id) } : page) }));
     if (selectedId === id) setSelectedId(null);
-    if (removed) { setLastDeleted({ documentId: session.document.documentId, pageNumber, index, block: removed }); setNotice(''); }
+    if (removed) { setLastUndo({ kind: 'delete', documentId: session.document.documentId, pageNumber, index, block: removed }); setNotice(''); }
   };
-  /** Restores the most recently deleted annotation to its page and position (toast button or Ctrl/Cmd+Z). */
-  const undoDelete = () => {
-    if (!lastDeleted || locked) return;
-    const { documentId, pageNumber: page, index, block } = lastDeleted;
-    updateSession(documentId, (previous) => { const result = previous.pages.find((item) => item.pageNumber === page); return result ? replacePage(previous, restoreBlock(result, block, index)) : previous; });
-    setLastDeleted(null);
-    if (documentId === session?.document.documentId) { if (page !== pageNumber) movePage(page); setFilter('all'); setShowBoxes(true); focusBlock(block.id); }
+  /** Undoes the most recent delete or bulk confirm (toast button or Ctrl/Cmd+Z). */
+  const undoLast = () => {
+    if (!lastUndo || locked) return;
+    const action = lastUndo;
+    updateSession(action.documentId, (previous) => {
+      const result = previous.pages.find((item) => item.pageNumber === action.pageNumber);
+      if (!result) return previous;
+      return replacePage(previous, action.kind === 'delete' ? restoreBlock(result, action.block, action.index) : revertBlocks(result, action.before));
+    });
+    setLastUndo(null);
+    if (action.documentId !== session?.document.documentId) return;
+    if (action.pageNumber !== pageNumber) movePage(action.pageNumber);
+    setFilter('all'); setShowBoxes(true);
+    if (action.kind === 'delete') focusBlock(action.block.id);
+  };
+  /** Confirms every annotation that still needs review on the current page in one step. */
+  const confirmPage = () => {
+    if (!session || locked || !pageResult) return;
+    const before = pageResult.blocks.filter((block) => !confirmedWorkspaceBlock(block));
+    if (!before.length) return;
+    updateSession(session.document.documentId, (previous) => { const page = previous.pages.find((item) => item.pageNumber === pageNumber); return page ? replacePage(previous, confirmBlocks(page, new Set(before.map((block) => block.id)))) : previous; });
+    setLastUndo({ kind: 'confirm', documentId: session.document.documentId, pageNumber, before }); setNotice('');
   };
   const pageDelta = (event: PointerEvent<HTMLElement>) => {
     const drag = boxDragRef.current; const rect = pageRef.current?.getBoundingClientRect();
@@ -419,6 +436,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
   // Word-style "next change": one queue across every page, in reading order.
   const reviewQueue = session ? session.pages.flatMap((page) => page.blocks.map((block, index) => ({ pageNumber: page.pageNumber, index, id: block.id, pending: needsReview(block) })).filter((item) => item.pending)) : [];
   const reviewCount = reviewQueue.length;
+  const pagePendingCount = reviewQueue.filter((item) => item.pageNumber === pageNumber).length;
   const searching = searchQuery.trim().length > 0;
   const searchMatches = useMemo(() => session ? searchAnnotations(session.pages, searchQuery) : [], [session, searchQuery]);
   const openMatch = (match: { pageNumber: number; block: PaperBlock }) => {
@@ -457,8 +475,8 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
     if (target?.closest('input, textarea, select, [contenteditable="true"], [role="menu"]') || document.querySelector('[role="dialog"]')) return;
     const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
     if (event.metaKey || event.ctrlKey) {
-      if (key !== 'z' || event.shiftKey || !lastDeleted) return;
-      undoDelete(); event.preventDefault(); return;
+      if (key !== 'z' || event.shiftKey || !lastUndo) return;
+      undoLast(); event.preventDefault(); return;
     }
     const nudge = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[key];
     if (event.shiftKey && nudge && selected && !locked) {
@@ -633,7 +651,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
         {runStatus}
         {pageResult?.status === 'incomplete' && <div className="ocr-incomplete-note" role="status"><strong>{tr({ ja: 'このページは未完了です', en: 'This page is incomplete', 'zh-CN': '此页尚未完成' })}</strong><p>{pageResult.error}</p></div>}
         <section className="ocr-review">
-          {reviewCount > 0 ? <div className="ocr-review-bar"><span><CircleAlert size={15} />{tr({ ja: '要確認', en: 'To review', 'zh-CN': '待审核' })}<b>{reviewCount}</b></span><button className={`ocr-button${composerOpen ? '' : ' ocr-dark'}`} disabled={navigationLocked} onClick={goToNextReview}>{tr({ ja: '次の要確認へ', en: 'Next to review', 'zh-CN': '下一条待审核' })}<ArrowRight size={14} /></button></div>
+          {reviewCount > 0 ? <div className="ocr-review-bar"><span><CircleAlert size={15} />{tr({ ja: '要確認', en: 'To review', 'zh-CN': '待审核' })}<b>{reviewCount}</b></span><span className="ocr-review-actions">{pagePendingCount > 0 && <button className="ocr-button" disabled={locked} onClick={confirmPage} title={tr({ ja: 'このページで要確認の注釈をまとめて確定します（元に戻せます）', en: 'Confirm every annotation on this page that needs review (you can undo)', 'zh-CN': '一次确认本页所有待审核的注释（可撤销）' })}><Check size={14} />{tr({ ja: 'このページを確定 ({count})', en: 'Confirm page ({count})', 'zh-CN': '确认本页 ({count})' }, { count: pagePendingCount })}</button>}<button className={`ocr-button${composerOpen ? '' : ' ocr-dark'}`} disabled={navigationLocked} onClick={goToNextReview}>{tr({ ja: '次の要確認へ', en: 'Next to review', 'zh-CN': '下一条待审核' })}<ArrowRight size={14} /></button></span></div>
             : allBlocks.length > 0 && <div className="ocr-review-bar is-done"><span><CircleCheck size={15} />{tr({ ja: 'すべて確定', en: 'All confirmed', 'zh-CN': '全部已确认' })}<b>{confirmedCount}</b></span></div>}
           <div className="ocr-results-heading"><h3>{tr({ ja: '注釈', en: 'Annotations', 'zh-CN': '注释' })}<span>{searching ? searchMatches.length : pageResult?.blocks.length ?? 0}</span></h3><small>{searching ? tr({ ja: '文書全体', en: 'Whole document', 'zh-CN': '整个文档' }) : tr({ ja: 'このページ', en: 'This page', 'zh-CN': '本页' })}</small></div>
           {allBlocks.length > 0 && <div className="ocr-search"><Search size={14} aria-hidden="true" /><input ref={searchRef} type="search" value={searchQuery} placeholder={tr({ ja: 'すべてのページの注釈を検索', en: 'Search annotations on every page', 'zh-CN': '搜索所有页面的注释' })} aria-label={tr({ ja: '注釈を検索', en: 'Search annotations', 'zh-CN': '搜索注释' })} onChange={(event) => setSearchQuery(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && searchMatches[0]) { event.preventDefault(); openMatch(searchMatches[0]); } else if (event.key === 'Escape') { event.preventDefault(); setSearchQuery(''); event.currentTarget.blur(); } }} /><kbd aria-hidden="true">/</kbd></div>}
@@ -662,7 +680,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
         {(activities.length > 0 || conversionWarnings.length > 0 || (pageResult?.warnings.length ?? 0) > 0 || pageResult?.generatedAt) && <div className="ocr-quality-note">{conversionWarnings.length > 0 && <details className="ocr-preview-warnings"><summary>{tr({ ja: 'プレビューの警告（{count}件）', en: 'Preview warnings ({count})', 'zh-CN': '预览警告（{count} 条）' }, { count: conversionWarnings.length })}</summary>{conversionWarnings.map((warning, index) => <p key={index}>{warning}</p>)}</details>}{pageResult?.warnings.map((warning, index) => <p key={index}>{warning}</p>)}{activities.length > 0 && <details><summary>{tr({ ja: '実行ログ', en: 'Run activity', 'zh-CN': '运行记录' })}</summary>{activities.map((item, index) => <p key={index}>P.{item.pageNumber} · {item.phase}: {item.message}</p>)}</details>}{pageResult?.generatedAt && <small>{new Date(pageResult.generatedAt).toLocaleString(language)}{pageResult.usage ? ` · ${pageResult.usage.totalTokens.toLocaleString(language)} tokens` : ''}</small>}</div>}
       </aside>}
     </div>
-    {!error && !notice && lastDeleted && <div className="ocr-notice" role="status"><span>{tr({ ja: '「{label}」を削除しました。', en: 'Deleted “{label}”.', 'zh-CN': '已删除“{label}”。' }, { label: blockLabel(lastDeleted.block) })}</span><button className="ocr-notice-action" disabled={locked} onClick={undoDelete}><Undo2 size={14} />{tr({ ja: '元に戻す', en: 'Undo', 'zh-CN': '撤销' })}</button><button aria-label={tr({ ja: '閉じる', en: 'Close', 'zh-CN': '关闭' })} onClick={() => setLastDeleted(null)}><X size={15} /></button></div>}
+    {!error && !notice && lastUndo && <div className="ocr-notice" role="status"><span>{lastUndo.kind === 'delete' ? tr({ ja: '「{label}」を削除しました。', en: 'Deleted “{label}”.', 'zh-CN': '已删除“{label}”。' }, { label: blockLabel(lastUndo.block) }) : tr({ ja: 'P.{page}の{count}件を確定しました。', en: 'Confirmed {count} on page {page}.', 'zh-CN': '已确认第 {page} 页的 {count} 条。' }, { page: lastUndo.pageNumber, count: lastUndo.before.length })}</span><button className="ocr-notice-action" disabled={locked} onClick={undoLast}><Undo2 size={14} />{tr({ ja: '元に戻す', en: 'Undo', 'zh-CN': '撤销' })}</button><button aria-label={tr({ ja: '閉じる', en: 'Close', 'zh-CN': '关闭' })} onClick={() => setLastUndo(null)}><X size={15} /></button></div>}
     {(error || notice) && <div className={`ocr-notice${error ? ' is-error' : ''}`} role={error ? 'alert' : 'status'}><span>{error || notice}</span><button aria-label={tr({ ja: '閉じる', en: 'Close', 'zh-CN': '关闭' })} onClick={() => { setError(''); setNotice(''); }}><X size={15} /></button></div>}
   </div>;
 }

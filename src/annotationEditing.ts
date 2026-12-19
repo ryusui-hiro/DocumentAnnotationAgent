@@ -74,3 +74,14 @@ export function restoreBlock(page: PaperPageResult, block: PaperBlock, index: nu
   blocks.splice(Math.min(Math.max(0, index), blocks.length), 0, block);
   return { ...page, blocks };
 }
+
+/** Confirms the listed blocks the same way the per-annotation Confirm button does. */
+export function confirmBlocks(page: PaperPageResult, ids: ReadonlySet<string>): PaperPageResult {
+  return { ...page, blocks: page.blocks.map((block) => ids.has(block.id) ? { ...block, uncertain: false, provisional: false, uncertaintyReason: '', editedByHuman: true } : block) };
+}
+
+/** Puts earlier copies of blocks back by id; blocks deleted since then stay deleted. */
+export function revertBlocks(page: PaperPageResult, previous: readonly PaperBlock[]): PaperPageResult {
+  const byId = new Map(previous.map((block) => [block.id, block]));
+  return { ...page, blocks: page.blocks.map((block) => byId.get(block.id) ?? block) };
+}
