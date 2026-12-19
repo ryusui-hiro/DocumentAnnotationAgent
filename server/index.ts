@@ -10,7 +10,6 @@ import OpenAI from 'openai';
 import { z } from 'zod';
 import { preview, type PreviewReport } from 'document-svg';
 import { previewRasterImage, rasterImageExtensions } from './imagePreview';
-import { pageLayoutHash } from './layoutIdentity';
 import { loadPaperOcrDemoPreview } from './paperOcrDemo';
 import { PageAnnotationConcurrency } from './pageAnnotationConcurrency';
 import { runPaperOcrWithCodex, runPaperOcrWithOpenAI } from './paperOcr';
@@ -26,6 +25,7 @@ import { documentExportStore } from './documentExportStore';
 import type { DocumentAnnotationRecord, ModelId, NormalizedTextBox } from '../src/types';
 import { DEFAULT_MODEL_ID, isModelId, isReasoningEffortAllowed, modelCapabilities, modelIds } from '../src/modelCapabilities';
 import { privateRecordStore } from './privateRecordStore';
+import { pageLayoutHash } from './layoutIdentity';
 import { isAllowedRequestOrigin, maxUploadMegabytesFromEnvironment } from './requestSecurity';
 import { inspectionScopeKey, mergeInspectionCheckpoint, sanitizeInspectionCheckpoints, type InspectionCheckpoint } from './inspectionCheckpoint';
 
