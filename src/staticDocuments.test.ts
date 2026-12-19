@@ -72,6 +72,35 @@ function importRows(rows: string, tail = '') {
   return importZip(zip, 'rows.xlsx');
 }
 
+test('Excel formula caches distinguish explicit empty strings from absent and empty numeric values', async () => {
+  const result = await importRows(
+    '<row r="1"><c r="A1" t="str"><f>IF(1=1,"","no")</f><v></v></c>'
+    + '<c r="B1"><f>SUM(1,2)</f></c><c r="C1"><f>SUM(1,2)</f><v>3</v></c>'
+    + '<c r="D1" t="n"><f>1+2</f><v/></c><c r="E1"><f>0</f><v>0</v></c>'
+    + '<c r="F1" t="b"><f>FALSE()</f><v>0</v></c><c r="G1" t="str"><f>"00007"</f><v>00007</v></c></row>',
+  );
+  const values = Array.from(result.svgs[0].matchAll(/>([A-Z]+[0-9]+: [^<]+)<\/text>/g), match => match[1]);
+  assert.deepEqual(values, [
+    'B1: [Formula without a cached result: =SUM(1,2)]', 'C1: 3',
+    'D1: [Formula without a cached result: =1+2]', 'E1: 0', 'F1: FALSE', 'G1: 00007',
+  ]);
+  assert.equal(result.document.warnings.filter(warning => warning.includes('no cached result')).length, 1);
+});
+
+test('Excel shared formula followers need a cache even without their own formula text', async () => {
+  const sheet = (value: string) => importRows(
+    '<row r="1"><c r="A1" t="str"><f t="shared" ref="A1:B1" si="0">""</f><v/></c>'
+    + '<c r="B1" t="str"><f t="shared" si="0"/>' + value + '</c></row>',
+  );
+  const empty = await sheet('<v></v>');
+  assert.match(empty.svgs[0], /No body text/);
+  assert.doesNotMatch(empty.document.warnings.join(' '), /no cached result/);
+  const missing = await sheet('');
+  assert.match(missing.svgs[0], /B1: \[Formula without a cached result\]/);
+  assert.doesNotMatch(missing.svgs[0], /A1:/);
+  assert.match(missing.document.warnings.join(' '), /no cached result/);
+});
+
 test('omitted row and cell references give the same browser preview as explicit addresses', async () => {
   const explicit = '<row r="1"><c r="A1"><v>42</v></c><c r="B1"><v>84</v></c></row>'
     + '<row r="2"><c r="A2"><v>126</v></c><c r="B2"><v>168</v></c></row>';
