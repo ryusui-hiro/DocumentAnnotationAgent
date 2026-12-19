@@ -198,6 +198,12 @@ function* worksheetChildren(parent: Element, name: string): Generator<Element> {
   }
 }
 
+/** Sheet visibility as Excel stores it on workbook/sheets/sheet; anything else is visible. */
+export function worksheetState(sheet: Element): 'visible' | 'hidden' | 'veryHidden' {
+  const state = sheet.getAttribute('state');
+  return state === 'hidden' || state === 'veryHidden' ? state : 'visible';
+}
+
 function* worksheetCells(document: Document) {
   const [sheetData, duplicate] = worksheetChildren(document.documentElement, 'sheetData');
   // Other workbook parts such as chart sheets have no cell table.
@@ -283,7 +289,17 @@ async function officePages(source: Uint8Array, extension: string, fileName: stri
     const rels = relationships(await xml('xl/_rels/workbook.xml.rels'), 'xl/workbook.xml');
     const strings = zip.file('xl/sharedStrings.xml') ? descendants(await xml('xl/sharedStrings.xml'), 'si').map(textRuns) : [];
     const sheets = descendants(workbook, 'sheet');
-    for (const sheet of sheets) {
+    // Excel keeps hidden and veryHidden sheets in the workbook. They stay in the
+    // preview so nothing is silently dropped, but each one is labelled with its
+    // state and the document warns how many were included.
+    const states = sheets.map(worksheetState);
+    const hiddenCount = states.filter((state) => state === 'hidden').length;
+    const veryHiddenCount = states.filter((state) => state === 'veryHidden').length;
+    const hiddenSummary = hiddenCount + veryHiddenCount
+      ? `${hiddenCount + veryHiddenCount} of ${sheets.length} worksheets are hidden in Excel (${hiddenCount} hidden, ${veryHiddenCount} very hidden). They are included in this preview and labelled on their pages; check them separately from the visible sheets.`
+      : '';
+    for (const [sheetIndex, sheet] of sheets.entries()) {
+      const state = states[sheetIndex];
       const path = rels.get(relationshipId(sheet));
       if (!path) throw new Error(`Worksheet ${sheet.getAttribute('name') ?? ''} does not have a supported internal source.`);
       const document = await xml(path);
@@ -304,7 +320,10 @@ async function officePages(source: Uint8Array, extension: string, fileName: stri
         }
         if (text) rows.push(`${address}: ${text}`);
       }
-      append(`${fileName} · ${sheet.getAttribute('name') ?? 'Worksheet'}`, rows, [OFFICE_WARNING, 'Worksheet cells are listed with their addresses; numeric dates are shown as stored values. Formula results are cached values and are not recalculated.', ...(uncachedFormula ? ['Some formulas have no cached result; these cells are marked and formula text is shown when available.'] : [])]);
+      // Headings are cut to fit the page, so the state goes first where it is always visible.
+      const stateLabel = state === 'visible' ? '' : state === 'hidden' ? '[Hidden] ' : '[Very hidden] ';
+      const stateWarnings = state === 'visible' ? [] : [`Worksheet "${sheet.getAttribute('name') ?? ''}" is ${state === 'hidden' ? 'hidden' : 'very hidden'} in Excel (state="${state}") and is not shown to people who open the workbook normally.`, hiddenSummary];
+      append(`${stateLabel}${fileName} · ${sheet.getAttribute('name') ?? 'Worksheet'}`, rows, [...stateWarnings, OFFICE_WARNING, 'Worksheet cells are listed with their addresses; numeric dates are shown as stored values. Formula results are cached values and are not recalculated.', ...(uncachedFormula ? ['Some formulas have no cached result; these cells are marked and formula text is shown when available.'] : [])]);
     }
   }
   if (!pages.length) throw new Error('The Office file contains no readable document parts.');
