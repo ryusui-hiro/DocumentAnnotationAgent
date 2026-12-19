@@ -69,6 +69,17 @@ npm start
 
 CIではUbuntu用の本番`.deb`もインストールし、`tauri-driver` / WebKitWebDriverでパッケージ版Tauriアプリを操作します。確認・JSON出力と、アプリ終了時に同梱APIが停止することを検証します。このテストはLinux専用で、他のOSではスキップします。
 
+## Codex CLI・Claude Codeから使う
+
+Astra AnnotatorはローカルのMCPサーバーとしても動きます。Codex CLIやClaude Codeなどから、モデルのキーなしで文書を開き、ページの読み取り・画像化、箇所の検索、注釈の追加、注釈付きファイルの書き出しができます。
+
+```bash
+claude mcp add astra-annotator -- npm --prefix /path/to/DocumentAnnotationAgent run -s mcp
+codex mcp add astra-annotator -- npm --prefix /path/to/DocumentAnnotationAgent run -s mcp
+```
+
+使えるツール、読み書きできるフォルダー、制限は[docs/agent-integration.md](docs/agent-integration.md)にあります。
+
 ## 今の範囲
 
 - PDF / DOCX / PPTX / XLSX / PNG / JPEG / WebP / TIFFの1ファイルを選択するか、画面にドラッグ＆ドロップして開く。PDF / Office文書は`document-svg`でページごとのSVGに変換し、画像は1ページとして表示。

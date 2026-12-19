@@ -61,6 +61,17 @@ Open [localhost:3001](http://127.0.0.1:3001). The local default is **Codex App S
 
 Build the static app with `npm run build:pages`; its output is `dist-pages/`, configured for `/DocumentAnnotationAgent/`. The [Pages workflow](.github/workflows/pages.yml) tests the static build before publishing `main`.
 
+## Use it from Codex CLI or Claude Code
+
+Astra Annotator also runs as a local MCP server, so Codex CLI, Claude Code and other MCP clients can open documents, render pages, find passages, annotate them and export annotated files without a model key:
+
+```bash
+claude mcp add astra-annotator -- npm --prefix /path/to/DocumentAnnotationAgent run -s mcp
+codex mcp add astra-annotator -- npm --prefix /path/to/DocumentAnnotationAgent run -s mcp
+```
+
+See [docs/agent-integration.md](docs/agent-integration.md) for the tools, which folders it can use and its limits.
+
 ## Verification and limitations
 
 The recorded three-page run returned **60 AI annotations plus one preserved manual note** in about **124 seconds**. Every AI label matched the seven supplied names. Two model findings remained uncertain. This demonstrates the workflow, not a benchmark of OCR accuracy: small lettering, mathematical glyphs and complex tables still need review.
