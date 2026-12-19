@@ -119,6 +119,14 @@
 .ocr-region > span b { display: inline-grid; min-width: 15px; height: 13px; place-items: center; padding: 0 3px; border-radius: 2px; background: #ffffff30; font-weight: 700; }
 .ocr-region.is-selected, .ocr-region.is-hovered, .ocr-region:hover { z-index: 3; border-width: 2px; background: color-mix(in srgb, var(--block-color) 14%, transparent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--block-color) 18%, transparent); }
 .ocr-region.is-uncertain { border-style: dashed; }
+.ocr-region.is-editable { cursor: move; touch-action: none; }
+.ocr-region.is-editing { z-index: 4; box-shadow: 0 0 0 3px color-mix(in srgb, var(--block-color) 28%, transparent); }
+.ocr-handle { position: absolute; z-index: 1; width: 10px; height: 10px; border: 1.5px solid #fff; border-radius: 2px; background: color-mix(in srgb, var(--block-color) 85%, #000); box-shadow: 0 0 0 1px #00000033; touch-action: none; }
+.ocr-handle::after { position: absolute; inset: -6px; content: ''; }
+.ocr-handle.is-nw { top: -6px; left: -6px; cursor: nwse-resize; }
+.ocr-handle.is-ne { top: -6px; right: -6px; cursor: nesw-resize; }
+.ocr-handle.is-sw { bottom: -6px; left: -6px; cursor: nesw-resize; }
+.ocr-handle.is-se { right: -6px; bottom: -6px; cursor: nwse-resize; }
 .ocr-draft-region { position: absolute; z-index: 6; pointer-events: none; border: 1.5px solid var(--ocr-accent); border-radius: 1px; background: #1f6f6612; box-shadow: 0 0 0 1px #ffffffc2; }
 .ocr-draft-region::before, .ocr-draft-region::after { position: absolute; width: 5px; height: 5px; border: 1px solid #fff; background: var(--ocr-accent); content: ''; }
 .ocr-draft-region::before { top: -3px; left: -3px; }
@@ -212,7 +220,25 @@
 .ocr-review-bar > span { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
 .ocr-review-bar b { font-variant-numeric: tabular-nums; }
 .ocr-review-bar .ocr-button { min-height: 32px; font-size: 12px; }
+.ocr-review-bar { flex-wrap: wrap; }
+.ocr-review-actions { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-left: auto; }
+.ocr-review-bar .ocr-review-actions .ocr-button:not(.ocr-dark) { border-color: var(--ocr-warn-line); background: var(--ocr-surface); color: var(--ocr-warn); }
 .ocr-review-bar.is-done { padding-block: 10px; border-color: #cfe1dc; background: #f3f8f6; color: var(--ocr-accent); }
+.ocr-search { position: relative; display: flex; align-items: center; margin: 0 16px 10px; color: var(--ocr-muted); }
+.ocr-search > svg { position: absolute; left: 10px; pointer-events: none; }
+.ocr-search input { width: 100%; min-height: 32px; padding: 5px 32px 5px 30px; border: 1px solid var(--ocr-line); border-radius: 8px; background: var(--ocr-subtle); color: var(--ocr-ink); font: inherit; font-size: 13px; }
+.ocr-search input:hover { border-color: var(--ocr-line-strong); }
+.ocr-search input:focus { border-color: var(--ocr-accent); background: var(--ocr-surface); outline: 2px solid var(--ocr-accent-soft); }
+.ocr-search kbd { position: absolute; right: 8px; padding: 0 5px; border: 1px solid var(--ocr-line); border-radius: 4px; background: var(--ocr-surface); color: var(--ocr-muted); font-size: 11px; line-height: 16px; pointer-events: none; }
+.ocr-search input:focus ~ kbd, .ocr-search input:not(:placeholder-shown) ~ kbd { display: none; }
+.ocr-search-results { display: flex; min-height: 0; flex: 1 1 auto; flex-direction: column; gap: 2px; overflow: auto; padding: 4px 8px 12px; border-top: 1px solid var(--ocr-line); }
+.ocr-search-result { display: flex; align-items: flex-start; gap: 10px; padding: 8px; border: 0; border-radius: 8px; background: transparent; color: var(--ocr-text); text-align: left; }
+.ocr-search-result:hover:not(:disabled), .ocr-search-result:focus-visible { background: var(--ocr-subtle); }
+.ocr-search-page { flex: 0 0 auto; min-width: 34px; padding-top: 2px; color: var(--ocr-muted); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.ocr-search-body { display: flex; min-width: 0; flex: 1 1 auto; flex-direction: column; gap: 3px; }
+.ocr-search-body b { display: flex; align-items: center; gap: 6px; color: var(--ocr-ink); font-size: 13px; font-weight: 600; }
+.ocr-search-body b .ocr-result-number { min-width: 18px; height: 18px; font-size: 10px; }
+.ocr-search-body small { overflow: hidden; color: var(--ocr-muted); font-size: 12px; line-height: 1.5; text-overflow: ellipsis; white-space: nowrap; }
 .ocr-filters { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 16px 10px; border-bottom: 1px solid var(--ocr-line); }
 .ocr-filters button { display: inline-flex; min-height: 28px; align-items: center; gap: 6px; padding: 3px 10px; border: 1px solid var(--ocr-line); border-radius: 14px; background: var(--ocr-surface); color: var(--ocr-text); font-size: 12px; }
 .ocr-filters button:hover:not(:disabled) { border-color: var(--ocr-line-strong); }
@@ -257,6 +283,9 @@
 .ocr-no-results { display: flex; flex-direction: column; align-items: center; gap: 10px; margin: auto; padding: 32px 20px; color: var(--ocr-muted); text-align: center; }
 .ocr-no-results p { max-width: 280px; margin: 0; font-size: 13px; line-height: 1.7; }
 .ocr-no-results svg { color: var(--ocr-faint); }
+.ocr-sheet-scope { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 10px 16px; border-top: 1px solid var(--ocr-warn-line); background: var(--ocr-warn-soft); color: var(--ocr-warn); font-size: 12px; line-height: 1.5; }
+.ocr-sheet-scope > span { flex: 1 1 180px; }
+.ocr-sheet-scope .ocr-button { min-height: 28px; padding-inline: 10px; font-size: 12px; }
 .ocr-quality-note { max-height: 128px; overflow: auto; overflow-wrap: anywhere; padding: 10px 16px; border-top: 1px solid var(--ocr-line); background: var(--ocr-subtle); color: var(--ocr-muted); font-size: 12px; line-height: 1.6; }
 .ocr-quality-note p { margin: 0 0 4px; }
 .ocr-quality-note summary { min-height: 24px; cursor: pointer; color: var(--ocr-text); }
@@ -271,6 +300,7 @@
 .ocr-notice.is-error { background: #fff; border: 1px solid #e7c2b8; color: var(--ocr-danger); }
 .ocr-notice button { display: grid; width: 28px; height: 28px; flex: 0 0 auto; place-items: center; border: 0; border-radius: 6px; background: transparent; color: inherit; }
 .ocr-notice button:hover { background: #ffffff22; }
+.ocr-notice .ocr-notice-action { display: inline-flex; width: auto; gap: 6px; padding: 0 10px; border: 1px solid #ffffff44; font-size: 12px; font-weight: 600; }
 .ocr-notice.is-error button:hover { background: var(--ocr-danger-soft); }
 
 @media (min-width: 1600px) { .ocr-workspace { grid-template-columns: 236px minmax(0, 1fr) 420px; } }

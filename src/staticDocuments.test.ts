@@ -33,6 +33,23 @@ test('browser Word import preserves text, tabs and breaks while escaping source 
   } finally { globalThis.fetch = originalFetch; }
 });
 
+test('Word reflow omits tracked move sources but keeps destination and paragraph-mark text', async () => {
+  for (const ns of [W, 'http://purl.oclc.org/ooxml/wordprocessingml/main']) {
+    const zip = new JSZip();
+    zip.file('word/document.xml', `<w:document xmlns:w="${ns}" xmlns:other="urn:other"><w:body>
+      <w:moveFrom><w:p><w:r><w:t>stale block</w:t></w:r></w:p></w:moveFrom>
+      <w:p><w:pPr><w:rPr><w:moveFrom/></w:rPr></w:pPr><w:r><w:t>ordinary text</w:t></w:r>
+        <w:moveFrom><w:r><w:t>stale inline</w:t></w:r></w:moveFrom>
+        <w:moveTo><w:r><w:t>current text</w:t></w:r><w:ins><w:r><w:t> edited</w:t></w:r></w:ins></w:moveTo>
+        <other:moveFrom><w:r><w:t> foreign wrapper</w:t></w:r></other:moveFrom></w:p>
+    </w:body></w:document>`);
+    const { svgs } = await importZip(zip, 'tracked.docx');
+    const content = svgs.join('');
+    assert.doesNotMatch(content, /stale block|stale inline/);
+    assert.match(content, /ordinary textcurrent text edited foreign wrapper/);
+  }
+});
+
 test('PowerPoint follows presentation relationship order and never follows external slide sources', async () => {
   const zip = new JSZip();
   zip.file('ppt/presentation.xml', `<p:presentation xmlns:p="urn:p" xmlns:r="${R}"><p:sldIdLst><p:sldId r:id="second"/><p:sldId r:id="first"/></p:sldIdLst></p:presentation>`);
@@ -45,6 +62,40 @@ test('PowerPoint follows presentation relationship order and never follows exter
   assert.match(result.svgs[1], /First source slide/);
   zip.file('ppt/_rels/presentation.xml.rels', relationships('<Relationship Id="first" Target="slides/slide1.xml"/><Relationship Id="second" Target="https://example.invalid/slide.xml" TargetMode="External"/>'));
   await assert.rejects(importZip(zip, 'external.pptx'), /supported internal source/);
+});
+
+test('Office relationship IDs use the namespace, not the attribute prefix or unqualified ID', async () => {
+  const strict = 'http://purl.oclc.org/ooxml/officeDocument/relationships';
+  const variants = [`alt:id="first" xmlns:alt="${strict}"`, `alt:id="first" xmlns:alt="${R}"`];
+  const invalid = ['xmlns:r="urn:foreign" r:id="first"', ''];
+  for (const ext of ['xlsx', 'pptx'] as const) {
+    const workbook = ext === 'xlsx';
+    const part = workbook ? 'xl/workbook.xml' : 'ppt/presentation.xml';
+    const rels = workbook ? 'xl/_rels/workbook.xml.rels' : 'ppt/_rels/presentation.xml.rels';
+    const zip = new JSZip();
+    const folder = workbook ? 'worksheets' : 'slides';
+    zip.file(rels, relationships(`<Relationship Id="first" Target="${folder}/a.xml"/><Relationship Id="second" Target="${folder}/b.xml"/>`));
+    for (const marker of ['a', 'b']) {
+      const body = workbook ? `<worksheet><sheetData><row><c r="A1" t="inlineStr"><is><t>marker-${marker}</t></is></c></row></sheetData></worksheet>`
+        : `<sld><p><r><t>marker-${marker}</t></r></p></sld>`;
+      zip.file(`${workbook ? 'xl' : 'ppt'}/${folder}/${marker}.xml`, body);
+    }
+    const root = workbook ? 'workbook' : 'presentation';
+    const list = workbook ? 'sheets' : 'sldIdLst';
+    const item = workbook ? 'sheet' : 'sldId';
+    const setXml = (first: string) => zip.file(part, `<${root} xmlns:kept="${strict}"><${list}><${item} name="Alpha" id="first" ${first}/><${item} name="Beta" id="second" kept:id="second"/></${list}></${root}>`);
+    for (const good of variants) {
+      setXml(good);
+      const { svgs } = await importZip(zip, `alias.${ext}`);
+      assert.equal(svgs.length, 2);
+      assert.match(svgs[0], /marker-a/);
+      assert.match(svgs[1], /marker-b/);
+    }
+    for (const bad of invalid) {
+      setXml(bad);
+      await assert.rejects(importZip(zip, `invalid.${ext}`), /supported internal source/);
+    }
+  }
 });
 
 function workbookFixture(): JSZip {
@@ -71,6 +122,35 @@ function importRows(rows: string, tail = '') {
     + '<sheetData>' + rows + '</sheetData>' + tail + '</worksheet>');
   return importZip(zip, 'rows.xlsx');
 }
+
+test('Excel formula caches distinguish explicit empty strings from absent and empty numeric values', async () => {
+  const result = await importRows(
+    '<row r="1"><c r="A1" t="str"><f>IF(1=1,"","no")</f><v></v></c>'
+    + '<c r="B1"><f>SUM(1,2)</f></c><c r="C1"><f>SUM(1,2)</f><v>3</v></c>'
+    + '<c r="D1" t="n"><f>1+2</f><v/></c><c r="E1"><f>0</f><v>0</v></c>'
+    + '<c r="F1" t="b"><f>FALSE()</f><v>0</v></c><c r="G1" t="str"><f>"00007"</f><v>00007</v></c></row>',
+  );
+  const values = Array.from(result.svgs[0].matchAll(/>([A-Z]+[0-9]+: [^<]+)<\/text>/g), match => match[1]);
+  assert.deepEqual(values, [
+    'B1: [Formula without a cached result: =SUM(1,2)]', 'C1: 3',
+    'D1: [Formula without a cached result: =1+2]', 'E1: 0', 'F1: FALSE', 'G1: 00007',
+  ]);
+  assert.equal(result.document.warnings.filter(warning => warning.includes('no cached result')).length, 1);
+});
+
+test('Excel shared formula followers need a cache even without their own formula text', async () => {
+  const sheet = (value: string) => importRows(
+    '<row r="1"><c r="A1" t="str"><f t="shared" ref="A1:B1" si="0">""</f><v/></c>'
+    + '<c r="B1" t="str"><f t="shared" si="0"/>' + value + '</c></row>',
+  );
+  const empty = await sheet('<v></v>');
+  assert.match(empty.svgs[0], /No body text/);
+  assert.doesNotMatch(empty.document.warnings.join(' '), /no cached result/);
+  const missing = await sheet('');
+  assert.match(missing.svgs[0], /B1: \[Formula without a cached result\]/);
+  assert.doesNotMatch(missing.svgs[0], /A1:/);
+  assert.match(missing.document.warnings.join(' '), /no cached result/);
+});
 
 test('omitted row and cell references give the same browser preview as explicit addresses', async () => {
   const explicit = '<row r="1"><c r="A1"><v>42</v></c><c r="B1"><v>84</v></c></row>'

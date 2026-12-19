@@ -52,29 +52,29 @@
     "express-rate-limit": "^8.7.6",
     "jszip": "^3.10.2",
     "katex": "^0.19.1",
-    "lucide-react": "^1.91.0",
+    "lucide-react": "^1.93.0",
     "multer": "^2.0.2",
-    "openai": "^7.15.0",
+    "openai": "^7.75.0",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^6.5.438",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "sharp": "^0.35.4",
-    "tsx": "^4.23.15",
+    "tsx": "^4.23.16",
     "zod": "^4.6.2"
   },
   "devDependencies": {
-    "@playwright/cli": "^0.1.25",
-    "@tauri-apps/cli": "^2.13.0",
+    "@playwright/cli": "^0.1.26",
+    "@tauri-apps/cli": "^2.13.1",
     "@types/express": "^5.0.3",
     "@types/multer": "^2.3.0",
     "@types/node": "^26.6.12",
-    "@types/react": "^19.3.3",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.1.9",
     "@vitejs/plugin-react": "^6.3.1",
     "concurrently": "^10.0.5",
     "typescript": "^7.0.2",
-    "vite": "^8.3.0"
+    "vite": "^8.4.4"
   },
   "overrides": {
     "exceljs": {
