@@ -357,6 +357,15 @@ async function officePages(source: Uint8Array, extension: string, fileName: stri
   return pages;
 }
 
+/** Raise the version whenever this importer changes where text or images land on a page. */
+export const STATIC_CONVERTER = { name: 'astra-browser-preview', version: '1' } as const;
+
+/** Same scheme as the server's pageLayoutHash: the first 32 hex digits of the page SVG's SHA-256. */
+export async function staticLayoutHash(svg: string) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(svg));
+  return Array.from(new Uint8Array(digest), (value) => value.toString(16).padStart(2, '0')).join('').slice(0, 32);
+}
+
 export type StaticImportOptions = {
   /** Excel only: 'visible' leaves hidden and veryHidden worksheets out of the preview. */
   worksheets?: 'all' | 'visible';
@@ -376,6 +385,7 @@ export async function importStaticDocument(file: File, options: StaticImportOpti
   if (!pages.length || pages.length > STATIC_MAX_PAGES) throw new Error(`Documents must contain between 1 and ${STATIC_MAX_PAGES} preview pages.`);
   if (pages.reduce((total, page) => total + page.svg.length, 0) > MAX_PREVIEW_BYTES) throw new Error('The document preview exceeds the browser memory limit. Split it or use a backend.');
   const warnings = [...new Set(pages.flatMap((page) => page.warnings))];
-  const metadata: ConvertedPage[] = pages.map((page, index) => ({ pageNumber: index + 1, width: page.width, height: page.height, warnings: page.warnings, warningCount: page.warnings.length }));
-  return { document: { documentId: crypto.randomUUID(), sourceHash, fileName: file.name, fileType: extension, pageCount: pages.length, elapsedMs: Math.round(performance.now() - startedAt), needsReview: Boolean(warnings.length), warnings, pages: metadata, demo: false, ...(scope.worksheets ? { worksheets: scope.worksheets } : {}) }, sourceBuffer, svgs: pages.map((page) => page.svg), ...(extension === 'pdf' ? { pdfTransforms: pages.map((page) => page.pdfTransform!) } : {}) };
+  const layoutHashes = await Promise.all(pages.map((page) => staticLayoutHash(page.svg)));
+  const metadata: ConvertedPage[] = pages.map((page, index) => ({ pageNumber: index + 1, width: page.width, height: page.height, warnings: page.warnings, warningCount: page.warnings.length, layoutHash: layoutHashes[index] }));
+  return { document: { documentId: crypto.randomUUID(), sourceHash, fileName: file.name, fileType: extension, pageCount: pages.length, elapsedMs: Math.round(performance.now() - startedAt), needsReview: Boolean(warnings.length), warnings, pages: metadata, demo: false, converter: STATIC_CONVERTER, ...(scope.worksheets ? { worksheets: scope.worksheets } : {}) }, sourceBuffer, svgs: pages.map((page) => page.svg), ...(extension === 'pdf' ? { pdfTransforms: pages.map((page) => page.pdfTransform!) } : {}) };
 }

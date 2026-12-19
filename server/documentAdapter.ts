@@ -4,6 +4,7 @@ import sharp from 'sharp';
 import type { Annotation, DocumentAnnotationRecord } from '../src/types';
 import { appendPdfTextComment } from '../src/pdfAnnotation';
 import { documentAnnotationsToCsv } from './annotationCsv';
+import { documentLayout } from './layoutIdentity';
 import { pageSearchExcerpt } from './searchExcerpt';
 import { extractPositionedTextBlocks, type PositionedTextBlock } from './textTarget';
 
@@ -356,7 +357,7 @@ export class PagedDocumentAdapter implements DocumentAdapter {
     const fileBase = this.fileName.replace(/\.[^.]+$/, '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(0, 140) || 'document';
     if (request.format === 'annotations-json') {
       const sourceHash = sourceAnnotations.find((annotation) => annotation.sourceHash)?.sourceHash;
-      const buffer = Buffer.from(JSON.stringify({ schemaVersion: 1, document: { documentId: this.documentId, fileName: this.fileName, fileType: this.report.sourceFormat, ...(sourceHash ? { sourceHash } : {}) }, documentAnnotations: sourceAnnotations }, null, 2));
+      const buffer = Buffer.from(JSON.stringify({ schemaVersion: 1, document: { documentId: this.documentId, fileName: this.fileName, fileType: this.report.sourceFormat, ...(sourceHash ? { sourceHash } : {}), ...documentLayout(this.report) }, documentAnnotations: sourceAnnotations }, null, 2));
       return { format: request.format, fileName: `${fileBase}-annotations.json`, contentType: 'application/json', buffer, annotationsExported: sourceAnnotations.length, skipped: [] };
     }
     if (request.format === 'annotations-csv') {

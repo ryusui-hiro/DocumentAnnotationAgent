@@ -10,6 +10,7 @@ import OpenAI from 'openai';
 import { z } from 'zod';
 import { preview, type PreviewReport } from 'document-svg';
 import { previewRasterImage, rasterImageExtensions } from './imagePreview';
+import { pageLayoutHash } from './layoutIdentity';
 import { loadPaperOcrDemoPreview } from './paperOcrDemo';
 import { PageAnnotationConcurrency } from './pageAnnotationConcurrency';
 import { runPaperOcrWithCodex, runPaperOcrWithOpenAI } from './paperOcr';
@@ -274,8 +275,10 @@ function pagePayload(id: string, fileName: string, sourceHashValue: string, repo
       height: page.heightPoints,
       warnings: page.warnings,
       warningCount: page.warningCount,
+      layoutHash: pageLayoutHash(page.svg),
     })),
     demo,
+    converter: { name: report.converter, version: report.version },
   };
 }
 
