@@ -101,7 +101,7 @@ export async function staticApiFetch(path: string, init?: RequestInit): Promise<
     if (route === '/api/convert') {
       if (!(init?.body instanceof FormData)) throw failure('Choose a file to open.');
       const file=init.body.get('file'); if(!(file instanceof File))throw failure('Choose a file to open.');
-      const source=await importStaticDocument(file);
+      const source=await importStaticDocument(file,{worksheets:init.body.get('worksheets')==='visible'?'visible':'all'});
       if(source.document.fileType==='pdf'){
         const demo=await publishedDemo().catch(()=>undefined);
         if(demo && source.document.sourceHash === (demo.paper as PaperOcrDemo['paper'] & {selectedSha256?:string}).selectedSha256) Object.assign(source.document,{paperSource:demo.paper});
