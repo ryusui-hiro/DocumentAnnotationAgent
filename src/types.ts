@@ -155,6 +155,16 @@ export interface ConvertedDocument {
   warnings: string[];
   pages: ConvertedPage[];
   demo: boolean;
+  /** Browser Excel imports only: how many sheets Excel hides and whether they were included. */
+  worksheets?: WorksheetScope;
+}
+
+export interface WorksheetScope {
+  total: number;
+  hidden: number;
+  veryHidden: number;
+  /** 'visible' when hidden and veryHidden sheets were left out of the preview. */
+  included: 'all' | 'visible';
 }
 
 export type NormalizedTextBox = { x: number; y: number; width: number; height: number };
