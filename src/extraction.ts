@@ -10,15 +10,25 @@ export function safeExtractionName(label: string) {
   return label.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '-').replace(/^[.\s]+|[.\s]+$/g, '').slice(0, 64) || 'annotation';
 }
 
+// Decimal page coordinates (e.g. .1 + .2) can drift just across a pixel edge.
+function snapFragmentEdge(value: number) {
+  const nearest = Math.round(value);
+  return Math.abs(value - nearest) <= 4 * Number.EPSILON * Math.max(1, Math.abs(value)) ? nearest : value;
+}
+
 export function cropPixels(box: NormalizedTextBox, imageWidth: number, imageHeight: number) {
+  return boxPixels(box, imageWidth, imageHeight, (edge) => edge);
+}
+
+function boxPixels(box: NormalizedTextBox, imageWidth: number, imageHeight: number, pixelEdge: (edge: number) => number) {
   if (![box.x, box.y, box.width, box.height, imageWidth, imageHeight].every(Number.isFinite)
     || box.width <= 0 || box.height <= 0 || imageWidth < 1 || imageHeight < 1) {
     throw new Error('抽出範囲の座標が正しくありません。');
   }
-  const left = Math.max(0, Math.floor(box.x * imageWidth));
-  const top = Math.max(0, Math.floor(box.y * imageHeight));
-  const right = Math.min(imageWidth, Math.ceil((box.x + box.width) * imageWidth));
-  const bottom = Math.min(imageHeight, Math.ceil((box.y + box.height) * imageHeight));
+  const left = Math.max(0, Math.floor(pixelEdge(box.x * imageWidth)));
+  const top = Math.max(0, Math.floor(pixelEdge(box.y * imageHeight)));
+  const right = Math.min(imageWidth, Math.ceil(pixelEdge((box.x + box.width) * imageWidth)));
+  const bottom = Math.min(imageHeight, Math.ceil(pixelEdge((box.y + box.height) * imageHeight)));
   if (right <= left || bottom <= top) throw new Error('抽出範囲がページの外にあります。');
   return { left, top, width: right - left, height: bottom - top };
 }
@@ -51,21 +61,59 @@ export async function loadExtractionImage(url: string) {
   return loaded;
 }
 
-export async function cropAnnotationImage(image: HTMLImageElement, annotation: NormalizedTextBox) {
-  const bounds = cropPixels(annotation, image.naturalWidth, image.naturalHeight);
+type ExtractionRegion = NormalizedTextBox & Pick<Annotation, 'fragments'>;
+export type ExtractionMode = 'selection' | 'context';
+
+/** Coordinates are in the already displayed raster, including page rotation. */
+export function planExtraction(region: ExtractionRegion, rasterWidth: number, rasterHeight: number, mode: ExtractionMode = 'selection') {
+  const { fragments } = region;
+  if (fragments !== undefined && (!Array.isArray(fragments) || fragments.length > 32)) {
+    throw new Error('抽出範囲の断片が正しくありません。');
+  }
+  const clips = Array.from(fragments ?? [], (fragment) => {
+    if (!fragment) throw new Error('抽出範囲の断片が正しくありません。');
+    return boxPixels(fragment, rasterWidth, rasterHeight, snapFragmentEdge);
+  });
+  if (!clips.length || mode === 'context') {
+    const frame = cropPixels(region, rasterWidth, rasterHeight);
+    return { crop: { mode: clips.length ? 'context' : 'rectangle', rasterWidth, rasterHeight, ...frame }, clips: [] };
+  }
+  const left = Math.min(...clips.map((box) => box.left));
+  const top = Math.min(...clips.map((box) => box.top));
+  const width = Math.max(...clips.map((box) => box.left + box.width)) - left;
+  const height = Math.max(...clips.map((box) => box.top + box.height)) - top;
+  return { crop: { mode: 'fragments', rasterWidth, rasterHeight, left, top, width, height }, clips };
+}
+
+async function renderExtraction(image: HTMLImageElement, annotation: ExtractionRegion, mode?: ExtractionMode) {
+  const { crop, clips } = planExtraction(annotation, image.naturalWidth, image.naturalHeight, mode);
+  const { left, top, width, height } = crop;
   const canvas = document.createElement('canvas');
-  canvas.width = bounds.width;
-  canvas.height = bounds.height;
+  canvas.width = width;
+  canvas.height = height;
   const context = canvas.getContext('2d');
   if (!context) throw new Error('画像の抽出を開始できませんでした。');
-  context.fillStyle = '#fff';
-  context.fillRect(0, 0, canvas.width, canvas.height);
-  context.drawImage(image, bounds.left, bounds.top, bounds.width, bounds.height, 0, 0, bounds.width, bounds.height);
-  return new Promise<Blob>((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('PNGを作成できませんでした。')), 'image/png'));
+  if (clips.length) {
+    // Clip once to the union: overlaps must not composite translucent pixels twice.
+    context.beginPath();
+    for (const box of clips) context.rect(box.left - left, box.top - top, box.width, box.height);
+    context.clip();
+  } else {
+    context.fillStyle = '#fff';
+    context.fillRect(0, 0, width, height);
+  }
+  context.drawImage(image, left, top, width, height, 0, 0, width, height);
+  const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob((png) => png ? resolve(png) : reject(new Error('PNGを作成できませんでした。')), 'image/png'));
+  return { blob, crop };
+}
+
+export async function cropAnnotationImage(image: HTMLImageElement, annotation: ExtractionRegion, mode?: ExtractionMode) {
+  return (await renderExtraction(image, annotation, mode)).blob;
 }
 
 export async function createExtractionArchive(args: {
   document: ConvertedDocument;
+  mode?: ExtractionMode;
   annotations: Annotation[];
   loadPage: (pageNumber: number) => Promise<string>;
   onProgress: (done: number, total: number) => void;
@@ -83,9 +131,9 @@ export async function createExtractionArchive(args: {
       currentPage = annotation.pageNumber;
     }
     const path = `regions/${String(index + 1).padStart(3, '0')}-p${currentPage}-${safeExtractionName(annotation.label)}.png`;
-    const crop = await cropAnnotationImage(image!, annotation);
-    zip.file(path, await crop.arrayBuffer());
-    manifest.push({ ...annotation, image: path });
+    const { blob, crop } = await renderExtraction(image!, annotation, args.mode);
+    zip.file(path, await blob.arrayBuffer());
+    manifest.push({ ...annotation, image: path, crop });
     args.onProgress(index + 1, annotations.length);
   }
   zip.file('notes.md', excerptsMarkdown(args.document.fileName, annotations, args.document.sourceHash));

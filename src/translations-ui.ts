@@ -36,6 +36,8 @@ export const uiTranslations: Record<string, readonly [string, string]> = {
   "書き出し": ["Export", "导出"],
   "書き出し形式を選択": ["Choose an export format", "选择导出格式"],
   "選択範囲をPNGで保存": ["Save selected region as PNG", "将所选区域保存为 PNG"],
+  "周辺を含むPNGを保存": ["PNG including surroundings", "保存含周边内容的 PNG"],
+  "周辺を含むZIPを保存": ["ZIP including surroundings", "保存含周边内容的 ZIP"],
   "PDFプレビューを保存": ["Save PDF preview", "保存 PDF 预览"],
   "確定範囲をまとめて抽出（ZIP）": ["Extract all confirmed regions (ZIP)", "批量提取已确认的区域（ZIP）"],
   "抜粋・注釈をMarkdownで保存": ["Save excerpts and notes as Markdown", "将摘录和批注保存为 Markdown"],
