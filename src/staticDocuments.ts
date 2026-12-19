@@ -1,6 +1,6 @@
 import JSZip from 'jszip';
 import { excelColumnIndex, excelColumnLetters } from './workbookPreview';
-import type { ConvertedDocument, ConvertedPage } from './types';
+import type { ConvertedDocument, ConvertedPage, WorksheetScope } from './types';
 
 export const STATIC_MAX_FILE_BYTES = 30 * 1024 * 1024;
 export const STATIC_MAX_PAGES = 120;
@@ -157,9 +157,16 @@ async function imagePages(source: Uint8Array, extension: string): Promise<Previe
 
 const descendants = (element: Document | Element, name: string): Element[] => Array.from(element.getElementsByTagNameNS('*', name));
 
-function paragraphText(element: Element): string {
+const WORD_NAMESPACES = new Set([
+  'http://schemas.openxmlformats.org/wordprocessingml/2006/main',
+  'http://purl.oclc.org/ooxml/wordprocessingml/main',
+]);
+const isMovedFrom = (element: Element) =>
+  element.localName === 'moveFrom' && WORD_NAMESPACES.has(element.namespaceURI ?? '');
+
+function paragraphText(element: Element, isWord = false): string {
   const read = (node: Element): string => {
-    if (['del', 'drawing', 'pict'].includes(node.localName)) return '';
+    if ((isWord && isMovedFrom(node)) || ['del', 'drawing', 'pict'].includes(node.localName)) return '';
     if (node.localName === 't') return node.textContent ?? '';
     if (node.localName === 'tab') return '\t';
     if (node.localName === 'br' || node.localName === 'cr') return '\n';
@@ -244,7 +251,13 @@ function* worksheetCells(document: Document) {
   }
 }
 
-async function officePages(source: Uint8Array, extension: string, fileName: string): Promise<PreviewPage[]> {
+/** Sheet visibility as Excel stores it on workbook/sheets/sheet; anything else is visible. */
+export function worksheetState(sheet: Element): 'visible' | 'hidden' | 'veryHidden' {
+  const state = sheet.getAttribute('state');
+  return state === 'hidden' || state === 'veryHidden' ? state : 'visible';
+}
+
+async function officePages(source: Uint8Array, extension: string, fileName: string, options: StaticImportOptions = {}, scope?: { worksheets?: WorksheetScope }): Promise<PreviewPage[]> {
   const zip = await JSZip.loadAsync(source);
   if (Object.keys(zip.files).length > 4000) throw new Error('This Office archive contains too many parts for the browser. Use a backend.');
   let xmlBytes = 0;
@@ -259,6 +272,7 @@ async function officePages(source: Uint8Array, extension: string, fileName: stri
     return parseOfficeXml(new TextDecoder().decode(content));
   };
   const pages: PreviewPage[] = [];
+  let excludedWarning = '';
   const append = (title: string, paragraphs: string[], warnings: string[] = [OFFICE_WARNING]) => {
     pages.push(...staticTextPages(title, paragraphs, warnings));
     if (pages.length > STATIC_MAX_PAGES) throw new Error(`The reflowed document exceeds ${STATIC_MAX_PAGES} pages. Split it or use a backend.`);
@@ -269,16 +283,16 @@ async function officePages(source: Uint8Array, extension: string, fileName: stri
     const id = relation.getAttribute('Id');
     return path && id ? [[id, path] as const] : [];
   }));
-  const relationshipId = (element: Element) => element.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id') ?? element.getAttribute('r:id') ?? '';
+  const relationshipId = (element: Element) => element.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id') ?? element.getAttributeNS('http://purl.oclc.org/ooxml/officeDocument/relationships', 'id') ?? '';
   if (extension === 'docx') {
     const body = (await xml('word/document.xml')).documentElement;
     const paragraphs = descendants(body, 'p').filter((paragraph) => {
       for (let ancestor = paragraph.parentNode; ancestor?.nodeType === 1; ancestor = ancestor.parentNode) {
-        if (['del', 'drawing', 'pict'].includes((ancestor as Element).localName)) return false;
+        if (isMovedFrom(ancestor as Element) || ['del', 'drawing', 'pict'].includes((ancestor as Element).localName)) return false;
       }
       return true;
-    }).map(paragraphText);
-    append(fileName, paragraphs, [OFFICE_WARNING, 'Only main-document body text is included; headers, footers, notes, and tracked deletions are excluded.']);
+    }).map((paragraph) => paragraphText(paragraph, true));
+    append(fileName, paragraphs, [OFFICE_WARNING, 'Only main-document body text is included; headers, footers, notes, tracked deletions, and tracked move sources are excluded.']);
   } else if (extension === 'pptx') {
     const presentation = await xml('ppt/presentation.xml');
     const rels = relationships(await xml('ppt/_rels/presentation.xml.rels'), 'ppt/presentation.xml');
@@ -288,14 +302,30 @@ async function officePages(source: Uint8Array, extension: string, fileName: stri
       const path = rels.get(relationshipId(slide));
       if (!path) throw new Error(`Slide ${index + 1} does not have a supported internal source.`);
       const document = await xml(path);
-      append(`${fileName} · Slide ${index + 1}`, descendants(document, 'p').map(paragraphText), [OFFICE_WARNING, 'Slide text is shown in document order. Speaker notes, diagrams, and visual reading order are not represented.']);
+      append(`${fileName} · Slide ${index + 1}`, descendants(document, 'p').map((paragraph) => paragraphText(paragraph)), [OFFICE_WARNING, 'Slide text is shown in document order. Speaker notes, diagrams, and visual reading order are not represented.']);
     }
   } else {
     const workbook = await xml('xl/workbook.xml');
     const rels = relationships(await xml('xl/_rels/workbook.xml.rels'), 'xl/workbook.xml');
     const strings = zip.file('xl/sharedStrings.xml') ? descendants(await xml('xl/sharedStrings.xml'), 'si').map(textRuns) : [];
     const sheets = descendants(workbook, 'sheet');
-    for (const sheet of sheets) {
+    // Excel keeps hidden and veryHidden sheets in the workbook. They stay in the
+    // preview so nothing is silently dropped, but each one is labelled with its
+    // state and the document warns how many were included.
+    const states = sheets.map(worksheetState);
+    const hiddenCount = states.filter((state) => state === 'hidden').length;
+    const veryHiddenCount = states.filter((state) => state === 'veryHidden').length;
+    const visibleOnly = options.worksheets === 'visible';
+    if (scope) scope.worksheets = { total: sheets.length, hidden: hiddenCount, veryHidden: veryHiddenCount, included: visibleOnly ? 'visible' : 'all' };
+    const hiddenSummary = hiddenCount + veryHiddenCount
+      ? visibleOnly
+        ? `${hiddenCount + veryHiddenCount} of ${sheets.length} worksheets are hidden in Excel (${hiddenCount} hidden, ${veryHiddenCount} very hidden) and were left out of this preview. Only visible sheets are shown.`
+        : `${hiddenCount + veryHiddenCount} of ${sheets.length} worksheets are hidden in Excel (${hiddenCount} hidden, ${veryHiddenCount} very hidden). They are included in this preview and labelled on their pages; check them separately from the visible sheets.`
+      : '';
+    if (visibleOnly && hiddenSummary) excludedWarning = hiddenSummary;
+    for (const [sheetIndex, sheet] of sheets.entries()) {
+      const state = states[sheetIndex];
+      if (visibleOnly && state !== 'visible') continue;
       const path = rels.get(relationshipId(sheet));
       if (!path) throw new Error(`Worksheet ${sheet.getAttribute('name') ?? ''} does not have a supported internal source.`);
       const document = await xml(path);
@@ -303,21 +333,36 @@ async function officePages(source: Uint8Array, extension: string, fileName: stri
       let uncachedFormula = false;
       for (const { cell, address } of worksheetCells(document)) {
         const type = cell.getAttribute('t');
-        const value = descendants(cell, 'v')[0]?.textContent ?? '';
+        const [cachedValue] = worksheetChildren(cell, 'v');
+        const value = cachedValue?.textContent ?? '';
         const formula = descendants(cell, 'f')[0]?.textContent;
         let text = type === 's' ? strings[Number(value)] : type === 'inlineStr' ? Array.from(worksheetChildren(cell, 'is'), textRuns).join('') : type === 'b' ? (value === '1' ? 'TRUE' : 'FALSE') : value;
         if (type === 's' && (!/^\d+$/.test(value) || text === undefined)) throw new Error('The workbook contains an invalid shared-string reference.');
-        if (formula && !value) { text = `[Formula without a cached result: =${formula}]`; uncachedFormula = true; }
+        // A shared formula follower can have an empty <f/>. Only t="str"
+        // with an explicit <v/> records an empty string rather than a missing result.
+        if (formula != null && !value && !(type === 'str' && cachedValue)) {
+          text = formula ? `[Formula without a cached result: =${formula}]` : '[Formula without a cached result]';
+          uncachedFormula = true;
+        }
         if (text) rows.push(`${address}: ${text}`);
       }
-      append(`${fileName} · ${sheet.getAttribute('name') ?? 'Worksheet'}`, rows, [OFFICE_WARNING, 'Worksheet cells are listed with their addresses; numeric dates are shown as stored values. Formula results are cached values and are not recalculated.', ...(uncachedFormula ? ['Some formulas have no cached result; their formulas are shown instead of calculated values.'] : [])]);
+      // Headings are cut to fit the page, so the state goes first where it is always visible.
+      const stateLabel = state === 'visible' ? '' : state === 'hidden' ? '[Hidden] ' : '[Very hidden] ';
+      const stateWarnings = state === 'visible' ? [] : [`Worksheet "${sheet.getAttribute('name') ?? ''}" is ${state === 'hidden' ? 'hidden' : 'very hidden'} in Excel (state="${state}") and is not shown to people who open the workbook normally.`, hiddenSummary];
+      append(`${stateLabel}${fileName} · ${sheet.getAttribute('name') ?? 'Worksheet'}`, rows, [...stateWarnings, OFFICE_WARNING, 'Worksheet cells are listed with their addresses; numeric dates are shown as stored values. Formula results are cached values and are not recalculated.', ...(uncachedFormula ? ['Some formulas have no cached result; these cells are marked and formula text is shown when available.'] : [])]);
     }
   }
   if (!pages.length) throw new Error('The Office file contains no readable document parts.');
+  if (excludedWarning) pages[0].warnings = [excludedWarning, ...pages[0].warnings];
   return pages;
 }
 
-export async function importStaticDocument(file: File): Promise<StaticDocumentImport> {
+export type StaticImportOptions = {
+  /** Excel only: 'visible' leaves hidden and veryHidden worksheets out of the preview. */
+  worksheets?: 'all' | 'visible';
+};
+
+export async function importStaticDocument(file: File, options: StaticImportOptions = {}): Promise<StaticDocumentImport> {
   const startedAt = performance.now();
   if (!file.size) throw new Error('The selected file is empty.');
   if (file.size > STATIC_MAX_FILE_BYTES) throw new Error('Browser imports are limited to 30 MB per file. Use a smaller file or a backend.');
@@ -326,10 +371,11 @@ export async function importStaticDocument(file: File): Promise<StaticDocumentIm
   const sourceBuffer = new Uint8Array(await file.arrayBuffer());
   const hash = await crypto.subtle.digest('SHA-256', sourceBuffer);
   const sourceHash = Array.from(new Uint8Array(hash), (value) => value.toString(16).padStart(2, '0')).join('');
-  const pages = extension === 'pdf' ? await pdfPages(sourceBuffer) : ['docx', 'pptx', 'xlsx'].includes(extension) ? await officePages(sourceBuffer, extension, file.name) : await imagePages(sourceBuffer, extension);
+  const scope: { worksheets?: WorksheetScope } = {};
+  const pages = extension === 'pdf' ? await pdfPages(sourceBuffer) : ['docx', 'pptx', 'xlsx'].includes(extension) ? await officePages(sourceBuffer, extension, file.name, options, scope) : await imagePages(sourceBuffer, extension);
   if (!pages.length || pages.length > STATIC_MAX_PAGES) throw new Error(`Documents must contain between 1 and ${STATIC_MAX_PAGES} preview pages.`);
   if (pages.reduce((total, page) => total + page.svg.length, 0) > MAX_PREVIEW_BYTES) throw new Error('The document preview exceeds the browser memory limit. Split it or use a backend.');
   const warnings = [...new Set(pages.flatMap((page) => page.warnings))];
   const metadata: ConvertedPage[] = pages.map((page, index) => ({ pageNumber: index + 1, width: page.width, height: page.height, warnings: page.warnings, warningCount: page.warnings.length }));
-  return { document: { documentId: crypto.randomUUID(), sourceHash, fileName: file.name, fileType: extension, pageCount: pages.length, elapsedMs: Math.round(performance.now() - startedAt), needsReview: Boolean(warnings.length), warnings, pages: metadata, demo: false }, sourceBuffer, svgs: pages.map((page) => page.svg), ...(extension === 'pdf' ? { pdfTransforms: pages.map((page) => page.pdfTransform!) } : {}) };
+  return { document: { documentId: crypto.randomUUID(), sourceHash, fileName: file.name, fileType: extension, pageCount: pages.length, elapsedMs: Math.round(performance.now() - startedAt), needsReview: Boolean(warnings.length), warnings, pages: metadata, demo: false, ...(scope.worksheets ? { worksheets: scope.worksheets } : {}) }, sourceBuffer, svgs: pages.map((page) => page.svg), ...(extension === 'pdf' ? { pdfTransforms: pages.map((page) => page.pdfTransform!) } : {}) };
 }
