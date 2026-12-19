@@ -223,7 +223,7 @@ try {
     .replace('__VISUAL_EVIDENCE_DIRECTORY__', JSON.stringify(visualEvidenceDirectory))
     .replace('__PRODUCT_HUNT_ASSET_DIRECTORY__', JSON.stringify(productHuntAssetDirectory)));
   const result = await runCli('run-code', '--filename', flowPath);
-  assert.match(result, /Contract review demo passed: optional fictional PDF, six termination clauses, one scripted ambiguous review candidate, human approval, and persistent no-model disclosure/i, 'The production browser flow did not verify the optional contract review demo.');
+  assert.match(result, /Contract review demo passed: optional (?:two-page )?fictional PDF, six termination clauses, one scripted ambiguous review candidate, human approval, and persistent no-model disclosure/i, 'The production browser flow did not verify the optional contract review demo.');
   assert.match(result, /Live contract LLM demo passed: separate unlabeled eleven-page PDF with fourteen clauses, Autopilot preselection, model-connection gate, and no scripted results/i, 'The production browser flow did not verify the Product Hunt live contract demo.');
   assert.match(result, /Customer feedback LLM demo passed: 16 blank synthetic records, live-model-only run guard, full-width worksheet preview, and no scripted annotations/i, 'The production browser flow did not verify the live customer feedback LLM demo.');
   assert.match(result, /PDF review.*continuation/i, 'The browser flow did not report the PDF review and continuation paths.');
