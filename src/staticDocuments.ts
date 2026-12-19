@@ -156,7 +156,6 @@ async function imagePages(source: Uint8Array, extension: string): Promise<Previe
 }
 
 const descendants = (element: Document | Element, name: string): Element[] => Array.from(element.getElementsByTagNameNS('*', name));
-const textRuns = (element: Element): string => descendants(element, 't').map((item) => item.textContent ?? '').join('');
 
 function paragraphText(element: Element): string {
   const read = (node: Element): string => {
@@ -190,12 +189,25 @@ export function staticPackagePath(base: string, target: string): string | null {
 
 /** Only worksheet/sheetData/row/c determines cell positions. Extension
  * records, merged ranges, tables and the declared used range do not. */
-function* worksheetChildren(parent: Element, name: string): Generator<Element> {
+function* worksheetChildren(parent: Element, name?: string): Generator<Element> {
   for (let node = parent.firstChild; node; node = node.nextSibling) {
     if (node.nodeType !== 1) continue;
     const element = node as Element;
-    if (element.localName === name && element.namespaceURI === parent.namespaceURI) yield element;
+    if ((!name || element.localName === name) && element.namespaceURI === parent.namespaceURI) yield element;
   }
+}
+
+// Shared <si> and inline <is> strings both use t and r/t for display text.
+// Phonetic runs (rPh/t) are readings of that text, not additional characters.
+function textRuns(element: Element): string {
+  let text = '';
+  for (const child of worksheetChildren(element)) {
+    if (child.localName === 't') text += child.textContent ?? '';
+    if (child.localName === 'r') {
+      for (const run of worksheetChildren(child, 't')) text += run.textContent ?? '';
+    }
+  }
+  return text;
 }
 
 function* worksheetCells(document: Document) {
@@ -293,7 +305,7 @@ async function officePages(source: Uint8Array, extension: string, fileName: stri
         const type = cell.getAttribute('t');
         const value = descendants(cell, 'v')[0]?.textContent ?? '';
         const formula = descendants(cell, 'f')[0]?.textContent;
-        let text = type === 's' ? strings[Number(value)] : type === 'inlineStr' ? textRuns(cell) : type === 'b' ? (value === '1' ? 'TRUE' : 'FALSE') : value;
+        let text = type === 's' ? strings[Number(value)] : type === 'inlineStr' ? Array.from(worksheetChildren(cell, 'is'), textRuns).join('') : type === 'b' ? (value === '1' ? 'TRUE' : 'FALSE') : value;
         if (type === 's' && (!/^\d+$/.test(value) || text === undefined)) throw new Error('The workbook contains an invalid shared-string reference.');
         if (formula && !value) { text = `[Formula without a cached result: =${formula}]`; uncachedFormula = true; }
         if (text) rows.push(`${address}: ${text}`);
