@@ -198,12 +198,6 @@ function* worksheetChildren(parent: Element, name: string): Generator<Element> {
   }
 }
 
-/** Sheet visibility as Excel stores it on workbook/sheets/sheet; anything else is visible. */
-export function worksheetState(sheet: Element): 'visible' | 'hidden' | 'veryHidden' {
-  const state = sheet.getAttribute('state');
-  return state === 'hidden' || state === 'veryHidden' ? state : 'visible';
-}
-
 function* worksheetCells(document: Document) {
   const [sheetData, duplicate] = worksheetChildren(document.documentElement, 'sheetData');
   // Other workbook parts such as chart sheets have no cell table.
@@ -236,6 +230,12 @@ function* worksheetCells(document: Document) {
       yield { cell, address: address ?? excelColumnLetters(column) + rowIndex };
     }
   }
+}
+
+/** Sheet visibility as Excel stores it on workbook/sheets/sheet; anything else is visible. */
+export function worksheetState(sheet: Element): 'visible' | 'hidden' | 'veryHidden' {
+  const state = sheet.getAttribute('state');
+  return state === 'hidden' || state === 'veryHidden' ? state : 'visible';
 }
 
 async function officePages(source: Uint8Array, extension: string, fileName: string): Promise<PreviewPage[]> {
