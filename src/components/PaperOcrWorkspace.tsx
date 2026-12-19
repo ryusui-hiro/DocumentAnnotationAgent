@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type PointerEvent } from 'react';
-import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, Copy, Download, ExternalLink, Eye, EyeOff, FileText, Film, GitFork, Globe2, LoaderCircle, Maximize2, MessageSquareText, MousePointer2, Pencil, ScanLine, Settings2, Sparkles, Square, StopCircle, Trash2, Upload, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, Copy, Download, ExternalLink, Eye, FileText, Film, GitFork, Globe2, LoaderCircle, Maximize2, MessageSquareText, MousePointer2, Pencil, ScanLine, Settings2, Sparkles, Square, StopCircle, Trash2, Upload, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { createSvgPreviewUrl, revokeSvgPreviewUrl } from 'document-svg/preview-ui';
 import { apiFetch } from '../api';
 import { readResponseJson } from '../responseJson';
@@ -16,6 +16,7 @@ import { paperBlockColors, paperOcrMarkdown, type PaperBlock, type PaperBlockTyp
 import { consumeIntentStream, type IntentActivity } from '../intentStream';
 import { confirmedWorkspaceBlock, markIntentPageIncomplete, reconcileIntentPage, scopeIntentResult } from '../documentWorkspaceState';
 import FormulaPreview from './FormulaPreview';
+import { EyeOff } from 'lucide-react';
 import VideoWorkspace, { type VideoSession } from './VideoWorkspace';
 import { createSampleClip, sampleVideo } from '../videoSample';
 import './paper-ocr.css';
