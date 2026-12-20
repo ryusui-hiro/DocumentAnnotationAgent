@@ -142,6 +142,14 @@ export interface ConvertedPage {
   height: number;
   warnings: string[];
   warningCount: number;
+  /** Hash of the rendered page; it changes when a converter update moves text on the same file. */
+  layoutHash?: string;
+}
+
+/** Which converter produced the page images and positions that annotations are placed on. */
+export interface ConverterIdentity {
+  name: string;
+  version: string;
 }
 
 export interface ConvertedDocument {
@@ -155,6 +163,7 @@ export interface ConvertedDocument {
   warnings: string[];
   pages: ConvertedPage[];
   demo: boolean;
+  converter?: ConverterIdentity;
   /** Browser Excel imports only: how many sheets Excel hides and whether they were included. */
   worksheets?: WorksheetScope;
 }
