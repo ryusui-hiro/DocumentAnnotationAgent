@@ -36,4 +36,8 @@ Measured with `server/textTarget.ts` on the same files; boxes are normalized pag
 - Page-box annotations made on an Excel **preview** under 0.1.1 can land in the wrong place if the same file is converted again under 2.3.0. Cell annotations (`sheet` targets) are not affected. Text-anchored annotations on PDFs keep their position because x and y did not change.
 - Rolling back means pinning `document-svg@0.1.1` again; stored sessions and exported annotations stay readable either way.
 
-Steps 2 onward of #53 (recording a converter version with each document, and re-binding across versions) are still open.
+## Telling renderings apart
+
+Each converted document now carries `converter` (name and version), and each page a `layoutHash` (the first 32 hex digits of the page SVG's SHA-256). The browser importer reports itself as `astra-browser-preview` version 1 and hashes pages the same way. Annotation JSON exports include both under `document`, so a later import can see that an annotation was placed on a different rendering of the same file instead of assuming it lines up.
+
+Re-binding annotations across renderings is still open in #53.

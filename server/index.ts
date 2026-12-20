@@ -24,6 +24,7 @@ import { documentExportStore } from './documentExportStore';
 import type { DocumentAnnotationRecord, ModelId, NormalizedTextBox } from '../src/types';
 import { DEFAULT_MODEL_ID, isModelId, isReasoningEffortAllowed, modelCapabilities, modelIds } from '../src/modelCapabilities';
 import { privateRecordStore } from './privateRecordStore';
+import { pageLayoutHash } from './layoutIdentity';
 import { isAllowedRequestOrigin, maxUploadMegabytesFromEnvironment } from './requestSecurity';
 import { inspectionScopeKey, mergeInspectionCheckpoint, sanitizeInspectionCheckpoints, type InspectionCheckpoint } from './inspectionCheckpoint';
 
@@ -271,8 +272,10 @@ function pagePayload(id: string, fileName: string, sourceHashValue: string, repo
       height: page.heightPoints,
       warnings: page.warnings,
       warningCount: page.warningCount,
+      layoutHash: pageLayoutHash(page.svg),
     })),
     demo,
+    converter: { name: report.converter, version: report.version },
   };
 }
 
