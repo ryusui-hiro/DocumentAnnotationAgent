@@ -21,6 +21,7 @@
     "test:installed-desktop-e2e": "node scripts/test-installed-desktop-e2e.mjs",
     "test:desktop-runtime": "node scripts/test-desktop-runtime.mjs",
     "start": "tsx server/index.ts --serve-frontend",
+    "mcp": "tsx server/mcp.ts",
     "create:demo": "tsx scripts/create-demo-pdf.ts",
     "create:product-hunt-contract-demo": "tsx scripts/create-product-hunt-contract-demo.ts",
     "create:product-hunt-demo": "node scripts/create-product-hunt-demo.mjs",
