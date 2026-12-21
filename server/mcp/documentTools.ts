@@ -120,7 +120,7 @@ function outline(document: OpenDocument) {
     warnings: document.report.warnings,
     pages: document.report.pages.map((page) => ({ pageNumber: page.number, widthPoints: page.widthPoints, heightPoints: page.heightPoints, warningCount: page.warningCount })),
     ...(document.workbook ? { sheets: document.workbook.listSheets().map(({ name, rowCount, columnCount, headers }) => ({ name, rowCount, columnCount, headers })) } : {}),
-    annotationCount: document.pages.listAnnotations().length,
+    annotationCount: allAnnotations(document).length,
   };
 }
 
@@ -129,6 +129,8 @@ function summary(record: DocumentAnnotationRecord) {
   return {
     id: record.id,
     page: target.kind === 'page' ? target.page : target.kind === 'slide' ? target.slide : undefined,
+    cells: target.kind === 'sheet' ? `${target.sheet}!${target.cellRange}` : undefined,
+    values: record.values,
     box: target.kind === 'page' || target.kind === 'slide' ? target.boundingBox : undefined,
     label: record.label,
     note: record.note,
@@ -137,6 +139,15 @@ function summary(record: DocumentAnnotationRecord) {
     reviewPriority: record.reviewPriority,
   };
 }
+
+const allAnnotations = (document: OpenDocument) => [...document.pages.listAnnotations(), ...(document.workbook?.listAnnotations() ?? [])];
+const cellValue = z.union([z.string().max(32_767), z.number().finite(), z.boolean(), z.null()]);
+const columnLetters = (column: number) => { let name = ''; for (let n = column; n > 0; n = Math.floor((n - 1) / 26)) name = String.fromCharCode(65 + ((n - 1) % 26)) + name; return name; };
+const parseCell = (address: string) => {
+  const match = /^\$?([A-Z]{1,3})\$?([1-9]\d{0,6})$/u.exec(address.trim().toUpperCase());
+  if (!match) throw failure(`${address} is not a cell address such as B2.`);
+  return { column: [...match[1]!].reduce((sum, letter) => sum * 26 + letter.charCodeAt(0) - 64, 0), row: Number(match[2]) };
+};
 
 export function createDocumentTools(workspace: DocumentWorkspace): McpTool[] {
   return [
@@ -153,7 +164,7 @@ export function createDocumentTools(workspace: DocumentWorkspace): McpTool[] {
       description: 'List the documents opened in this session with their annotation counts.',
       input: z.object({}).strict(),
       readOnly: true,
-      run: () => json(workspace.list().map((document) => ({ documentId: document.id, fileName: document.fileName, pageCount: document.report.pageCount, annotationCount: document.pages.listAnnotations().length }))),
+      run: () => json(workspace.list().map((document) => ({ documentId: document.id, fileName: document.fileName, pageCount: document.report.pageCount, annotationCount: allAnnotations(document).length }))),
     }),
     defineTool({
       name: 'get_page_text',
@@ -211,6 +222,43 @@ export function createDocumentTools(workspace: DocumentWorkspace): McpTool[] {
       },
     }),
     defineTool({
+      name: 'write_cells',
+      title: 'Write values into Excel cells',
+      description: 'Excel only: propose values for a block of cells, starting at a top-left cell such as D2. Each inner array is one row. Confirmed values (needsReview false) are written into the workbook copy that native export saves; the original file is never changed. Cells that already hold a value are refused unless overwrite is true.',
+      input: z.object({
+        documentId,
+        sheet: z.string().min(1).max(200),
+        start: z.string().min(2).max(12).describe('Top-left cell, such as D2.'),
+        values: z.array(z.array(cellValue).min(1).max(50)).min(1).max(100),
+        reason: z.string().trim().min(1).max(500).describe('Why these values, shown with the change.'),
+        priority: z.enum(['low', 'medium', 'high']).default('medium'),
+        needsReview: z.boolean().default(false),
+        overwrite: z.boolean().default(false),
+      }).strict(),
+      run: ({ documentId: id, sheet, start, values, reason, priority, needsReview, overwrite }) => {
+        const document = workspace.get(id);
+        if (!document.workbook) throw failure('write_cells works only for Excel (.xlsx) documents.');
+        const origin = parseCell(start);
+        const width = Math.max(...values.map((row) => row.length));
+        const end = `${columnLetters(origin.column + width - 1)}${origin.row + values.length - 1}`;
+        const first = `${columnLetters(origin.column)}${origin.row}`;
+        const range = values.length === 1 && width === 1 ? first : `${first}:${end}`;
+        if (!overwrite) {
+          const targets = new Set(values.flatMap((row, dy) => row.map((_, dx) => `${columnLetters(origin.column + dx)}${origin.row + dy}`)));
+          const existing = document.workbook.readRange(sheet, `${first}:${end}`).rows.flat()
+            .filter((cell) => targets.has(cell.address.replace(/\$/gu, '').toUpperCase()) && cell.value !== null && cell.value !== '');
+          if (existing.length) throw failure(`${existing.slice(0, 5).map((cell) => cell.address).join(', ')}${existing.length > 5 ? ` and ${existing.length - 5} more` : ''} already ${existing.length === 1 ? 'has a value' : 'have values'}. Pass overwrite: true to replace them.`);
+        }
+        const record: DocumentAnnotationRecord = {
+          id: `mcp-${randomUUID()}`, documentId: document.id, sourceHash: document.sourceHash,
+          target: { kind: 'sheet', sheet, cellRange: range }, operation: range.includes(':') ? 'write_range' : 'write_cell', values,
+          label: `Values for ${sheet}!${range}`, evidence: reason, explanation: reason, reason,
+          reviewPriority: priority, status: needsReview ? 'needs_review' : 'auto', requiresReview: needsReview, source: 'ai',
+        };
+        return json({ created: summary(document.workbook.annotate(record)) });
+      },
+    }),
+    defineTool({
       name: 'annotate',
       description: 'Add an annotation to one page. Give either text (an exact phrase that appears once on the page; its box is found for you) or box (a normalized region, for figures, tables or scanned text). Set needsReview when a person should check it before export.',
       input: z.object({
@@ -253,22 +301,29 @@ export function createDocumentTools(workspace: DocumentWorkspace): McpTool[] {
       description: 'List the annotations added to a document in this session.',
       input: z.object({ documentId }).strict(),
       readOnly: true,
-      run: ({ documentId: id }) => json(workspace.get(id).pages.listAnnotations().map(summary)),
+      run: ({ documentId: id }) => json(allAnnotations(workspace.get(id)).map(summary)),
     }),
     defineTool({
       name: 'remove_annotation',
       description: 'Remove one annotation by id.',
       input: z.object({ documentId, annotationId: z.string().min(1).max(200) }).strict(),
-      run: ({ documentId: id, annotationId }) => json({ removed: workspace.get(id).pages.removeAnnotation(annotationId) }),
+      run: ({ documentId: id, annotationId }) => {
+        const document = workspace.get(id);
+        if (document.pages.removeAnnotation(annotationId)) return json({ removed: true });
+        const change = document.workbook?.listAnnotations().find((item) => item.id === annotationId);
+        if (change && change.status !== 'needs_review' && change.status !== 'rejected') throw failure('This cell change is already applied to the workbook copy and cannot be removed. Open the document again to start over.');
+        return json({ removed: Boolean(document.workbook?.removeAnnotation(annotationId)) });
+      },
     }),
     defineTool({
       name: 'export_annotations',
-      description: 'Write the annotations to a file. json and csv list every annotation; native writes a copy with the confirmed (not needsReview) annotations: an annotated PDF for PDFs and images, Word comments, or PowerPoint annotation shapes. The file goes next to the source unless outputPath is given, and an existing file is kept unless overwrite is true.',
+      description: 'Write the annotations to a file. json and csv list every annotation; native writes a copy with the confirmed (not needsReview) annotations: an annotated PDF for PDFs and images, Word comments, PowerPoint annotation shapes, or for Excel a workbook with the confirmed cell values written in. The file goes next to the source unless outputPath is given, and an existing file is kept unless overwrite is true.',
       input: z.object({ documentId, format: z.enum(['json', 'csv', 'native']), outputPath: z.string().min(1).max(4096).optional(), overwrite: z.boolean().default(false) }).strict(),
       run: async ({ documentId: id, format, outputPath, overwrite }) => {
         const document = workspace.get(id);
-        if (format === 'native' && document.extension === '.xlsx') throw failure('Native export of Excel annotations is not available here yet; use json or csv.');
-        const result = await document.pages.export({ format: format === 'json' ? 'annotations-json' : format === 'csv' ? 'annotations-csv' : 'native-annotated' });
+        const result = document.workbook && format === 'native'
+          ? await document.workbook.export({ format: 'native-annotated' })
+          : await document.pages.export({ format: format === 'json' ? 'annotations-json' : format === 'csv' ? 'annotations-csv' : 'native-annotated', ...(document.workbook ? { annotations: allAnnotations(document) } : {}) });
         if (format === 'native' && result.annotationsExported === 0) throw failure(`No confirmed annotations to write.${result.skipped.length ? ` ${result.skipped.length} were skipped.` : ' Annotations marked needsReview are not exported.'}`);
         // The adapter names the file by what it wrote: images and PDFs become an annotated PDF.
         const target = await workspace.resolveInsideRoots(outputPath ?? join(dirname(document.path), result.fileName), false);
