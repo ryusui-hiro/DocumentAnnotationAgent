@@ -5,6 +5,7 @@ import { apiFetch } from '../api';
 import { readResponseJson } from '../responseJson';
 import { runDocumentPagePool, type PagePoolProgress } from '../documentPagePool';
 import { humanLabelRuleLimits, prepareHumanLabelRules, type HumanLabelRule } from '../documentLabelRules';
+import { createRecipe, parseRecipe, recipeFileName } from '../inspectionRecipe';
 import { modelCatalog } from '../settings';
 import { assetUrl, usesBrowserRuntime } from '../runtime';
 import { REPOSITORY_URL } from '../product';
@@ -77,6 +78,8 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
   const [exportOpen, setExportOpen] = useState(false);
   const [runProgress, setRunProgress] = useState<PagePoolProgress | null>(null);
   const [labelRuleDrafts, setLabelRuleDrafts] = useState<Array<HumanLabelRule & { id: string }>>([]);
+  const [recipeMessage, setRecipeMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+  const recipeFileRef = useRef<HTMLInputElement>(null);
   const [activities, setActivities] = useState<IntentActivity[]>([]);
   // The starter instruction follows the UI language until the user edits it.
   const [instructionDraft, setInstruction] = useState<string | null>(null);
@@ -653,6 +656,25 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
             {preparedLabelRules.issue && <p className="ocr-label-rule-error" role="alert">{tr(labelRuleIssueMessages[preparedLabelRules.issue])}</p>}
             {!labelRuleDrafts.length && discoveredLabels.length > 0 && <div className="ocr-discovered-labels" role="group" aria-label={tr({ ja: 'AIが付けたラベル', en: 'Labels the AI used', 'zh-CN': 'AI 使用的标签' })}>{discoveredLabels.slice(0, 12).map((label) => <button key={label} disabled={locked || labelRuleDrafts.length >= humanLabelRuleLimits.count} onClick={() => setLabelRuleDrafts((items) => [...items, { id: crypto.randomUUID(), name: label, description: '' }])}>+ {label}</button>)}</div>}
             <button className="ocr-add-label" disabled={locked || labelRuleDrafts.length >= humanLabelRuleLimits.count} onClick={() => setLabelRuleDrafts((items) => [...items, { id: crypto.randomUUID(), name: '', description: '' }])}>+ {tr({ ja: 'ラベルを追加', en: 'Add label', 'zh-CN': '添加标签' })}</button>
+            <div className="ocr-recipe-row">
+              <button className="ocr-text-button" data-testid="save-recipe" disabled={!instruction.trim() || Boolean(preparedLabelRules.issue)} onClick={() => {
+                const recipe = createRecipe({ name: session.document.fileName.replace(/\.[^.]+$/, ''), instruction, labels: preparedLabelRules.rules });
+                download(new Blob([`${JSON.stringify(recipe, null, 2)}\n`], { type: 'application/json' }), recipeFileName(recipe));
+                setRecipeMessage({ tone: 'ok', text: tr({ ja: '指示とラベルをレシピとして保存しました', en: 'Saved the instruction and labels as a recipe.', 'zh-CN': '已将指令和标签保存为配方' }) });
+              }}><Download size={12} />{tr({ ja: 'レシピとして保存', en: 'Save as recipe', 'zh-CN': '保存为配方' })}</button>
+              <button className="ocr-text-button" data-testid="open-recipe" disabled={locked} onClick={() => recipeFileRef.current?.click()}><Upload size={12} />{tr({ ja: 'レシピを読み込む', en: 'Open recipe', 'zh-CN': '打开配方' })}</button>
+              <input ref={recipeFileRef} className="visually-hidden" data-testid="recipe-file-input" type="file" accept=".json,application/json" onChange={(event) => {
+                const file = event.target.files?.[0]; event.target.value = '';
+                if (!file) return;
+                void file.text().then((text) => {
+                  const recipe = parseRecipe(text);
+                  setInstruction(recipe.instruction);
+                  setLabelRuleDrafts(recipe.labels.map((label) => ({ ...label, id: crypto.randomUUID() })));
+                  setRecipeMessage({ tone: 'ok', text: tr({ ja: '「{name}」の指示とラベルを読み込みました', en: 'Loaded the instruction and labels from “{name}”.', 'zh-CN': '已载入“{name}”的指令和标签' }, { name: recipe.name || file.name }) });
+                }).catch((error: unknown) => setRecipeMessage({ tone: 'error', text: error instanceof Error ? error.message : String(error) }));
+              }} />
+            </div>
+            {recipeMessage && <p className={recipeMessage.tone === 'error' ? 'ocr-label-rule-error' : 'ocr-recipe-note'} role={recipeMessage.tone === 'error' ? 'alert' : 'status'}>{recipeMessage.text}</p>}
           </details>
           <div className="ocr-run-row">
             <span className="ocr-run-scope">{providerName} · {pageCountLabel(session.document.pageCount)}</span>
