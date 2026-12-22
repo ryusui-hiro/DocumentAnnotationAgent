@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type PointerEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from 'react';
 import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, Copy, Download, ExternalLink, Eye, FileText, Film, GitFork, Globe2, LoaderCircle, Maximize2, MessageSquareText, MousePointer2, MoveHorizontal, Pencil, ScanLine, Search, Settings2, Sparkles, Square, StopCircle, Trash2, Undo2, Upload, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { createSvgPreviewUrl, revokeSvgPreviewUrl } from 'document-svg/preview-ui';
 import { apiFetch } from '../api';
@@ -13,31 +13,25 @@ import { languages, useI18n } from '../i18n';
 import type { AppSettings, ConvertedDocument, DocumentAnnotationRecord, NormalizedTextBox, ProviderId, TokenUsage } from '../types';
 import { cropAnnotationImage, loadExtractionImage, safeExtractionName } from '../extraction';
 import { escapeCsvCell } from '../csv';
-import { paperBlockColors, paperOcrMarkdown, type PaperBlock, type PaperBlockType, type PaperOcrDemo, type PaperPageResult } from '../paperOcrTypes';
+import { kindNames, needsReview, paperBlockColors, paperOcrMarkdown, type PaperBlock, type PaperBlockType, type PaperOcrDemo, type PaperPageResult } from '../paperOcrTypes';
 import { consumeIntentStream, type IntentActivity } from '../intentStream';
 import { confirmedWorkspaceBlock, markIntentPageIncomplete, reconcileIntentPage, scopeIntentResult } from '../documentWorkspaceState';
-import { confirmBlocks, moveBox, resizeBox, restoreBlock, revertBlocks, searchAnnotations, type ResizeHandle } from '../annotationEditing';
+import { confirmBlocks, moveBox, restoreBlock, revertBlocks, searchAnnotations } from '../annotationEditing';
 import FormulaPreview from './FormulaPreview';
 import { EyeOff } from 'lucide-react';
 import VideoWorkspace, { type VideoSession } from './VideoWorkspace';
 import { createSampleClip, sampleVideo } from '../videoSample';
+import PageSurface, { type SurfaceTool } from './PageSurface';
 import './paper-ocr.css';
 
 const kinds: PaperBlockType[] = ['region', 'title', 'heading', 'text', 'figure', 'table', 'equation', 'caption'];
-const kindNames = {
-  region: { ja: '領域', en: 'Region', 'zh-CN': '区域' }, title: { ja: 'タイトル', en: 'Title', 'zh-CN': '标题' },
-  heading: { ja: '見出し', en: 'Heading', 'zh-CN': '小标题' }, text: { ja: '本文', en: 'Text', 'zh-CN': '正文' },
-  figure: { ja: '図', en: 'Figure', 'zh-CN': '插图' }, table: { ja: '表', en: 'Table', 'zh-CN': '表格' },
-  equation: { ja: '数式', en: 'Equation', 'zh-CN': '公式' }, caption: { ja: 'キャプション', en: 'Caption', 'zh-CN': '图注' },
-};
 const supportedFiles = /\.(pdf|docx|pptx|xlsx|png|jpe?g|webp|tiff?|mp4|m4v|webm|mov)$/iu;
 const videoFiles = /\.(mp4|m4v|webm|mov)$/iu;
 const acceptFiles = '.pdf,.docx,.pptx,.xlsx,.png,.jpg,.jpeg,.webp,.tif,.tiff,.mp4,.m4v,.webm,.mov';
-type ManualTool = 'select' | 'rectangle' | 'note';
+type ManualTool = SurfaceTool;
 type UndoAction =
   | { kind: 'delete'; documentId: string; pageNumber: number; index: number; block: PaperBlock }
   | { kind: 'confirm'; documentId: string; pageNumber: number; before: PaperBlock[] };
-const resizeHandles: ResizeHandle[] = ['nw', 'ne', 'sw', 'se'];
 type WorkspaceProps = {
   settings: AppSettings; apiKey: string; onBack?: () => void; onOpenSettings?: () => void;
   onUsage?: (provider: ProviderId, model: string, usage: TokenUsage) => void;
@@ -47,7 +41,6 @@ function download(blob: Blob, name: string) {
   const anchor = document.createElement('a'); anchor.href = url; anchor.download = name; anchor.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-const clamp = (value: number) => Math.min(1, Math.max(0, value));
 const sourceNumber = (session: PaperOcrDemo, page: number) => session.paper.sourcePages[page - 1] ?? page;
 const freshPage = (session: PaperOcrDemo, pageNumber: number): PaperPageResult => ({ pageNumber, sourcePageNumber: sourceNumber(session, pageNumber), blocks: [], warnings: [], model: '', provider: '', generatedAt: '', status: 'unprocessed' });
 const replacePage = (session: PaperOcrDemo, page: PaperPageResult): PaperOcrDemo => ({ ...session, pages: [...session.pages.filter((item) => item.pageNumber !== page.pageNumber), page].sort((a, b) => a.pageNumber - b.pageNumber) });
@@ -69,7 +62,6 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
   const setFitMode = (mode: 'width' | 'page') => { setFitModeState(mode); setZoom(1); try { localStorage.setItem('astra.pageFit', mode); } catch { /* storage can be unavailable */ } };
   const [showBoxes, setShowBoxes] = useState(true);
   const [activeTool, setActiveTool] = useState<ManualTool>('select');
-  const [draft, setDraft] = useState<NormalizedTextBox | null>(null);
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
   const [operation, setOperation] = useState<'ai' | 'export'>('ai');
@@ -93,19 +85,15 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
   const [videoBusy, setVideoBusy] = useState(false);
   const [headerSlot, setHeaderSlot] = useState<HTMLElement | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [boxEdit, setBoxEdit] = useState<{ id: string; bbox: NormalizedTextBox } | null>(null);
   const [lastUndo, setLastUndo] = useState<UndoAction | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
-  const boxDragRef = useRef<{ id: string; mode: 'move' | ResizeHandle; pointerId: number; x: number; y: number; bbox: NormalizedTextBox; moved: boolean } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
-  const pageRef = useRef<HTMLDivElement>(null);
   const resultListRef = useRef<HTMLDivElement>(null);
   const stopRef = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
   const dragDepth = useRef(0);
   /** Browser runtime only: original files, so an Excel workbook can be reopened with a different sheet scope. */
   const sourceFiles = useRef(new Map<string, File>());
-  const drawingRef = useRef<{ x: number; y: number; pointerId: number } | null>(null);
   const activeVideo = videos.find((item) => item.id === activeVideoId) ?? null;
   const session = activeVideo ? null : sessions.find((item) => item.document.documentId === activeId) ?? null;
   const activePage = session?.document.pages.find((page) => page.pageNumber === pageNumber);
@@ -145,7 +133,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
   const updateSession = (id: string, update: (value: PaperOcrDemo) => PaperOcrDemo) => setSessions((previous) => previous.map((item) => item.document.documentId === id ? update(item) : item));
   const openSession = (value: PaperOcrDemo) => {
     setSessions((previous) => [...previous.filter((item) => item.document.documentId !== value.document.documentId), value]);
-    setActiveVideoId(null); setActiveId(value.document.documentId); setPageNumber(1); setSelectedId(null); setFilter('all'); setZoom(1); setDraft(null); setActiveTool('select'); setActivities([]); setRunProgress(null); setNotice(''); setComposerPinned(false); setSearchQuery(''); setBoxEdit(null); boxDragRef.current = null;
+    setActiveVideoId(null); setActiveId(value.document.documentId); setPageNumber(1); setSelectedId(null); setFilter('all'); setZoom(1); setActiveTool('select'); setActivities([]); setRunProgress(null); setNotice(''); setComposerPinned(false); setSearchQuery('');
   };
   const loadDemo = async () => {
     if (locked) return;
@@ -186,14 +174,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
     return () => { abort.abort(); urls.forEach(revokeSvgPreviewUrl); };
   }, [session?.document.documentId, settings.apiServerUrl]);
 
-  // Keep the selected box in view when it was chosen from the list, a search result or Next to review.
-  const pageReady = Boolean(previewUrls[pageNumber]);
-  useEffect(() => {
-    if (!selectedId || !pageReady) return;
-    const frame = requestAnimationFrame(() => pageRef.current?.querySelector(`[data-region-id="${CSS.escape(selectedId)}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' }));
-    return () => cancelAnimationFrame(frame);
-  }, [selectedId, pageNumber, pageReady]);
-  const movePage = (value: number) => { if (!session) return; setPageNumber(Math.max(1, Math.min(session.document.pageCount, value))); setSelectedId(null); setDraft(null); setZoom(1); };
+  const movePage = (value: number) => { if (!session) return; setPageNumber(Math.max(1, Math.min(session.document.pageCount, value))); setSelectedId(null); setZoom(1); };
   const selectBlock = (block: PaperBlock) => {
     setSelectedId(block.id);
     requestAnimationFrame(() => resultListRef.current?.querySelector(`[data-block-id="${CSS.escape(block.id)}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
@@ -236,54 +217,9 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
     updateSession(session.document.documentId, (previous) => { const page = previous.pages.find((item) => item.pageNumber === pageNumber); return page ? replacePage(previous, confirmBlocks(page, new Set(before.map((block) => block.id)))) : previous; });
     setLastUndo({ kind: 'confirm', documentId: session.document.documentId, pageNumber, before }); setNotice('');
   };
-  const pageDelta = (event: PointerEvent<HTMLElement>) => {
-    const drag = boxDragRef.current; const rect = pageRef.current?.getBoundingClientRect();
-    if (!drag || !rect || !rect.width || !rect.height) return null;
-    return { dx: (event.clientX - drag.x) / rect.width, dy: (event.clientY - drag.y) / rect.height };
-  };
-  /** Selected boxes can be dragged to move them, or resized from a corner handle; the change is saved on release. */
-  const beginBoxEdit = (event: PointerEvent<HTMLElement>, block: PaperBlock, mode: 'move' | ResizeHandle) => {
-    if (locked || activeTool !== 'select' || selectedId !== block.id || event.button !== 0) return;
-    event.preventDefault(); event.stopPropagation();
-    event.currentTarget.setPointerCapture(event.pointerId);
-    boxDragRef.current = { id: block.id, mode, pointerId: event.pointerId, x: event.clientX, y: event.clientY, bbox: block.bbox, moved: false };
-  };
-  const moveBoxEdit = (event: PointerEvent<HTMLElement>) => {
-    const drag = boxDragRef.current; const delta = pageDelta(event);
-    if (!drag || !delta || drag.pointerId !== event.pointerId) return;
-    if (!drag.moved && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 3) return;
-    drag.moved = true;
-    setBoxEdit({ id: drag.id, bbox: drag.mode === 'move' ? moveBox(drag.bbox, delta.dx, delta.dy) : resizeBox(drag.bbox, drag.mode, delta.dx, delta.dy) });
-  };
-  const finishBoxEdit = (event: PointerEvent<HTMLElement>) => {
-    const drag = boxDragRef.current; if (!drag || drag.pointerId !== event.pointerId) return;
-    const delta = pageDelta(event); boxDragRef.current = null; setBoxEdit(null);
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
-    if (drag.moved && delta) updateBlock(drag.id, { bbox: drag.mode === 'move' ? moveBox(drag.bbox, delta.dx, delta.dy) : resizeBox(drag.bbox, drag.mode, delta.dx, delta.dy) });
-  };
-  const cancelBoxEdit = () => { boxDragRef.current = null; setBoxEdit(null); };
-  const pagePoint = (event: PointerEvent<HTMLDivElement>) => {
-    const rect = event.currentTarget.getBoundingClientRect();
-    return { x: clamp((event.clientX - rect.left) / rect.width), y: clamp((event.clientY - rect.top) / rect.height) };
-  };
-  const beginDraw = (event: PointerEvent<HTMLDivElement>) => {
-    if (!session || locked || activeTool === 'select' || event.button !== 0) return;
-    event.preventDefault();
-    const point = pagePoint(event); drawingRef.current = { ...point, pointerId: event.pointerId };
-    event.currentTarget.setPointerCapture(event.pointerId); setDraft({ ...point, width: 0, height: 0 }); setSelectedId(null); setShowBoxes(true);
-  };
-  const drawBounds = (event: PointerEvent<HTMLDivElement>): NormalizedTextBox | null => {
-    const start = drawingRef.current; if (!start || start.pointerId !== event.pointerId) return null;
-    const point = pagePoint(event);
-    return { x: Math.min(start.x, point.x), y: Math.min(start.y, point.y), width: Math.abs(point.x - start.x), height: Math.abs(point.y - start.y) };
-  };
-  const finishDraw = (event: PointerEvent<HTMLDivElement>) => {
-    const start = drawingRef.current; let bbox = drawBounds(event);
-    if (!start || !bbox || !session) return;
-    drawingRef.current = null; setDraft(null);
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
-    if (activeTool === 'note' && bbox.width < .008 && bbox.height < .008) bbox = { x: Math.min(.76, start.x), y: Math.min(.88, start.y), width: .24, height: .12 };
-    if (bbox.width < .008 || bbox.height < .008) return;
+  /** The page surface reports where a person drew; the workspace decides what the new annotation is. */
+  const createBlock = (bbox: NormalizedTextBox) => {
+    if (!session || locked) return;
     const block: PaperBlock = {
       id: `manual-${crypto.randomUUID()}`, type: 'region', bbox, label: activeTool === 'note' ? tr({ ja: 'メモ', en: 'Note', 'zh-CN': '备注' }) : tr({ ja: '新しい注釈', en: 'New annotation', 'zh-CN': '新注释' }),
       note: '', extractedText: '', latex: null, uncertain: false, uncertaintyReason: '', source: 'manual', editedByHuman: true, provisional: false,
@@ -458,7 +394,6 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
   const statusName = (page?: PaperPageResult, number?: number) => busy && operation === 'ai' && number !== undefined && runProgress?.queuedPages.includes(number) ? tr({ ja: '待機中', en: 'Queued', 'zh-CN': '排队中' }) : page?.status === 'running' ? tr({ ja: '解析中', en: 'Running', 'zh-CN': '分析中' }) : page?.status === 'incomplete' ? tr({ ja: '未完了', en: 'Incomplete', 'zh-CN': '未完成' }) : page?.status === 'manual' ? tr({ ja: '手動注釈', en: 'Manual', 'zh-CN': '手动注释' }) : page?.generatedAt ? tr({ ja: '解析済み', en: 'Analyzed', 'zh-CN': '已分析' }) : tr({ ja: '未解析', en: 'Not analyzed', 'zh-CN': '未分析' });
   const pageCountLabel = (count: number) => tr({ ja: '{count}ページ', en: count === 1 ? '{count} page' : '{count} pages', 'zh-CN': '{count} 页' }, { count });
   const providerName = settings.provider === 'codex-app-server' ? 'Codex App Server' : settings.provider === 'azure-openai' ? 'Azure OpenAI' : settings.provider === 'openai-compatible' ? 'Compatible API' : 'OpenAI API';
-  const needsReview = (block: PaperBlock) => !confirmedWorkspaceBlock(block);
   // Word-style "next change": one queue across every page, in reading order.
   const reviewQueue = session ? session.pages.flatMap((page) => page.blocks.map((block, index) => ({ pageNumber: page.pageNumber, index, id: block.id, pending: needsReview(block) })).filter((item) => item.pending)) : [];
   const reviewCount = reviewQueue.length;
@@ -486,7 +421,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
     setFilter('all'); setShowBoxes(true); focusBlock(next.id);
   };
   const confirmBlock = (block: PaperBlock) => updateBlock(block.id, { uncertain: false, provisional: false, uncertaintyReason: '' });
-  const chooseTool = (tool: ManualTool) => { setActiveTool(tool); setDraft(null); drawingRef.current = null; };
+  const chooseTool = (tool: ManualTool) => { setActiveTool(tool); };
   const stepAnnotation = (direction: 1 | -1) => {
     if (!visibleBlocks.length) return;
     const current = visibleBlocks.findIndex((block) => block.id === selectedId);
@@ -640,15 +575,9 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
               <small>{tr({ ja: 'ここにドロップしても開けます', en: 'or drop files here', 'zh-CN': '也可以拖放到这里' })} · PDF, Word, PowerPoint, Excel, PNG, JPEG, WebP, TIFF, MP4, WebM, MOV</small>
             </div>
             <a className="ocr-welcome-source" href={REPOSITORY_URL} target="_blank" rel="noreferrer"><GitFork size={13} /><span>github.com/ryusui-hiro/DocumentAnnotationAgent</span><ExternalLink size={11} /></a>
-          </div> : activePage && previewUrls[pageNumber] ? <div ref={pageRef} className={`ocr-page is-fit-${fitMode}${zoom >= 1.6 ? ' has-labels' : ''}${activeTool !== 'select' ? ' is-drawing' : ''}`} style={{ '--ratio': activePage.width / activePage.height, '--ocr-zoom': zoom } as CSSProperties} onPointerDown={beginDraw} onPointerMove={(event) => { const next = drawBounds(event); if (next) setDraft(next); }} onPointerUp={finishDraw} onPointerCancel={() => { drawingRef.current = null; setDraft(null); }}>
-            <img src={previewUrls[pageNumber]} draggable={false} alt={`${session.document.fileName} — ${tr({ ja: 'ページ', en: 'Page', 'zh-CN': '页面' })} ${sourcePage}`} />
-            {showBoxes && visibleBlocks.map((block, index) => {
-              const bbox = boxEdit?.id === block.id ? boxEdit.bbox : block.bbox;
-              const editable = block.id === selectedId && activeTool === 'select' && !locked;
-              return <button key={block.id} data-region-id={block.id} className={`ocr-region${block.id === selectedId ? ' is-selected' : ''}${block.id === hoveredId ? ' is-hovered' : ''}${needsReview(block) ? ' is-uncertain' : ''}${editable ? ' is-editable' : ''}${boxEdit?.id === block.id ? ' is-editing' : ''}`} aria-label={`${block.label || tr(kindNames[block.type])} ${index + 1}`} title={editable ? tr({ ja: 'ドラッグで移動、角でサイズ変更（Shift+矢印で微調整）', en: 'Drag to move, drag a corner to resize (Shift+arrows to nudge)', 'zh-CN': '拖动以移动，拖动角以调整大小（Shift+方向键微调）' }) : undefined} style={{ left: `${bbox.x * 100}%`, top: `${bbox.y * 100}%`, width: `${bbox.width * 100}%`, height: `${bbox.height * 100}%`, '--block-color': paperBlockColors[block.type] } as CSSProperties} onClick={() => selectBlock(block)} onMouseEnter={() => setHoveredId(block.id)} onMouseLeave={() => setHoveredId(null)} onPointerDown={(event) => beginBoxEdit(event, block, 'move')} onPointerMove={moveBoxEdit} onPointerUp={finishBoxEdit} onPointerCancel={cancelBoxEdit}><span><b>{index + 1}</b><em>{block.label || tr(kindNames[block.type])}</em></span>{editable && resizeHandles.map((handle) => <i key={handle} className={`ocr-handle is-${handle}`} aria-hidden="true" onPointerDown={(event) => beginBoxEdit(event, block, handle)} />)}</button>;
-            })}
-            {draft && <div className="ocr-draft-region" style={{ left: `${draft.x * 100}%`, top: `${draft.y * 100}%`, width: `${draft.width * 100}%`, height: `${draft.height * 100}%` }} />}
-          </div> : <div className="ocr-loading">{previewErrors[pageNumber] ? <><FileText size={25} /><span>{previewErrors[pageNumber]}</span></> : <><LoaderCircle className="spin" size={25} /><span>{tr({ ja: 'ページを準備しています', en: 'Preparing page', 'zh-CN': '正在准备页面' })}</span></>}</div>}
+          </div> : activePage && previewUrls[pageNumber] ? <PageSurface key={`${session.document.documentId}:${pageNumber}`} image={previewUrls[pageNumber]!} alt={`${session.document.fileName} — ${tr({ ja: 'ページ', en: 'Page', 'zh-CN': '页面' })} ${sourcePage}`} width={activePage.width} height={activePage.height}
+            blocks={visibleBlocks} showBoxes={showBoxes} selectedId={selectedId} hoveredId={hoveredId} tool={activeTool} editable={!locked} zoom={zoom} fit={fitMode} language={language}
+            onSelect={selectBlock} onHover={setHoveredId} onDrawStart={() => { setSelectedId(null); setShowBoxes(true); }} onCreate={createBlock} onMove={(id, bbox) => updateBlock(id, { bbox })} /> : <div className="ocr-loading">{previewErrors[pageNumber] ? <><FileText size={25} /><span>{previewErrors[pageNumber]}</span></> : <><LoaderCircle className="spin" size={25} /><span>{tr({ ja: 'ページを準備しています', en: 'Preparing page', 'zh-CN': '正在准备页面' })}</span></>}</div>}
         </div>
       </main>}
       {session && <aside className="ocr-inspector" aria-label={tr({ ja: '指示と注釈', en: 'Instruction and annotations', 'zh-CN': '指令与注释' })}>

@@ -34,6 +34,7 @@
     "tauri:build": "tauri build",
     "prepare:desktop-runtime": "node scripts/prepare-tauri-runtime.mjs",
     "build:pages": "tsc --noEmit && vite build --mode pages",
+    "build:annotator": "vite build --config vite.annotator.config.ts && tsc -p tsconfig.annotator.json",
     "test:static-pages": "node scripts/test-static-pages.mjs",
     "create:launch-assets": "node scripts/create-launch-assets.mjs",
     "create:readme-gif": "node scripts/create-readme-gif.mjs"

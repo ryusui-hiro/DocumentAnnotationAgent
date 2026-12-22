@@ -110,35 +110,6 @@
 .ocr-zoom-value { min-width: 42px; color: var(--ocr-muted); font-size: 12px; text-align: center; font-variant-numeric: tabular-nums; }
 .ocr-page-viewport { position: relative; display: flex; flex: 1; min-height: 0; align-items: flex-start; justify-content: flex-start; overflow: auto; padding: 24px 28px; container-type: size; }
 .ocr-draw-hint { position: absolute; z-index: 8; top: 60px; left: 50%; display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 6px 0 12px; border-radius: 16px; background: #1f1f1de6; color: #fff; font-size: 12px; transform: translateX(-50%); pointer-events: none; white-space: nowrap; }
-.ocr-page { --ocr-zoom: 1; position: relative; flex: 0 0 auto; width: calc(min(100cqw, calc(100cqh * var(--ratio))) * var(--ocr-zoom, 1)); margin-inline: auto; aspect-ratio: var(--ratio); isolation: isolate; background: white; box-shadow: 0 1px 2px #1f1f1d14, 0 6px 24px #1f1f1d1a; }
-/* 16px leaves room for the vertical scrollbar, which container units do not count. */
-.ocr-page.is-fit-width { width: calc((100cqw - 16px) * var(--ocr-zoom, 1)); }
-.ocr-page > img { display: block; width: 100%; height: 100%; user-select: none; -webkit-user-drag: none; }
-.ocr-page.is-drawing { touch-action: none; cursor: crosshair; user-select: none; }
-.ocr-page.is-drawing .ocr-region { pointer-events: none; }
-.ocr-region { position: absolute; padding: 0; border: 1.5px solid color-mix(in srgb, var(--block-color) 80%, transparent); border-radius: 2px; background: color-mix(in srgb, var(--block-color) 4%, transparent); }
-.ocr-region > span { position: absolute; left: -1.5px; bottom: 100%; display: inline-flex; max-width: max(100%, 140px); align-items: center; gap: 4px; overflow: hidden; padding: 1px 5px 1px 1px; border-radius: 3px 3px 0 0; background: color-mix(in srgb, var(--block-color) 72%, #000); color: #fff; font-size: 10px; line-height: 15px; text-overflow: ellipsis; white-space: nowrap; }
-.ocr-region > span b { display: inline-grid; min-width: 15px; height: 13px; place-items: center; padding: 0 3px; border-radius: 2px; background: #ffffff30; font-weight: 700; }
-.ocr-region.is-selected, .ocr-region.is-hovered, .ocr-region:hover { z-index: 3; border-width: 2px; background: color-mix(in srgb, var(--block-color) 14%, transparent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--block-color) 18%, transparent); }
-.ocr-region.is-uncertain { border-style: dashed; }
-.ocr-region > span em { font-style: normal; }
-/* Labels stay as a number until the box is pointed at or selected, so tags don't cover the text of the box above. */
-.ocr-page:not(.has-labels) .ocr-region > span { padding-right: 1px; }
-.ocr-page:not(.has-labels) .ocr-region > span em { display: none; }
-.ocr-page:not(.has-labels) .ocr-region:is(.is-selected, .is-hovered, :hover, :focus-visible, .is-editing) > span { padding-right: 5px; }
-.ocr-page:not(.has-labels) .ocr-region:is(.is-selected, .is-hovered, :hover, :focus-visible, .is-editing) > span em { display: inline; }
-.ocr-region.is-editable { cursor: move; touch-action: none; }
-.ocr-region.is-editing { z-index: 4; box-shadow: 0 0 0 3px color-mix(in srgb, var(--block-color) 28%, transparent); }
-.ocr-handle { position: absolute; z-index: 1; width: 10px; height: 10px; border: 1.5px solid #fff; border-radius: 2px; background: color-mix(in srgb, var(--block-color) 85%, #000); box-shadow: 0 0 0 1px #00000033; touch-action: none; }
-.ocr-handle::after { position: absolute; inset: -6px; content: ''; }
-.ocr-handle.is-nw { top: -6px; left: -6px; cursor: nwse-resize; }
-.ocr-handle.is-ne { top: -6px; right: -6px; cursor: nesw-resize; }
-.ocr-handle.is-sw { bottom: -6px; left: -6px; cursor: nesw-resize; }
-.ocr-handle.is-se { right: -6px; bottom: -6px; cursor: nwse-resize; }
-.ocr-draft-region { position: absolute; z-index: 6; pointer-events: none; border: 1.5px solid var(--ocr-accent); border-radius: 1px; background: #1f6f6612; box-shadow: 0 0 0 1px #ffffffc2; }
-.ocr-draft-region::before, .ocr-draft-region::after { position: absolute; width: 5px; height: 5px; border: 1px solid #fff; background: var(--ocr-accent); content: ''; }
-.ocr-draft-region::before { top: -3px; left: -3px; }
-.ocr-draft-region::after { right: -3px; bottom: -3px; }
 .ocr-loading { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; margin: auto; padding: 32px; color: var(--ocr-muted); text-align: center; font-size: 13px; }
 
 /* Welcome: one heading, one drop target, two choices */
