@@ -186,6 +186,9 @@
 .ocr-discovered-labels button:hover:not(:disabled) { border-style: solid; border-color: var(--ocr-accent); color: var(--ocr-accent); }
 .ocr-add-label { min-height: 30px; margin: 10px; padding: 4px 10px; border: 1px solid var(--ocr-line-strong); border-radius: 6px; background: var(--ocr-surface); color: var(--ocr-text); font-size: 12px; }
 .ocr-add-label:hover:not(:disabled) { background: #f2f2ef; }
+.ocr-recipe-row { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 0 10px 8px; }
+.ocr-recipe-row .ocr-text-button { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
+.ocr-recipe-note { margin: 0 10px 10px; color: var(--ocr-muted); font-size: 12px; }
 
 /* Run status: progress first, details second */
 .ocr-run-status { display: grid; gap: 8px; margin: 12px 16px 0; padding: 12px; border: 1px solid var(--ocr-line); border-radius: 10px; background: var(--ocr-subtle); color: var(--ocr-text); font-size: 12px; font-variant-numeric: tabular-nums; }
