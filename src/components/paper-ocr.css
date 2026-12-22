@@ -111,6 +111,7 @@
 .ocr-page-viewport { position: relative; display: flex; flex: 1; min-height: 0; align-items: flex-start; justify-content: flex-start; overflow: auto; padding: 24px 28px; container-type: size; }
 .ocr-draw-hint { position: absolute; z-index: 8; top: 60px; left: 50%; display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 6px 0 12px; border-radius: 16px; background: #1f1f1de6; color: #fff; font-size: 12px; transform: translateX(-50%); pointer-events: none; white-space: nowrap; }
 .ocr-page { --ocr-zoom: 1; position: relative; flex: 0 0 auto; width: calc(min(100cqw, calc(100cqh * var(--ratio))) * var(--ocr-zoom, 1)); margin-inline: auto; aspect-ratio: var(--ratio); isolation: isolate; background: white; box-shadow: 0 1px 2px #1f1f1d14, 0 6px 24px #1f1f1d1a; }
+.ocr-page.is-fit-width { width: calc(100cqw * var(--ocr-zoom, 1)); }
 .ocr-page > img { display: block; width: 100%; height: 100%; user-select: none; -webkit-user-drag: none; }
 .ocr-page.is-drawing { touch-action: none; cursor: crosshair; user-select: none; }
 .ocr-page.is-drawing .ocr-region { pointer-events: none; }
@@ -119,6 +120,12 @@
 .ocr-region > span b { display: inline-grid; min-width: 15px; height: 13px; place-items: center; padding: 0 3px; border-radius: 2px; background: #ffffff30; font-weight: 700; }
 .ocr-region.is-selected, .ocr-region.is-hovered, .ocr-region:hover { z-index: 3; border-width: 2px; background: color-mix(in srgb, var(--block-color) 14%, transparent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--block-color) 18%, transparent); }
 .ocr-region.is-uncertain { border-style: dashed; }
+.ocr-region > span em { font-style: normal; }
+/* Labels stay as a number until the box is pointed at or selected, so tags don't cover the text of the box above. */
+.ocr-page:not(.has-labels) .ocr-region > span { padding-right: 1px; }
+.ocr-page:not(.has-labels) .ocr-region > span em { display: none; }
+.ocr-page:not(.has-labels) .ocr-region:is(.is-selected, .is-hovered, :hover, :focus-visible, .is-editing) > span { padding-right: 5px; }
+.ocr-page:not(.has-labels) .ocr-region:is(.is-selected, .is-hovered, :hover, :focus-visible, .is-editing) > span em { display: inline; }
 .ocr-region.is-editable { cursor: move; touch-action: none; }
 .ocr-region.is-editing { z-index: 4; box-shadow: 0 0 0 3px color-mix(in srgb, var(--block-color) 28%, transparent); }
 .ocr-handle { position: absolute; z-index: 1; width: 10px; height: 10px; border: 1.5px solid #fff; border-radius: 2px; background: color-mix(in srgb, var(--block-color) 85%, #000); box-shadow: 0 0 0 1px #00000033; touch-action: none; }
