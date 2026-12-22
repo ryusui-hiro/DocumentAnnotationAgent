@@ -59,6 +59,7 @@ import { mergePreparedDocumentExports, preparedExportsForSource, readCurrentPrep
 import { createHumanDecisionRecord, readHumanDecisionRecords, recordHumanDecision, type HumanDecisionScope } from './humanDecisionScope';
 import { enumerateDesktopWorkspace, isSupportedWorkspaceFile, loadWorkspaceProject, maxWorkspaceDocuments, nativeWorkspaceDirectoryName, readNativeWorkspaceDocument, saveWorkspaceProject } from './workspace';
 import { attemptWorkspaceSave, readWorkspaceState, writeWorkspaceState } from './workspaceState';
+import { changedLayoutPages, flagAnnotationsOnChangedPages, pageLayoutMap } from './layoutRebinding';
 import { terminationContractDemoAnnotations, terminationContractDemoCandidate, terminationContractDemoFileName, terminationContractDemoGuidelines, terminationContractDemoPrompt } from './terminationContractDemo';
 import { productHuntDemoChurnFileName, productHuntDemoChurnGuidelines, productHuntDemoChurnPrompt, productHuntDemoContractFileName, productHuntDemoContractGuidelines, productHuntDemoContractPrompt, productHuntDemoFeedbackFileName, productHuntDemoFeedbackGuidelines, productHuntDemoFeedbackPrompt } from './productHuntDemo';
 import {
@@ -442,9 +443,13 @@ function parseDocument(payload: Record<string, unknown>): ConvertedDocument {
         height: Number(entry.height ?? 0),
         warnings: Array.isArray(entry.warnings) ? entry.warnings.map(String) : [],
         warningCount: Number(entry.warningCount ?? 0),
+        ...(typeof entry.layoutHash === 'string' && /^[\da-f]{16,64}$/i.test(entry.layoutHash) ? { layoutHash: entry.layoutHash.toLowerCase() } : {}),
       } satisfies ConvertedPage;
     }) : [],
     demo: Boolean(payload.demo),
+    ...(payload.converter && typeof payload.converter === 'object' && typeof (payload.converter as Record<string, unknown>).name === 'string' && typeof (payload.converter as Record<string, unknown>).version === 'string'
+      ? { converter: { name: String((payload.converter as Record<string, unknown>).name).slice(0, 80), version: String((payload.converter as Record<string, unknown>).version).slice(0, 40) } }
+      : {}),
   };
 }
 
@@ -722,10 +727,10 @@ function App() {
   const setCandidates = (action: ArrayStateAction<AnnotationCandidate>) => updateDocumentAnnotationRecords((current) => ({ ...current, candidates: resolveArrayState(action, current.candidates) }));
   const setRejectedCandidates = (action: ArrayStateAction<AnnotationCandidate>) => updateDocumentAnnotationRecords((current) => ({ ...current, rejectedCandidates: resolveArrayState(action, current.rejectedCandidates) }));
   const setSpreadsheetChanges = (action: ArrayStateAction<SpreadsheetCellChange>) => updateDocumentAnnotationRecords((current) => ({ ...current, spreadsheetChanges: resolveArrayState(action, current.spreadsheetChanges) }));
-  const documentWorkspaceStateRef = useRef({ fileName: documentData?.fileName ?? '', documentId: documentData?.documentId ?? '', sourceHash: documentData?.sourceHash ?? '', fileType: documentData?.fileType ?? '', documentAnnotationRecords, annotationOperations, consistencyIssues, preparedDocumentExports, continuation: agentContinuation, task: { prompt, guidelines, correction, mode: agentMode, plan: taskPlan } });
+  const documentWorkspaceStateRef = useRef({ fileName: documentData?.fileName ?? '', documentId: documentData?.documentId ?? '', sourceHash: documentData?.sourceHash ?? '', fileType: documentData?.fileType ?? '', pageLayouts: pageLayoutMap(documentData?.pages), documentAnnotationRecords, annotationOperations, consistencyIssues, preparedDocumentExports, continuation: agentContinuation, task: { prompt, guidelines, correction, mode: agentMode, plan: taskPlan } });
   workspaceProjectRef.current = workspaceProject;
   taskPlanRef.current = taskPlan;
-  documentWorkspaceStateRef.current = { fileName: documentData?.fileName ?? '', documentId: documentData?.documentId ?? '', sourceHash: documentData?.sourceHash ?? '', fileType: documentData?.fileType ?? '', documentAnnotationRecords, annotationOperations, consistencyIssues, preparedDocumentExports, continuation: agentContinuation, task: { prompt, guidelines, correction, mode: agentMode, plan: taskPlan } };
+  documentWorkspaceStateRef.current = { fileName: documentData?.fileName ?? '', documentId: documentData?.documentId ?? '', sourceHash: documentData?.sourceHash ?? '', fileType: documentData?.fileType ?? '', pageLayouts: pageLayoutMap(documentData?.pages), documentAnnotationRecords, annotationOperations, consistencyIssues, preparedDocumentExports, continuation: agentContinuation, task: { prompt, guidelines, correction, mode: agentMode, plan: taskPlan } };
   annotationOperationsRef.current = annotationOperations;
   activeDocumentIdRef.current = documentData?.documentId ?? activeDocumentIdRef.current;
   activeFileTypeRef.current = documentData?.fileType ?? activeFileTypeRef.current;
@@ -840,6 +845,7 @@ function App() {
         ...(sourceHash ? { sourceHash } : {}),
         documentId: state.documentId,
         fileType: state.fileType,
+        pageLayouts: state.pageLayouts,
         documentAnnotations: state.documentAnnotationRecords,
         annotationOperations: state.annotationOperations,
         consistencyIssues: state.consistencyIssues,
@@ -864,7 +870,7 @@ function App() {
     });
   };
 
-  const restoreDocumentWorkspace = async (fileName: string, pageCount: number, restoreTask: boolean, sourceHash?: string) => {
+  const restoreDocumentWorkspace = async (fileName: string, pageCount: number, restoreTask: boolean, sourceHash?: string, pages?: ConvertedDocument['pages']) => {
     let annotations: Annotation[] = [];
     let candidates: AnnotationCandidate[] = [];
     let rejected: AnnotationCandidate[] = [];
@@ -908,7 +914,7 @@ function App() {
           else sourceChanged = true;
         }
         else if (parsed && typeof parsed === 'object') {
-          const value = parsed as { version?: unknown; sourceHash?: unknown; documentId?: unknown; documentAnnotations?: unknown; annotationOperations?: unknown; consistencyIssues?: unknown; preparedExports?: unknown; annotations?: unknown; candidates?: unknown; rejectedCandidates?: unknown; spreadsheetChanges?: unknown; continuation?: unknown; task?: typeof task };
+          const value = parsed as { version?: unknown; pageLayouts?: unknown; sourceHash?: unknown; documentId?: unknown; documentAnnotations?: unknown; annotationOperations?: unknown; consistencyIssues?: unknown; preparedExports?: unknown; annotations?: unknown; candidates?: unknown; rejectedCandidates?: unknown; spreadsheetChanges?: unknown; continuation?: unknown; task?: typeof task };
           if (value.task && typeof value.task === 'object') task = value.task;
           const storedSourceHash = typeof value.sourceHash === 'string' && /^[\da-f]{64}$/i.test(value.sourceHash) ? value.sourceHash.toLowerCase() : undefined;
           const workspaceVersionMatches = !sourceHash || storedSourceHash === sourceHash || legacySourceVerified;
@@ -929,6 +935,10 @@ function App() {
               if (Array.isArray(value.rejectedCandidates)) rejected = value.rejectedCandidates as AnnotationCandidate[];
               if (Array.isArray(value.spreadsheetChanges)) restoredSpreadsheetChanges = value.spreadsheetChanges.filter((change): change is SpreadsheetCellChange => Boolean(change && typeof change === 'object' && typeof (change as SpreadsheetCellChange).id === 'string'));
             }
+            // Same file, different rendering (for example after a converter update): ask for a position check.
+            const rebound = flagAnnotationsOnChangedPages(annotations, candidates, changedLayoutPages(value.pageLayouts, pageLayoutMap(pages)));
+            annotations = rebound.annotations;
+            candidates = rebound.candidates;
           }
           if (!sourceChanged && workspaceVersionMatches && value.continuation && typeof value.continuation === 'object') {
             const pending = value.continuation as Partial<AgentContinuation>;
@@ -1603,7 +1613,7 @@ function App() {
       setSpreadsheetChanges([]);
       setDocumentData(nextDocument);
       restoreRunHistory(nextDocument.fileName, nextDocument.sourceHash);
-      const restored = await restoreDocumentWorkspace(nextDocument.fileName, nextDocument.pageCount, true, nextDocument.sourceHash);
+      const restored = await restoreDocumentWorkspace(nextDocument.fileName, nextDocument.pageCount, true, nextDocument.sourceHash, nextDocument.pages);
       if (!restored.foundWorkspace && nextDocument.demo) setAnnotations(demoAnnotations);
       if (restored.sourceChanged) setMessage(t("同名文書の内容が前回の作業時から変わったため、旧注釈と承認待ち状態を混ぜずに外しました。保存した指示は引き継いでいます。"));
       else if (restored.continuationInvalid) setMessage(t("文書の版を確認できなかったため、古い承認待ちRunは再開しませんでした。候補は残しています。"));
@@ -1755,7 +1765,7 @@ function App() {
       setCandidateCorrectionRules({});
       setCandidateRuleDrafts({});
       restoreRunHistory(nextDocument.fileName, nextDocument.sourceHash);
-      const restored = await restoreDocumentWorkspace(nextDocument.fileName, nextDocument.pageCount, false, nextDocument.sourceHash);
+      const restored = await restoreDocumentWorkspace(nextDocument.fileName, nextDocument.pageCount, false, nextDocument.sourceHash, nextDocument.pages);
       if (!restored.foundWorkspace) {
         setDocumentAnnotationRecords(normalizeDocumentAnnotationRecords({
           documentId: nextDocument.documentId,
@@ -1805,7 +1815,7 @@ function App() {
     setCandidateCorrectionRules({});
     setCandidateRuleDrafts({});
     restoreRunHistory(nextDocument.fileName, nextDocument.sourceHash);
-    const restored = await restoreDocumentWorkspace(nextDocument.fileName, nextDocument.pageCount, false, nextDocument.sourceHash);
+    const restored = await restoreDocumentWorkspace(nextDocument.fileName, nextDocument.pageCount, false, nextDocument.sourceHash, nextDocument.pages);
     if (!restored.foundWorkspace) {
       setDocumentAnnotationRecords(normalizeDocumentAnnotationRecords({
         documentId: nextDocument.documentId,
@@ -1947,7 +1957,7 @@ function App() {
       restoreRunHistory(next.fileName, next.sourceHash);
       setPageNumber(1);
       clearAgentViewport();
-      const restoredWorkspace = await restoreDocumentWorkspace(next.fileName, next.pageCount, true, next.sourceHash);
+      const restoredWorkspace = await restoreDocumentWorkspace(next.fileName, next.pageCount, true, next.sourceHash, next.pages);
       setAiMode(null);
       setMessage(restoredWorkspace.sourceChanged
         ? t("{value1} は同名の前回ファイルと内容が異なるため、古い注釈を表示せず新しい作業として開きました。", { value1: String(next.fileName) })
@@ -2179,7 +2189,7 @@ function App() {
       if (next.fileType.toLowerCase() === 'xlsx') await refreshWorkbookSummary(next.documentId);
       setPageNumber(1);
       clearAgentViewport();
-      const restoredWorkspace = await restoreDocumentWorkspace(next.fileName, next.pageCount, restoreTask, next.sourceHash);
+      const restoredWorkspace = await restoreDocumentWorkspace(next.fileName, next.pageCount, restoreTask, next.sourceHash, next.pages);
       restoreRunHistory(next.fileName, next.sourceHash);
       setAiMode(null);
       setActiveTab('ai');
