@@ -36,6 +36,8 @@ const maxDocumentSessions = 20;
 const documentSessionTtlMs = 30 * 60 * 1000;
 const upload = multer({
   storage: multer.memoryStorage(),
+  // Browsers send file names as UTF-8; the default (latin1) garbles Japanese and Chinese names.
+  defParamCharset: 'utf8',
   limits: { fileSize: maxUploadMb * 1024 * 1024, files: 1 },
 });
 const demoFileRateLimit = rateLimit({ windowMs: 60_000, limit: 30, standardHeaders: 'draft-8', legacyHeaders: false });
