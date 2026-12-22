@@ -1,6 +1,6 @@
 // Builds the README tour video from real screenshots of the published app.
 // usage: node scripts/create-readme-tour.mjs <scenes.json>
-// scenes.json: { "scenes": [{ "image": "path.png", "caption": "text", "seconds": 3.5, "focus": { "x": 0.5, "y": 0.5, "scale": 1.15 } }] }
+// scenes.json: { "scenes": [{ "image": "path.png", "caption": "text", "seconds": 3.5 }] }
 // Writes docs/media/astra-tour.mp4, docs/media/astra-tour.gif and docs/media/astra-tour.json.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -15,7 +15,7 @@ if (!Array.isArray(scenes) || scenes.length < 2) throw new Error('The tour needs
 const root = dirname(manifestPath);
 const out = resolve('docs/media');
 await mkdir(out, { recursive: true });
-const width = 1440; const height = 810; const fps = 30; const fade = 0.5;
+const width = 1440; const shot = 796; const band = 100; const height = shot + band; const fps = 30; const fade = 0.5;
 const font = '/usr/share/fonts/opentype/inter/Inter-SemiBold.otf';
 const work = await mkdtemp(join(tmpdir(), 'astra-tour-'));
 
@@ -26,19 +26,17 @@ function run(args) {
 const escapeText = (text) => text.replace(/\\/g, '\\\\').replace(/'/g, '\u2019').replace(/:/g, '\\:').replace(/%/g, '\\%');
 
 try {
-  // Renders every scene, cross-fades them and writes one video. The GIF uses still scenes (no push-in), which keeps it small.
-  async function render(name, { motion, crf }) {
+  // Renders every scene, cross-fades them and writes one video. Scenes are held still, which keeps the GIF small.
+  async function render(name, { crf }) {
     const clips = [];
     for (const [index, scene] of scenes.entries()) {
       const seconds = scene.seconds ?? 3.5; const frames = Math.round(seconds * fps);
-      const focus = scene.focus ?? { x: 0.5, y: 0.5, scale: 1.06 };
-      const scale = motion ? Math.max(1, focus.scale ?? 1.06) : 1;
-      // A slow push towards the focus point; zoompan works on the scaled-up still.
-      const zoom = `zoompan=z='1+(${scale - 1})*on/${frames}':x='(iw-iw/zoom)*${focus.x}':y='(ih-ih/zoom)*${focus.y}':d=${frames}:s=${width}x${height}:fps=${fps}`;
+      // The whole screen stays in frame; the caption sits in its own band below it, so it never covers the app.
       const caption = escapeText(scene.caption ?? '');
-      const text = caption ? `,drawbox=x=0:y=ih-92:w=iw:h=92:color=0x1f1f1d@0.82:t=fill,drawtext=fontfile=${font}:text='${caption}':fontcolor=white:fontsize=34:x=(w-text_w)/2:y=h-62` : '';
+      const text = caption ? `,drawtext=fontfile=${font}:text='${caption}':fontcolor=white:fontsize=34:x=(w-text_w)/2:y=${shot}+(${band}-text_h)/2` : '';
+      const filter = `scale=${width}:${shot}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:0:color=0x1f1f1d${text},fps=${fps},format=yuv420p`;
       const clip = join(work, `${name}-${index}.mp4`);
-      run(['-loop', '1', '-i', resolve(root, scene.image), '-vf', `scale=${width * 2}:${height * 2}:force_original_aspect_ratio=increase,crop=${width * 2}:${height * 2},${zoom}${text},format=yuv420p`, '-frames:v', String(frames), '-c:v', 'libx264', '-preset', 'slow', '-crf', '18', clip]);
+      run(['-loop', '1', '-framerate', String(fps), '-i', resolve(root, scene.image), '-vf', filter, '-frames:v', String(frames), '-c:v', 'libx264', '-preset', 'slow', '-crf', '18', clip]);
       clips.push({ clip, seconds: frames / fps });
     }
     const inputs = clips.flatMap(({ clip }) => ['-i', clip]);
@@ -53,10 +51,9 @@ try {
     run([...inputs, '-filter_complex', filter.replace(/;$/, ''), '-map', '[v]', '-c:v', 'libx264', '-preset', 'slow', '-crf', String(crf), '-pix_fmt', 'yuv420p', '-movflags', '+faststart', target]);
     return target;
   }
-  const mp4 = await render('tour', { motion: true, crf: 27 });
-  const still = await render('still', { motion: false, crf: 18 });
+  const mp4 = await render('tour', { crf: 24 });
   const gif = join(out, 'astra-tour.gif');
-  run(['-i', still, '-filter_complex', 'fps=8,scale=800:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=128:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle', '-loop', '0', gif]);
+  run(['-i', mp4, '-filter_complex', 'fps=8,scale=800:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=128:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle', '-loop', '0', gif]);
   const sources = [];
   for (const scene of scenes) sources.push({ caption: scene.caption ?? '', sha256: createHash('sha256').update(await readFile(resolve(root, scene.image))).digest('hex') });
   await writeFile(join(out, 'astra-tour.json'), `${JSON.stringify({ source: manifest.source ?? 'Screenshots of the published GitHub Pages app', capturedAt: manifest.capturedAt ?? '', width, height, fps, crossFadeSeconds: fade, mp4Bytes: (await stat(mp4)).size, gifBytes: (await stat(gif)).size, scenes: sources }, null, 2)}\n`);

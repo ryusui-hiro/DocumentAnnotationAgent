@@ -2,11 +2,11 @@
   "source": "Screenshots of the published GitHub Pages app (ryusui-hiro.github.io/DocumentAnnotationAgent) after PR #124, using its saved paper demo and video sample. No model call was made.",
   "capturedAt": "2026-12-22",
   "width": 1440,
-  "height": 810,
+  "height": 896,
   "fps": 30,
   "crossFadeSeconds": 0.5,
-  "mp4Bytes": 5736436,
-  "gifBytes": 4228300,
+  "mp4Bytes": 3496538,
+  "gifBytes": 4808549,
   "scenes": [
     {
       "caption": "Astra Annotator: annotate documents with AI, on your terms",
