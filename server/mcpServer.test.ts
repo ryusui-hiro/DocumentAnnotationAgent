@@ -143,3 +143,42 @@ test('native export of an image writes an annotated PDF next to it', async () =>
   assert.match(exported.path, /scan-annotated\.pdf$/);
   assert.equal((await readFile(exported.path)).subarray(0, 5).toString(), '%PDF-');
 });
+
+test('Excel cells can be filled, protected from overwrites and saved into a workbook copy', async () => {
+  const { default: ExcelJS } = await import('exceljs');
+  const root = await mkdtemp(join(tmpdir(), 'astra-mcp-xlsx-'));
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet('Customers');
+  sheet.addRow(['Name', 'Plan', 'Risk']); sheet.addRow(['Ada', 'Pro']); sheet.addRow(['Ben', 'Free', 'high']); sheet.addRow(['Cy', 'Team']);
+  await workbook.xlsx.writeFile(join(root, 'customers.xlsx'));
+  const server = createMcpServer({ name: 'astra-annotator', version: 'test' }, createDocumentTools(new DocumentWorkspace({ roots: [root] })));
+  let id = 0;
+  const call = async (name: string, args: Record<string, unknown>) => ((await server.handle({ jsonrpc: '2.0', id: ++id, method: 'tools/call', params: { name, arguments: args } })) as { result: { content: Array<{ text: string }>; isError?: boolean } }).result;
+  const data = async (name: string, args: Record<string, unknown>) => { const result = await call(name, args); assert.ok(!result.isError, result.content[0]?.text); return JSON.parse(result.content[0]!.text); };
+  const opened = await data('open_document', { path: 'customers.xlsx' });
+  assert.deepEqual(opened.sheets[0].headers, ['Name', 'Plan', 'Risk']);
+  const documentId = opened.documentId;
+
+  const blocked = await call('write_cells', { documentId, sheet: 'Customers', start: 'C2', values: [['low'], ['medium'], ['low']], reason: 'Usage is steady.' });
+  assert.equal(blocked.isError, true);
+  assert.match(blocked.content[0]!.text, /C3 already has a value/);
+  const written = (await data('write_cells', { documentId, sheet: 'Customers', start: 'C2', values: [['low']], reason: 'Usage is steady.' })).created;
+  assert.equal(written.cells, 'Customers!C2');
+  assert.equal(written.status, 'auto');
+  const pending = (await data('write_cells', { documentId, sheet: 'Customers', start: 'C4', values: [['medium']], reason: 'Unclear.', needsReview: true })).created;
+  assert.equal(pending.status, 'needs_review');
+  assert.equal((await data('list_annotations', { documentId })).length, 2);
+  assert.match((await call('remove_annotation', { documentId, annotationId: written.id })).content[0]!.text, /already applied/);
+
+  const exported = await data('export_annotations', { documentId, format: 'native' });
+  assert.match(exported.path, /customers-annotated\.xlsx$/);
+  const saved = new ExcelJS.Workbook(); await saved.xlsx.readFile(exported.path);
+  assert.equal(saved.getWorksheet('Customers')!.getCell('C2').value, 'low');
+  assert.equal(saved.getWorksheet('Customers')!.getCell('C3').value, 'high');
+  assert.equal(saved.getWorksheet('Customers')!.getCell('C4').value, null);
+  const original = new ExcelJS.Workbook(); await original.xlsx.readFile(join(root, 'customers.xlsx'));
+  assert.equal(original.getWorksheet('Customers')!.getCell('C2').value, null);
+  const listed = JSON.parse(await readFile((await data('export_annotations', { documentId, format: 'json' })).path, 'utf8'));
+  assert.equal(listed.documentAnnotations.length, 2);
+  assert.match((await call('write_cells', { documentId: (await data('open_document', { path: 'customers.xlsx' })).documentId, sheet: 'Customers', start: 'CC', values: [['x']], reason: 'r' })).content[0]!.text, /not a cell address/);
+});
