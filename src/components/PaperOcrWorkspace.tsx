@@ -17,6 +17,8 @@ import { paperBlockColors, paperOcrMarkdown, type PaperBlock, type PaperBlockTyp
 import { consumeIntentStream, type IntentActivity } from '../intentStream';
 import { confirmedWorkspaceBlock, markIntentPageIncomplete, reconcileIntentPage, scopeIntentResult } from '../documentWorkspaceState';
 import { confirmBlocks, moveBox, resizeBox, restoreBlock, revertBlocks, searchAnnotations, type ResizeHandle } from '../annotationEditing';
+import { applyAgentChanges, type AgentChange } from '../agentShare';
+import AgentShare, { AgentSync, type AgentShareState } from './AgentShare';
 import FormulaPreview from './FormulaPreview';
 import { EyeOff } from 'lucide-react';
 import VideoWorkspace, { type VideoSession } from './VideoWorkspace';
@@ -95,6 +97,9 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
   const [searchQuery, setSearchQuery] = useState('');
   const [boxEdit, setBoxEdit] = useState<{ id: string; bbox: NormalizedTextBox } | null>(null);
   const [lastUndo, setLastUndo] = useState<UndoAction | null>(null);
+  /** Documents shared with an MCP client, by document id. Nothing is shared until the person turns it on. */
+  const [agentShares, setAgentShares] = useState<Record<string, AgentShareState>>({});
+  const [agentShareError, setAgentShareError] = useState('');
   const searchRef = useRef<HTMLInputElement>(null);
   const boxDragRef = useRef<{ id: string; mode: 'move' | ResizeHandle; pointerId: number; x: number; y: number; bbox: NormalizedTextBox; moved: boolean } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -143,6 +148,18 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
   useEffect(() => { if (!lastUndo) return; const timer = setTimeout(() => setLastUndo(null), 8000); return () => clearTimeout(timer); }, [lastUndo]);
 
   const updateSession = (id: string, update: (value: PaperOcrDemo) => PaperOcrDemo) => setSessions((previous) => previous.map((item) => item.document.documentId === id ? update(item) : item));
+  const applyFromAgent = (id: string, changes: AgentChange[]) => updateSession(id, (previous) => applyAgentChanges(previous, changes, tr({ ja: 'エージェントが確認を求めています。', en: 'The agent asked for a review.', 'zh-CN': '代理请求审核。' })));
+  const toggleAgentShare = (id: string, shared: boolean, reason = '') => {
+    setAgentShareError(reason);
+    setAgentShares((previous) => {
+      const { [id]: _removed, ...rest } = previous;
+      return shared ? { ...rest, [id]: { mcpUrl: '', error: '' } } : rest;
+    });
+  };
+  const updateAgentShare = (id: string, state: AgentShareState) => setAgentShares((previous) => {
+    const current = previous[id];
+    return !current || (current.mcpUrl === state.mcpUrl && current.error === state.error) ? previous : { ...previous, [id]: state };
+  });
   const openSession = (value: PaperOcrDemo) => {
     setSessions((previous) => [...previous.filter((item) => item.document.documentId !== value.document.documentId), value]);
     setActiveVideoId(null); setActiveId(value.document.documentId); setPageNumber(1); setSelectedId(null); setFilter('all'); setZoom(1); setDraft(null); setActiveTool('select'); setActivities([]); setRunProgress(null); setNotice(''); setComposerPinned(false); setSearchQuery(''); setBoxEdit(null); boxDragRef.current = null;
@@ -576,6 +593,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
         </div>}
       </div>
     </header>
+    {sessions.filter((item) => agentShares[item.document.documentId]).map((item) => <AgentSync key={item.document.documentId} session={item} apiServerUrl={settings.apiServerUrl} onChanges={applyFromAgent} onState={updateAgentShare} onEnded={(id, reason) => toggleAgentShare(id, false, reason)} />)}
     <input ref={fileRef} className="visually-hidden" data-testid="document-file-input" type="file" multiple accept={acceptFiles} onChange={(event) => void openFiles(Array.from(event.target.files ?? []))} />
     <div className={`ocr-workspace${session || activeVideo ? '' : ' is-empty'}`}>
       {activeVideo && <VideoWorkspace session={activeVideo} settings={settings} apiKey={apiKey} headerSlot={headerSlot} sidebarList={fileList} onUpdate={updateVideo} onOpenFile={() => fileRef.current?.click()} onOpenSettings={onOpenSettings} onUsage={onUsage} onBusyChange={setVideoBusy}
@@ -587,6 +605,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
         </div>
         {fileList}
         <button className="ocr-button ocr-open-file" onClick={() => fileRef.current?.click()} disabled={locked}><Upload size={14} />{tr({ ja: '文書を開く', en: 'Open document', 'zh-CN': '打开文档' })}</button>
+        {!usesBrowserRuntime(settings.apiServerUrl) && <AgentShare key={session.document.documentId} state={agentShares[session.document.documentId]} error={agentShareError} onToggle={(shared) => toggleAgentShare(session.document.documentId, shared)} />}
         <div className="ocr-page-list">{session.document.pages.map((page) => {
           const result = session.pages.find((item) => item.pageNumber === page.pageNumber);
           const pending = result?.blocks.filter(needsReview).length ?? 0;

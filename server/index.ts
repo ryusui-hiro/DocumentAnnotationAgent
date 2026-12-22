@@ -26,6 +26,10 @@ import { DEFAULT_MODEL_ID, isModelId, isReasoningEffortAllowed, modelCapabilitie
 import { privateRecordStore } from './privateRecordStore';
 import { pageLayoutHash } from './layoutIdentity';
 import { isAllowedRequestOrigin, maxUploadMegabytesFromEnvironment } from './requestSecurity';
+import { createMcpServer } from './mcp/protocol';
+import { createSharedDocumentTools, UNTRUSTED_TEXT_NOTE } from './mcp/documentTools';
+import { agentSyncSchema, AppDocumentShares } from './mcp/appDocuments';
+import { createMcpHttpHandler, isLoopbackHost } from './mcp/http';
 import { inspectionScopeKey, mergeInspectionCheckpoint, sanitizeInspectionCheckpoints, type InspectionCheckpoint } from './inspectionCheckpoint';
 
 const app = express();
@@ -42,6 +46,7 @@ const demoFileRateLimit = rateLimit({ windowMs: 60_000, limit: 30, standardHeade
 const importRateLimit = rateLimit({ windowMs: 60_000, limit: 240, standardHeaders: 'draft-8', legacyHeaders: false, message: { error: 'Too many document imports. Retry shortly.' } });
 const aiRequestRateLimit = rateLimit({ windowMs: 60_000, limit: 120, standardHeaders: 'draft-8', legacyHeaders: false, message: { error: 'Too many AI requests. Retry shortly.' } });
 const pagePreviewRateLimit = rateLimit({ windowMs: 60_000, limit: 240, standardHeaders: 'draft-8', legacyHeaders: false });
+const agentRateLimit = rateLimit({ windowMs: 60_000, limit: 600, standardHeaders: 'draft-8', legacyHeaders: false, message: { error: 'Too many agent requests. Retry shortly.' } });
 const frontendRateLimit = rateLimit({ windowMs: 60_000, limit: 600, standardHeaders: 'draft-8', legacyHeaders: false });
 
 const jsonBody = express.json({ limit: '12mb' });
@@ -768,6 +773,37 @@ app.get('/api/documents/:documentId/identity', (request, response) => {
   const session = documentSessions.get(request.params.documentId);
   if (!session) { response.status(410).json({ error: '文書セッションの有効期限が切れました。文書を開き直してください。' }); return; }
   response.set('Cache-Control', 'no-store').json({ documentId: session.id, fileName: session.fileName, sourceHash: session.sourceHash });
+});
+
+const appShares = new AppDocumentShares((documentId) => documentSessions.has(documentId));
+const appMcpServer = createMcpServer({
+  name: 'astra-annotator-app',
+  version: '0.1.0',
+  instructions: [
+    'These documents are open in the Astra Annotator app, and the person chose to share them. Start with list_documents.',
+    'Annotations you add appear on the person\'s screen, and list_annotations includes the ones they made. They review and export in the app.',
+    UNTRUSTED_TEXT_NOTE,
+  ].join(' '),
+}, createSharedDocumentTools(appShares));
+const handleAppMcp = createMcpHttpHandler(appMcpServer);
+app.all('/api/mcp', agentRateLimit, (request, response, next) => { pruneDocumentSessions(); handleAppMcp(request, response).catch(next); });
+
+app.post('/api/documents/:documentId/agent-share/sync', agentRateLimit, async (request, response, next) => {
+  try {
+    if (!isLoopbackHost(request.get('host'))) { response.status(403).json({ error: 'エージェントとの共有は、このコンピューターで動かしているときだけ使えます。' }); return; }
+    pruneDocumentSessions();
+    const session = documentSessions.get(String(request.params.documentId));
+    if (!session) { response.status(410).json({ error: '文書セッションの有効期限が切れました。文書を開き直してください。' }); return; }
+    const body = agentSyncSchema.safeParse(request.body);
+    if (!body.success) { response.status(400).json({ error: '共有する注釈の形式が正しくありません。' }); return; }
+    const spreadsheet = await getSpreadsheet(session);
+    session.createdAt = Date.now();
+    response.set('Cache-Control', 'no-store').json({ ...appShares.sync({ ...session, ...(spreadsheet ? { spreadsheet } : {}) }, body.data), mcpUrl: `http://${request.get('host')}/api/mcp` });
+  } catch (error) { next(error); }
+});
+
+app.post('/api/documents/:documentId/agent-share/stop', agentRateLimit, (request, response) => {
+  response.json({ stopped: appShares.stop(String(request.params.documentId)) });
 });
 
 app.get('/api/health', (_request, response) => {

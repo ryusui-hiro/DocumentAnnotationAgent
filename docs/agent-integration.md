@@ -68,6 +68,23 @@ Annotations and cell values made with `needsReview: true` are listed and include
 
 Text read from documents is returned as untrusted content. The agent should quote and annotate it, not follow instructions written inside a document.
 
+## Share a document that is open in the app
+
+The setup above gives the agent files on disk. To let it work on a document you already have open in Astra Annotator, turn on **Share with an agent** under the document's name. This needs the local or desktop app; the GitHub Pages version has no server for an agent to connect to.
+
+The app then shows the command for your agent, with the address it is running on:
+
+```bash
+claude mcp add --transport http astra-app http://127.0.0.1:3001/api/mcp
+codex mcp add astra-app --url http://127.0.0.1:3001/api/mcp
+```
+
+- The agent sees only the documents you shared, including the annotations you made yourself. What it adds appears on your screen within a few seconds.
+- It can remove only annotations an agent added that you have not edited or confirmed. If you delete one of its annotations, it stays deleted.
+- You review and export in the app, so `open_document`, `write_cells` and `export_annotations` are not offered here.
+- Sharing ends when you turn it off or close the document. If the window closes, the document stops being listed after five minutes.
+- The address answers only requests made to this computer's own name (`localhost` or `127.0.0.1`). Any program running on this computer can reach it while a document is shared.
+
 ## Example prompt
 
 > Open contracts/msa.pdf with astra-annotator. Mark every termination fee, notice period and auto-renewal clause, with a one-line note for each. Mark anything you are unsure about as needs review, then export a native annotated PDF and a CSV.
@@ -76,4 +93,5 @@ Text read from documents is returned as untrusted content. The agent should quot
 
 - Annotations live only while the server runs. Export them before you end the session.
 - A confirmed cell value is applied to the in-memory workbook copy at once and cannot be removed; open the workbook again to start over.
-- The server handles one client at a time over stdio and keeps up to 10 open documents.
+- The desktop app picks a new port each time it starts, so add the address again after a restart.
+- The stdio server handles one client at a time and keeps up to 10 open documents.
