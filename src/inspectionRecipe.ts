@@ -1,0 +1,66 @@
+import { humanLabelRuleLimits, prepareHumanLabelRules, type HumanLabelRule } from './documentLabelRules';
+
+/**
+ * Version 0 of a reusable inspection recipe (Issue #44): the instruction and the
+ * label rules a person wrote, saved as a file so the same check can run on the
+ * next document. It holds nothing about the document itself.
+ */
+export const RECIPE_KIND = 'astra-inspection-recipe';
+export const RECIPE_VERSION = 0;
+export const recipeLimits = { instruction: 4000, name: 120, bytes: 200_000 } as const;
+
+export type InspectionRecipe = {
+  kind: typeof RECIPE_KIND;
+  version: typeof RECIPE_VERSION;
+  name: string;
+  instruction: string;
+  labels: HumanLabelRule[];
+  createdAt: string;
+};
+
+export function createRecipe(input: { name?: string; instruction: string; labels: HumanLabelRule[] }, now = new Date()): InspectionRecipe {
+  const prepared = prepareHumanLabelRules(input.labels);
+  if (prepared.issue) throw new Error(`The labels can't be saved yet: ${prepared.issue}.`);
+  return {
+    kind: RECIPE_KIND,
+    version: RECIPE_VERSION,
+    name: (input.name ?? '').trim().slice(0, recipeLimits.name) || 'Inspection recipe',
+    instruction: input.instruction.trim().slice(0, recipeLimits.instruction),
+    labels: prepared.rules,
+    createdAt: now.toISOString(),
+  };
+}
+
+export function recipeFileName(recipe: InspectionRecipe): string {
+  const base = recipe.name.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'recipe';
+  return `${base}.recipe.json`;
+}
+
+/** Reads a recipe file. Anything that isn't a version 0 recipe within the limits is refused with a plain message. */
+export function parseRecipe(text: string): InspectionRecipe {
+  if (text.length > recipeLimits.bytes) throw new Error('This recipe file is too large.');
+  let value: unknown;
+  try { value = JSON.parse(text); } catch { throw new Error('This file is not a recipe (it is not valid JSON).'); }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('This file is not a recipe.');
+  const record = value as Record<string, unknown>;
+  if (record.kind !== RECIPE_KIND) throw new Error('This file is not a recipe.');
+  if (record.version !== RECIPE_VERSION) throw new Error(`This recipe uses version ${String(record.version)}, and this app reads version ${RECIPE_VERSION}.`);
+  const instruction = typeof record.instruction === 'string' ? record.instruction : '';
+  if (instruction.length > recipeLimits.instruction) throw new Error('The recipe instruction is too long.');
+  if (!Array.isArray(record.labels)) throw new Error('The recipe has no label list.');
+  if (record.labels.length > humanLabelRuleLimits.count) throw new Error(`The recipe has more than ${humanLabelRuleLimits.count} labels.`);
+  const labels = record.labels.map((item) => {
+    const label = item && typeof item === 'object' ? item as Record<string, unknown> : {};
+    return { name: typeof label.name === 'string' ? label.name : '', description: typeof label.description === 'string' ? label.description : '' };
+  });
+  const prepared = prepareHumanLabelRules(labels);
+  if (prepared.issue) throw new Error(`The recipe labels can't be used: ${prepared.issue}.`);
+  return {
+    kind: RECIPE_KIND,
+    version: RECIPE_VERSION,
+    name: typeof record.name === 'string' ? record.name.slice(0, recipeLimits.name) : '',
+    instruction,
+    labels: prepared.rules,
+    createdAt: typeof record.createdAt === 'string' ? record.createdAt.slice(0, 40) : '',
+  };
+}
