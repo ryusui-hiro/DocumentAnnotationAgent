@@ -16,11 +16,11 @@ test('a recipe with labels that would fail the run is not saved', () => {
   assert.throws(() => createRecipe({ instruction: 'x', labels: [{ name: 'A', description: '' }, { name: 'A', description: '' }] }), /duplicate_name/);
 });
 
-test('files that are not version 0 recipes are refused', () => {
+test('files that are not version 0 or 1 recipes are refused', () => {
   assert.throws(() => parseRecipe('not json'), /not valid JSON/);
   assert.throws(() => parseRecipe('[]'), /not a recipe/);
   assert.throws(() => parseRecipe(JSON.stringify({ kind: 'other', version: 0, labels: [] })), /not a recipe/);
-  assert.throws(() => parseRecipe(JSON.stringify({ kind: RECIPE_KIND, version: 1, labels: [] })), /version 1/);
+  assert.throws(() => parseRecipe(JSON.stringify({ kind: RECIPE_KIND, version: 2, labels: [] })), /version 2/);
   assert.throws(() => parseRecipe(JSON.stringify({ kind: RECIPE_KIND, version: 0 })), /no label list/);
   assert.throws(() => parseRecipe(JSON.stringify({ kind: RECIPE_KIND, version: 0, labels: [{ name: '', description: 'only a definition' }] })), /missing_name/);
   assert.throws(() => parseRecipe(JSON.stringify({ kind: RECIPE_KIND, version: 0, labels: Array.from({ length: 25 }, (_, i) => ({ name: `L${i}`, description: '' })) })), /more than 24/);

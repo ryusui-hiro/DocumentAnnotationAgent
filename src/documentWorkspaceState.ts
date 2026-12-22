@@ -9,7 +9,7 @@ export function scopeIntentResult(result: PaperPageResult, runId: string): Paper
 
 /** A successful final model response replaces provisional/old AI output, while human work remains authoritative. */
 export function reconcileIntentPage(previous: PaperPageResult | undefined, result: PaperPageResult): PaperPageResult {
-  const humanBlocks = (previous?.blocks ?? []).filter((block) => block.source === 'manual' || block.editedByHuman);
+  const humanBlocks = (previous?.blocks ?? []).filter((block) => block.source === 'manual' || block.source === 'recipe' || block.editedByHuman);
   const humanIds = new Set(humanBlocks.map((block) => block.id));
   return { ...result, status: 'complete', blocks: [...humanBlocks, ...result.blocks.filter((block) => !humanIds.has(block.id)).map((block) => ({ ...block, source: 'ai' as const, provisional: false }))] };
 }

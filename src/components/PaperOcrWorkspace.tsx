@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type PointerEvent } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type PointerEvent } from 'react';
 import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, Copy, Download, ExternalLink, Eye, FileText, Film, GitFork, Globe2, LoaderCircle, Maximize2, MessageSquareText, MousePointer2, MoveHorizontal, Pencil, ScanLine, Search, Settings2, Sparkles, Square, StopCircle, Trash2, Undo2, Upload, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { createSvgPreviewUrl, revokeSvgPreviewUrl } from 'document-svg/preview-ui';
 import { apiFetch } from '../api';
 import { readResponseJson } from '../responseJson';
 import { runDocumentPagePool, type PagePoolProgress } from '../documentPagePool';
 import { humanLabelRuleLimits, prepareHumanLabelRules, type HumanLabelRule } from '../documentLabelRules';
-import { createRecipe, parseRecipe, recipeFileName } from '../inspectionRecipe';
+import { createRecipe, parseRecipe, recipeFileName, type InspectionRecipe } from '../inspectionRecipe';
+import { applyPlanned, layoutKey, type PlannedAnnotation } from '../recipeChecks';
 import { modelCatalog } from '../settings';
 import { assetUrl, usesBrowserRuntime } from '../runtime';
 import { REPOSITORY_URL } from '../product';
@@ -22,6 +23,8 @@ import { EyeOff } from 'lucide-react';
 import VideoWorkspace, { type VideoSession } from './VideoWorkspace';
 import { createSampleClip, sampleVideo } from '../videoSample';
 import './paper-ocr.css';
+
+const RecipeChecks = lazy(() => import('./RecipeChecks'));
 
 const kinds: PaperBlockType[] = ['region', 'title', 'heading', 'text', 'figure', 'table', 'equation', 'caption'];
 const kindNames = {
@@ -81,6 +84,8 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
   const [runProgress, setRunProgress] = useState<PagePoolProgress | null>(null);
   const [labelRuleDrafts, setLabelRuleDrafts] = useState<Array<HumanLabelRule & { id: string }>>([]);
   const [recipeMessage, setRecipeMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+  const [checkRecipe, setCheckRecipe] = useState<InspectionRecipe | null>(null);
+  const [checksOpen, setChecksOpen] = useState(false);
   const recipeFileRef = useRef<HTMLInputElement>(null);
   const [activities, setActivities] = useState<IntentActivity[]>([]);
   // The starter instruction follows the UI language until the user edits it.
@@ -146,6 +151,16 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
   const openSession = (value: PaperOcrDemo) => {
     setSessions((previous) => [...previous.filter((item) => item.document.documentId !== value.document.documentId), value]);
     setActiveVideoId(null); setActiveId(value.document.documentId); setPageNumber(1); setSelectedId(null); setFilter('all'); setZoom(1); setDraft(null); setActiveTool('select'); setActivities([]); setRunProgress(null); setNotice(''); setComposerPinned(false); setSearchQuery(''); setBoxEdit(null); boxDragRef.current = null;
+  };
+  const applyRecipe = (documentId: string, layout: string, planned: PlannedAnnotation[]) => {
+    const target = sessions.find((item) => item.document.documentId === documentId);
+    if (!target || locked) return;
+    // Boxes are only valid for the page layout the preview was made from.
+    if (layoutKey(target.document.pages) !== layout) { setError(tr({ ja: 'ページの表示が変わったため、適用しませんでした。もう一度手順を開いて確かめてください。', en: 'The page layout changed, so nothing was applied. Open the steps again to check them.', 'zh-CN': '页面布局已更改，因此未应用。请重新打开步骤进行检查。' })); return; }
+    const outcome = applyPlanned(target.pages, planned, (number) => freshPage(target, number));
+    updateSession(documentId, (previous) => ({ ...previous, pages: applyPlanned(previous.pages, planned, (number) => freshPage(previous, number)).pages.map((page) => page.status === 'unprocessed' ? { ...page, status: 'manual' as const } : page) }));
+    setChecksOpen(false); setFilter('all'); setShowBoxes(true);
+    setNotice(outcome.kept ? tr({ ja: '{added}件の注釈を付けました。人が直した{kept}件はそのままです。', en: 'Added {added} annotations. {kept} edited by a person were left as they are.', 'zh-CN': '已添加 {added} 条注释，保留了人工修改的 {kept} 条。' }, { added: outcome.added, kept: outcome.kept }) : tr({ ja: '{added}件の注釈を付けました。', en: 'Added {added} annotations.', 'zh-CN': '已添加 {added} 条注释。' }, { added: outcome.added }));
   };
   const loadDemo = async () => {
     if (locked) return;
@@ -422,7 +437,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
           id: block.id, documentId: source.document.documentId, sourceHash: source.document.sourceHash,
           target: sourceFormat === 'pptx' ? { kind: 'slide', slide: page, boundingBox: block.bbox } : { kind: 'page', page, boundingBox: block.bbox },
           label: blockLabel(block).slice(0, 120), evidence: block.extractedText.slice(0, 2000), explanation: [block.note, block.latex].filter(Boolean).join('\n').slice(0, 2000),
-          note: (block.note ?? '').slice(0, 500), reviewPriority: 'low', status: block.editedByHuman ? 'corrected' : 'auto', color: paperBlockColors[block.type], source: block.source ?? 'ai',
+          note: (block.note ?? '').slice(0, 500), reviewPriority: 'low', status: block.editedByHuman ? 'corrected' : 'auto', color: paperBlockColors[block.type], source: block.source === 'recipe' ? undefined : block.source ?? 'ai',
         }));
         const response = await apiFetch(`/api/documents/${source.document.documentId}/export`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ format: 'native-annotated', documentAnnotations: records }) }, settings.apiServerUrl);
         if (!response.ok) throw new Error((await readResponseJson(response)).error || 'Export failed.');
@@ -661,7 +676,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
             <button className="ocr-add-label" disabled={locked || labelRuleDrafts.length >= humanLabelRuleLimits.count} onClick={() => setLabelRuleDrafts((items) => [...items, { id: crypto.randomUUID(), name: '', description: '' }])}>+ {tr({ ja: 'ラベルを追加', en: 'Add label', 'zh-CN': '添加标签' })}</button>
             <div className="ocr-recipe-row">
               <button className="ocr-text-button" data-testid="save-recipe" disabled={!instruction.trim() || Boolean(preparedLabelRules.issue)} onClick={() => {
-                const recipe = createRecipe({ name: session.document.fileName.replace(/\.[^.]+$/, ''), instruction, labels: preparedLabelRules.rules });
+                const recipe = createRecipe({ name: session.document.fileName.replace(/\.[^.]+$/, ''), instruction, labels: preparedLabelRules.rules, checks: checkRecipe?.checks });
                 download(new Blob([`${JSON.stringify(recipe, null, 2)}\n`], { type: 'application/json' }), recipeFileName(recipe));
                 setRecipeMessage({ tone: 'ok', text: tr({ ja: '指示とラベルをレシピとして保存しました', en: 'Saved the instruction and labels as a recipe.', 'zh-CN': '已将指令和标签保存为配方' }) });
               }}><Download size={12} />{tr({ ja: 'レシピとして保存', en: 'Save as recipe', 'zh-CN': '保存为配方' })}</button>
@@ -671,7 +686,8 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
                 if (!file) return;
                 void file.text().then((text) => {
                   const recipe = parseRecipe(text);
-                  setInstruction(recipe.instruction);
+                  if (recipe.checks) { setCheckRecipe(recipe); setChecksOpen(true); }
+                  if (recipe.instruction || !recipe.checks) setInstruction(recipe.instruction);
                   setLabelRuleDrafts(recipe.labels.map((label) => ({ ...label, id: crypto.randomUUID() })));
                   setRecipeMessage({ tone: 'ok', text: tr({ ja: '「{name}」の指示とラベルを読み込みました', en: 'Loaded the instruction and labels from “{name}”.', 'zh-CN': '已载入“{name}”的指令和标签' }, { name: recipe.name || file.name }) });
                 }).catch((error: unknown) => setRecipeMessage({ tone: 'error', text: error instanceof Error ? error.message : String(error) }));
@@ -692,7 +708,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
         <section className="ocr-review">
           {reviewCount > 0 ? <div className="ocr-review-bar"><span><CircleAlert size={15} />{tr({ ja: '要確認', en: 'To review', 'zh-CN': '待审核' })}<b>{reviewCount}</b></span><span className="ocr-review-actions">{pagePendingCount > 0 && <button className="ocr-button" disabled={locked} onClick={confirmPage} title={tr({ ja: 'このページで要確認の注釈をまとめて確定します（元に戻せます）', en: 'Confirm every annotation on this page that needs review (you can undo)', 'zh-CN': '一次确认本页所有待审核的注释（可撤销）' })}><Check size={14} />{tr({ ja: 'このページを確定 ({count})', en: 'Confirm page ({count})', 'zh-CN': '确认本页 ({count})' }, { count: pagePendingCount })}</button>}<button className={`ocr-button${composerOpen ? '' : ' ocr-dark'}`} disabled={navigationLocked} onClick={goToNextReview}>{tr({ ja: '次の要確認へ', en: 'Next to review', 'zh-CN': '下一条待审核' })}<ArrowRight size={14} /></button></span></div>
             : allBlocks.length > 0 && <div className="ocr-review-bar is-done"><span><CircleCheck size={15} />{tr({ ja: 'すべて確定', en: 'All confirmed', 'zh-CN': '全部已确认' })}<b>{confirmedCount}</b></span></div>}
-          <div className="ocr-results-heading"><h3>{tr({ ja: '注釈', en: 'Annotations', 'zh-CN': '注释' })}<span>{searching ? searchMatches.length : pageResult?.blocks.length ?? 0}</span></h3><small>{searching ? tr({ ja: '文書全体', en: 'Whole document', 'zh-CN': '整个文档' }) : tr({ ja: 'このページ', en: 'This page', 'zh-CN': '本页' })}</small></div>
+          <div className="ocr-results-heading"><h3>{tr({ ja: '注釈', en: 'Annotations', 'zh-CN': '注释' })}<span>{searching ? searchMatches.length : pageResult?.blocks.length ?? 0}</span></h3><small>{searching ? tr({ ja: '文書全体', en: 'Whole document', 'zh-CN': '整个文档' }) : tr({ ja: 'このページ', en: 'This page', 'zh-CN': '本页' })}</small><button className="ocr-text-button" data-testid="open-checks" disabled={locked} onClick={() => setChecksOpen(true)}>{tr({ ja: 'チェック手順', en: 'Check steps', 'zh-CN': '检查步骤' })}</button></div>
           {allBlocks.length > 0 && <div className="ocr-search"><Search size={14} aria-hidden="true" /><input ref={searchRef} type="search" value={searchQuery} placeholder={tr({ ja: 'すべてのページの注釈を検索', en: 'Search annotations on every page', 'zh-CN': '搜索所有页面的注释' })} aria-label={tr({ ja: '注釈を検索', en: 'Search annotations', 'zh-CN': '搜索注释' })} onChange={(event) => setSearchQuery(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && searchMatches[0]) { event.preventDefault(); openMatch(searchMatches[0]); } else if (event.key === 'Escape') { event.preventDefault(); setSearchQuery(''); event.currentTarget.blur(); } }} /><kbd aria-hidden="true">/</kbd></div>}
           {searching ? <div className="ocr-search-results" role="list">{searchMatches.length ? searchMatches.map((match) => <button key={`${match.pageNumber}:${match.block.id}`} role="listitem" className="ocr-search-result" disabled={navigationLocked} style={{ '--block-color': paperBlockColors[match.block.type] } as CSSProperties} onClick={() => openMatch(match)}><span className="ocr-search-page">P.{match.pageNumber}</span><span className="ocr-search-body"><b><span className="ocr-result-number">{match.index + 1}</span>{match.block.label || tr(kindNames[match.block.type])}</b><small>{match.snippet}</small></span>{needsReview(match.block) && <span className="ocr-review-badge">{tr({ ja: '要確認', en: 'Review', 'zh-CN': '待审核' })}</span>}</button>) : <div className="ocr-no-results"><Search size={20} /><p>{tr({ ja: '一致する注釈はありません。ラベル、メモ、原文の抜粋、LaTeXを検索します。', en: 'No matching annotations. Search covers labels, notes, source excerpts and LaTeX.', 'zh-CN': '没有匹配的注释。搜索范围包括标签、备注、原文摘录和 LaTeX。' })}</p></div>}</div> : <>
           {(pageResult?.blocks.length ?? 0) > 0 && <div className="ocr-filters" role="group" aria-label={tr({ ja: '結果を絞り込み', en: 'Filter results', 'zh-CN': '筛选结果' })}><button className={filter === 'all' ? 'is-selected' : ''} aria-pressed={filter === 'all'} onClick={() => { setFilter('all'); setSelectedId(null); }}>{tr({ ja: 'すべて', en: 'All', 'zh-CN': '全部' })}</button>{kinds.filter((kind) => pageResult?.blocks.some((block) => block.type === kind)).map((kind) => <button key={kind} className={filter === kind ? 'is-selected' : ''} onClick={() => { setFilter(kind); setSelectedId(null); }} aria-pressed={filter === kind}><i style={{ background: paperBlockColors[kind] }} />{tr(kindNames[kind])}</button>)}</div>}
@@ -727,6 +743,9 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
         {(activities.length > 0 || conversionWarnings.length > 0 || (pageResult?.warnings.length ?? 0) > 0 || pageResult?.generatedAt) && <div className="ocr-quality-note">{conversionWarnings.length > 0 && <details className="ocr-preview-warnings"><summary>{tr({ ja: 'プレビューの警告（{count}件）', en: 'Preview warnings ({count})', 'zh-CN': '预览警告（{count} 条）' }, { count: conversionWarnings.length })}</summary>{conversionWarnings.map((warning, index) => <p key={index}>{warning}</p>)}</details>}{pageResult?.warnings.map((warning, index) => <p key={index}>{warning}</p>)}{activities.length > 0 && <details><summary>{tr({ ja: '実行ログ', en: 'Run activity', 'zh-CN': '运行记录' })}</summary>{activities.map((item, index) => <p key={index}>P.{item.pageNumber} · {item.phase}: {item.message}</p>)}</details>}{pageResult?.generatedAt && <small>{new Date(pageResult.generatedAt).toLocaleString(language)}{pageResult.usage ? ` · ${pageResult.usage.totalTokens.toLocaleString(language)} tokens` : ''}</small>}</div>}
       </aside>}
     </div>
+    {checksOpen && session && <Suspense fallback={null}><RecipeChecks key={session.document.documentId} session={session} opened={checkRecipe} instruction={instructionDraft ?? ''} labels={preparedLabelRules.issue ? [] : preparedLabelRules.rules} apiServerUrl={settings.apiServerUrl} locked={locked}
+      onLoad={setCheckRecipe} onApply={applyRecipe} onDownload={(recipe) => download(new Blob([`${JSON.stringify(recipe, null, 2)}\n`], { type: 'application/json' }), recipeFileName(recipe))}
+      onShow={(number) => { movePage(number); }} onClose={() => setChecksOpen(false)} /></Suspense>}
     {!error && !notice && lastUndo && <div className="ocr-notice" role="status"><span>{lastUndo.kind === 'delete' ? tr({ ja: '「{label}」を削除しました。', en: 'Deleted “{label}”.', 'zh-CN': '已删除“{label}”。' }, { label: blockLabel(lastUndo.block) }) : tr({ ja: 'P.{page}の{count}件を確定しました。', en: 'Confirmed {count} on page {page}.', 'zh-CN': '已确认第 {page} 页的 {count} 条。' }, { page: lastUndo.pageNumber, count: lastUndo.before.length })}</span><button className="ocr-notice-action" disabled={locked} onClick={undoLast}><Undo2 size={14} />{tr({ ja: '元に戻す', en: 'Undo', 'zh-CN': '撤销' })}</button><button aria-label={tr({ ja: '閉じる', en: 'Close', 'zh-CN': '关闭' })} onClick={() => setLastUndo(null)}><X size={15} /></button></div>}
     {(error || notice) && <div className={`ocr-notice${error ? ' is-error' : ''}`} role={error ? 'alert' : 'status'}><span>{error || notice}</span><button aria-label={tr({ ja: '閉じる', en: 'Close', 'zh-CN': '关闭' })} onClick={() => { setError(''); setNotice(''); }}><X size={15} /></button></div>}
   </div>;
