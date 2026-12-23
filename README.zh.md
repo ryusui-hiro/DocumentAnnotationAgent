@@ -1,12 +1,28 @@
-# Annotation Studio
+# Astra Annotator
 
-已提供[GitHub Pages在线应用](https://ryusui-hiro.github.io/DocumentAnnotationAgent/)。输入API端点与密钥即可直接从浏览器运行AI。PDF和图像在浏览器中渲染，Office文档使用重新排版的文本预览。密钥仅保留在当前标签页内。Codex和原生Office导出需要文档API服务器。详见[英文README](README.md)。
+**与 AI 一起，按你的标准为文档添加注释。**
 
-[English](README.md) | [日本語](README.ja.md) | [简体中文](README.zh.md)
+[打开应用](https://ryusui-hiro.github.io/DocumentAnnotationAgent/) · [源代码](https://github.com/ryusui-hiro/DocumentAnnotationAgent) · [English](README.md) · [日本語](README.ja.md)
 
-默认语言为英语，主文档为 `README.md`。
+打开文档，写下你想找的内容。注释会逐条出现，你可以手动修改，并导出需要的部分。
 
-Annotation Studio 是一个基于 React 和 Node.js 的文档注释 Agent 概念验证项目。它逐页读取 PDF、Word、Excel 和 PowerPoint 文档，也可将 PNG、JPEG、WebP 和 TIFF 图片作为单页文档处理，并依据自然语言指令和注释指南标记相关区域。证据清晰且未请求审核的结果会自动添加；有歧义的结果会进入人工审核队列。
+[![Astra Annotator 30 秒导览：打开论文、审核待确认项、搜索、设置标签、导出](docs/media/astra-tour.gif)](docs/media/astra-tour.mp4)
+
+*画面来自已发布应用中保存的论文演示和视频示例（未调用模型）。点击动画可打开[高清 MP4](docs/media/astra-tour.mp4)。*
+
+## 功能一览
+
+- 在同一个工作区打开 PDF、Word、PowerPoint、Excel 和图片。页面默认铺满屏幕宽度，也可一键切换为整页显示。
+- 用自然语言下达指令，最多同时处理 3 页，注释到达后立即显示。
+- 不确定的结果进入“待确认”。用“下一个待确认”逐条查看，并确认、修改或删除。
+- 搜索所有页面的注释，并直接跳转到对应的框。
+- 标签可由 AI 生成，也可自行规定名称和定义；指令和标签可保存为配方，在下一份文档中载入。
+- 导出带注释的 PDF、PNG 区域与备注（ZIP）、Markdown、JSON 和 CSV。
+- 通过内置的 MCP 服务器，让 Codex CLI 或 Claude Code 打开、注释并导出文档。
+
+在 GitHub Pages 在线应用中，输入 API 端点与密钥即可直接从浏览器运行 AI。PDF 和图像在浏览器中渲染，Office 文档使用重新排版的文本预览。密钥仅保留在当前标签页内。Codex 和原生 Office 导出需要文档 API 服务器。详见[英文 README](README.md)。
+
+Astra Annotator（原名 Annotation Studio）是一个基于 React 和 Node.js 的文档注释应用。它逐页读取 PDF、Word、Excel 和 PowerPoint 文档，也可将 PNG、JPEG、WebP 和 TIFF 图片作为单页文档处理，并依据自然语言指令和注释指南标记相关区域。证据清晰且未请求审核的结果会自动添加；有歧义的结果会进入人工审核队列。
 
 PDF / DOCX / PPTX / XLSX 文件由 Node.js 服务端的 [`document-svg`](https://github.com/ryusui-hiro/document-svg) 转换。图片会在服务端规范化为单页 SVG 预览。API 密钥会随每次 AI 请求发送给本地 API，服务端不会保存或记录密钥。
 
@@ -94,17 +110,17 @@ CI 还会安装生产版 Ubuntu `.deb`，并通过 `tauri-driver` / WebKitWebDri
 
 转换警告会显示在应用中。SVG 会以图片形式显示，不会直接插入 HTML。Codex App Server 使用运行服务的主机上的 Codex CLI 登录状态和模型列表。在 macOS 上，如果可用，会优先使用 ChatGPT 应用自带的 Codex 可执行文件；可通过 `CODEX_APP_SERVER_BIN` 覆盖。远程 Web 部署时，请在本地或公司主机上运行 API 服务和 Codex CLI。Tauri 软件包包含 Node API、目标平台的生产依赖、默认风扇 PDF、固定示例合同 PDF、11 页且包含 14 条未分类条款的 Product Hunt 合同 PDF，以及客户反馈和客户流失风险工作簿；打包暂存测试会验证所有内置样例均按原始字节复制。桌面应用会在 loopback 上自动启动 API，并在退出时停止。服务器 URL 留空时使用内置 API，填写 URL 时则使用指定的本地或公司 API。桌面会话数据默认保存在系统应用数据目录，Web API 默认保存在 `~/.annotation-studio/session-state`；可通过 `ANNOTATION_STUDIO_DATA_DIR` 更改。
 
-## 界面概念与格式流程
+## 界面
 
-以下屏幕概念图和流程图展示了 Agent 工作台，以及 PDF、Excel、Word、PowerPoint 的注释目标。
+以下均为已发布应用的实际画面。
 
-![Annotation Studio 桌面工作区概念图](public/examples/annotation-workspace-concept-en.png)
+| 审核待确认项 | 搜索 |
+| --- | --- |
+| ![审核一个不确定的图注释](docs/media/screen-review.jpg) | ![在所有页面中搜索注释](docs/media/screen-search.jpg) |
+| **标签与配方** | **视频** |
+| ![设置标签并保存为配方](docs/media/screen-labels.jpg) | ![叠加骨架的视频示例](docs/media/screen-video.jpg) |
 
-![Agent 优先的注释工作台设计参考](docs/visual-design/annotation-workbench-agent-first.png)
-
-![文档注释四步流程](public/examples/annotation-workflow-guide-en.png)
-
-![PDF、Excel、Word 和 PowerPoint 的注释流程](public/examples/agent-format-workflow.png)
+早期的界面概念图和格式流程图保留在 [docs/visual-design](docs/visual-design) 和 [public/examples](public/examples) 中。
 
 ## 参考资料
 

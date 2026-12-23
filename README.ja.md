@@ -1,8 +1,26 @@
 # Astra Annotator
 
-GitHub Pagesの[公開アプリ](https://ryusui-hiro.github.io/DocumentAnnotationAgent/)を追加しました。APIエンドポイントとキーでブラウザーから直接AIを実行できます。PDF・画像はブラウザーで描画し、Officeは本文の再配置プレビューです。キーはタブ内だけに保持します。Codexと元形式のOffice出力には文書APIサーバーが必要です。詳細は[英語README](README.md)をご覧ください。
+**AIと一緒に、文書へ自分の基準で注釈を付ける。**
 
-[日本語](README.ja.md) | [English](README.md) | [简体中文](README.zh.md) · `README.md` は英語版を既定にしています。
+[アプリを開く](https://ryusui-hiro.github.io/DocumentAnnotationAgent/) · [ソースコード](https://github.com/ryusui-hiro/DocumentAnnotationAgent) · [English](README.md) · [简体中文](README.zh.md)
+
+文書を開いて、何を見つけたいかを書くだけです。AIの注釈が届くのを見ながら、手で直し、必要な部分を書き出せます。
+
+[![Astra Annotatorの30秒ツアー：論文を開く、要確認を見る、検索する、ラベルを決める、書き出す](docs/media/astra-tour.gif)](docs/media/astra-tour.mp4)
+
+*公開中のアプリの保存済み論文デモと動画サンプルの画面です（モデルは呼び出していません）。画像を選ぶと[高画質のMP4](docs/media/astra-tour.mp4)が開きます。*
+
+## できること
+
+- PDF・Word・PowerPoint・Excel・画像を一つの作業画面で開けます。ページは画面の幅いっぱいに表示し、ページ全体の表示にもすぐ切り替えられます。
+- 自然な文章で指示すると、最大3ページを同時に処理し、届いた注釈から順に表示します。
+- 自信のない結果は「要確認」に入ります。「次の要確認へ」で順に見て、確定・修正・削除できます。
+- すべてのページの注釈を検索し、該当する枠へすぐ移動できます。
+- ラベルはAIに任せることも、名前と定義を自分で決めることもできます。指示とラベルはレシピとして保存し、次の文書で読み込めます。
+- 注釈付きPDF、PNG領域＋メモ（ZIP）、Markdown、JSON、CSVで書き出せます。
+- Codex CLIやClaude CodeからMCPサーバーとして使い、文書を開いて注釈し、書き出せます。
+
+GitHub Pagesの公開アプリでは、APIエンドポイントとキーを入れるとブラウザーから直接AIを実行できます。PDF・画像はブラウザーで描画し、Officeは本文の再配置プレビューです。キーはタブ内だけに保持します。Codexと元形式のOffice出力には文書APIサーバーが必要です。詳細は[英語README](README.md)をご覧ください。
 
 PDF / Word / Excel / PowerPointをページ単位で読み、PNG / JPEG / WebP / TIFF画像も1ページの文書として扱う Document Annotation Agent の React + Node.js アプリです。指示とガイドラインに沿って注釈し、根拠が明確で確認要求のない結果は自動追加、曖昧な結果は人の確認キューに回します。
 
@@ -127,19 +145,17 @@ codex mcp add astra-annotator -- npm --prefix /path/to/DocumentAnnotationAgent r
 
 古い PoC / フロントエンドは注釈ワークフローを理解するために参照しました。過去の README の配備先・コマンド・API URL は現在の要件や認証情報として引き継いでいません。詳しくは [`docs/reference-notes.md`](docs/reference-notes.md) を参照してください。
 
-## 画面イメージ
+## 画面
 
-今回のUI実装で参照した日本語イメージと、英語版の画面・ワークフローイメージです。
+どれも公開中のアプリの画面です。
 
-![Annotation Studio の画面イメージ](docs/assets/annotation-studio-reference.jpg)
+| 要確認を見る | 検索 |
+| --- | --- |
+| ![自信のない図の注釈を確認しているところ](docs/media/screen-review.jpg) | ![すべてのページの注釈を検索しているところ](docs/media/screen-search.jpg) |
+| **ラベルとレシピ** | **動画** |
+| ![ラベルを決めてレシピとして保存できる画面](docs/media/screen-labels.jpg) | ![骨格を重ねた動画サンプル](docs/media/screen-video.jpg) |
 
-![Agentを中心に整理した作業台の生成デザイン](docs/visual-design/annotation-workbench-agent-first.png)
-
-![PDF・Excel・Word・PowerPointの注釈対象と流れ](public/examples/agent-format-workflow.png)
-
-![Annotation Studio workspace concept in English](public/examples/annotation-workspace-concept-en.png)
-
-![Annotation workflow guide in English](public/examples/annotation-workflow-guide-en.png)
+UIを作るときに参照した設計イメージは [docs/visual-design](docs/visual-design) と [docs/assets](docs/assets) にあります。
 
 ## 接続設定とデスクトップ版
 
