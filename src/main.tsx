@@ -3,11 +3,14 @@ import { createRoot } from 'react-dom/client';
 import App from './App';
 import './styles.css';
 
-const WidgetStudio = React.lazy(() => import('./widgets/WidgetStudio'));
-const widgets = new URLSearchParams(window.location.search).get('view') === 'widgets';
+const views: Record<string, React.LazyExoticComponent<React.ComponentType>> = {
+  widgets: React.lazy(() => import('./widgets/WidgetStudio')),
+  scenarios: React.lazy(() => import('./scenarios/ScenarioLab')),
+};
+const View = views[new URLSearchParams(window.location.search).get('view') ?? ''];
 
 createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    {widgets ? <React.Suspense><WidgetStudio /></React.Suspense> : <App />}
+    {View ? <React.Suspense><View /></React.Suspense> : <App />}
   </React.StrictMode>,
 );
