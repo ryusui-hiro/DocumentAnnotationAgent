@@ -67,7 +67,7 @@ Coordinates outside the page, answers for another page, repeated IDs and streams
 
 ## Opening saved annotations
 
-The folder button next to *Annotations* reads a `.json` or `.jsonl` file onto the open document; dropping the file on the page does the same. It accepts this record, a document-svg sidecar, the app's JSON export from before the record existed, and the JSON export of the advanced workspace (page annotations only, not cell ranges).
+*More actions → Load annotations*, next to *Annotations*, reads a `.json` or `.jsonl` file onto the open document; dropping the file on the page does the same. It accepts this record, a document-svg sidecar, the app's JSON export from before the record existed, and the JSON export of the advanced workspace (page annotations only, not cell ranges).
 
 | The open document | What happens |
 |---|---|
