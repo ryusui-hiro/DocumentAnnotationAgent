@@ -103,6 +103,8 @@ Open it with `?view=storyboard` to turn a finished drawing and a work instructio
 
 Open it with `?view=evaluation` to vary conditions on a drawing, run up to a chosen number of them and compare two results side by side. See [docs/evaluation.md](docs/evaluation.md).
 
+`?view=sketch` plans a robot task with boxes, points and arrows on one camera image, compares plans and follows their runs on a simulated executor. See [docs/robot-sketch.md](docs/robot-sketch.md).
+
 ## Asset studio
 
 Open the app with `?view=assets` to take figures, text and images out of SVGs and documents, arrange them on a canvas and export SVG, PNG or PDF in several sizes. See [docs/asset-studio.md](docs/asset-studio.md). A small browser extension can send it one SVG from a web page: [docs/svg-extension.md](docs/svg-extension.md).

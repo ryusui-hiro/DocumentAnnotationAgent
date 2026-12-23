@@ -1,0 +1,88 @@
+.skt-root { container-type: inline-size; height: 100%; }
+.skt-page { display: flex; height: 100dvh; flex-direction: column; }
+.skt-page > .skt-root { min-height: 0; flex: 1; }
+.skt-page > .wst-error { margin: 0; padding: 8px 16px; background: #fdf4e2; color: #8a5a12; font-size: 13px; }
+.wst-shell.skt-shell { height: 100%; min-height: 0; }
+.wst-shell .skt-where { display: flex; flex-wrap: wrap; gap: 6px; }
+.skt-shell header select { min-height: 34px; padding: 6px 8px; border: 1px solid #d6d5cf; border-radius: 7px; background: #fff; }
+.skt-shell > header h1 { min-width: 120px; }
+.wst-preview.skt-main { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.wst-preview.skt-main > * { width: 100%; max-width: 900px; flex: none; background: none; cursor: default; }
+.skt-tools, .skt-plans, .skt-frames, .skt-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.skt-tools > span { flex: 1; }
+.skt-tools input[type='range'] { width: 110px; }
+.wst-shell :is(.skt-tools, .skt-plans) button[aria-pressed='true'] { border-color: #1f6f66; background: #e7f1ee; color: #1f6f66; }
+.skt-frames { min-height: 34px; font-variant-numeric: tabular-nums; }
+.skt-frame { position: relative; }
+.skt-scroll { overflow: auto; height: min(62vh, 72cqw, 648px); background: #dedcd6; }
+.skt-surface { display: block; }
+.skt-surface:focus-visible { outline: 2px solid #1f6f66; outline-offset: -2px; }
+.skt-surface:is([data-tool='box'], [data-tool='point'], [data-tool='arrow']) { cursor: crosshair; touch-action: none; }
+.skt-surface text { fill: #14524b; stroke: #fff; stroke-width: 4px; paint-order: stroke; font-size: 13px; font-weight: 600; pointer-events: none; user-select: none; }
+.skt-layer :is(polygon, line, circle) { fill: none; stroke: #14756a; stroke-width: 2.5; }
+.skt-layer polygon { fill: #14756a; fill-opacity: .08; }
+.skt-layer circle { fill: #fff; }
+.skt-layer .skt-dot { fill: #14756a; stroke: none; }
+.skt-layer line { pointer-events: none; }
+.skt-layer[data-look] .skt-hit { fill: transparent; stroke: none; }
+.skt-layer .skt-corner { fill: #fff; stroke: #14756a; stroke-width: 2; }
+.skt-layer [data-shape] { cursor: move; outline: none; touch-action: none; }
+.skt-layer [data-shape]:is([data-picked], :focus-visible) :is(polygon, circle:not(.skt-hit, .skt-dot)) { stroke-width: 4; }
+.skt-surface:not([data-tool='select']) .skt-layer [data-shape] { cursor: inherit; }
+.skt-layer:is([data-look='other-image'], [data-look='proposal']) { pointer-events: none; }
+.skt-layer:is([data-look='other-image'], [data-look='proposal']) :is(polygon, line) { stroke-dasharray: 7 5; }
+.skt-layer[data-look='other-image'] { opacity: .45; }
+.skt-layer[data-look='proposal'] :is(polygon, line, circle) { stroke: #7446a8; }
+.skt-layer[data-look='proposal'] .skt-dot { fill: #7446a8; stroke: none; }
+.skt-layer[data-look='proposal'] text { fill: #5c3389; }
+.skt-head path { fill: #14756a; }
+.skt-head[data-look='proposal'] path { fill: #7446a8; }
+.skt-draft { fill: #14756a; fill-opacity: .1; stroke: #14756a; stroke-width: 2; stroke-dasharray: 5 4; }
+.skt-mark polygon { fill: #fff; fill-opacity: .01; stroke: #3a3a36; stroke-width: 1.5; stroke-dasharray: 3 4; cursor: pointer; }
+.skt-mark text { fill: #3a3a36; font-weight: 400; }
+.skt-trail { fill: none; stroke: #e0813f; stroke-width: 11; stroke-opacity: .55; stroke-linecap: round; pointer-events: none; }
+.skt-trail[data-current='false'] { opacity: .4; stroke-dasharray: 2 18; }
+.skt-missing { position: absolute; inset: 0; display: grid; margin: 0; place-items: center; background: #dedcd6; color: #8a5a12; font-size: 15px; }
+.skt-scroll-x { overflow-x: auto; }
+.skt-result { width: 100%; border-collapse: collapse; background: #fff; }
+.skt-result :is(th, td) { padding: 6px 10px; border-top: 1px solid #eeede8; overflow-wrap: anywhere; text-align: left; font-variant-numeric: tabular-nums; }
+.skt-result tr > th:first-child { width: 110px; color: #63635d; font-weight: 400; }
+.skt-result .is-different td { background: #fdf9ee; }
+.skt-result .run-badge { margin-right: 6px; }
+.wst-shell .skt-problems { gap: 2px; color: #8a5a12; }
+.skt-problems li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.wst-shell .skt-shapes li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.wst-shell .skt-pick { display: flex; width: 100%; min-width: 0; min-height: 34px; box-sizing: border-box; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 10px; border: 0; background: none; text-align: left; }
+.skt-pick span { color: #63635d; font-variant-numeric: tabular-nums; }
+.wst-shell .skt-shapes li > button:last-child { padding: 6px 9px; border-color: transparent; background: none; }
+.wst-shell .skt-fields { padding: 0; }
+.wst-shell .skt-proposals li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 6px 8px; border-color: #e6e5e0; }
+.wst-shell .skt-proposals li.is-selected { border-color: #7446a8; }
+.wst-shell .skt-proposals .skt-pick { flex-direction: column; align-items: flex-start; gap: 0; padding: 4px; }
+.wst-shell .skt-runs li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; padding: 6px 10px; }
+.skt-runs span { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.skt-shell details { border-top: 1px solid #e6e5e0; padding-top: 8px; }
+.skt-shell summary { cursor: pointer; font-weight: 700; }
+.skt-shell summary span { color: #63635d; font-weight: 400; }
+.skt-shell details > input { width: 100%; margin: 8px 0; }
+.skt-shell details ol { max-height: 260px; margin: 0; padding: 0; overflow: auto; list-style: none; }
+.wst-shell details .skt-pick[aria-pressed='true'] { background: #e7f1ee; }
+.skt-pick b { font-weight: 600; }
+.skt-shell details .skt-pick b { font-weight: 400; }
+.skt-shell details .skt-fields { margin: 8px 0; }
+.skt-shell dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; margin: 8px 0; font-variant-numeric: tabular-nums; }
+.skt-shell dt { color: #63635d; }
+.skt-shell dd { margin: 0; overflow-wrap: anywhere; }
+.wst-shell .skt-received { box-sizing: border-box; padding: 12px 16px; background: #fff; }
+.skt-start { flex-wrap: wrap; }
+@container (max-width: 760px) {
+  .wst-shell.skt-shell { overflow: auto; }
+  .wst-shell.skt-shell > header { flex-wrap: wrap; }
+  .skt-shell > header h1 { flex-basis: 100%; }
+  .wst-shell.skt-shell > main { display: block; flex: none; }
+  .wst-preview.skt-main { padding: 12px; overflow: visible; }
+  .wst-shell.skt-shell aside { overflow: visible; border-left: 0; }
+  .skt-scroll { height: 72cqw; }
+  .skt-tools { gap: 4px; }
+  .wst-shell .skt-tools button { padding: 6px 8px; }
+}

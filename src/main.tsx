@@ -7,6 +7,7 @@ const views: Record<string, React.LazyExoticComponent<React.ComponentType>> = {
   assets: React.lazy(() => import('./assets/AssetStudio')),
   widgets: React.lazy(() => import('./widgets/WidgetStudio')),
   floor: React.lazy(() => import('./floor/FloorPlanner')),
+  sketch: React.lazy(() => import('./sketch/RobotSketchStudio')),
   scenarios: React.lazy(() => import('./scenarios/ScenarioLab')),
   observations: React.lazy(() => import('./observations/ObservationBoard')),
   performance: React.lazy(() => import('./performance/PerformanceView')),
