@@ -32,6 +32,7 @@ import PageSurface, { type SurfaceTool } from './PageSurface';
 import './paper-ocr.css';
 
 const RecipeChecks = lazy(() => import('./RecipeChecks'));
+const DatasetDialog = lazy(() => import('./DatasetDialog'));
 const RegionResults = lazy(() => import('./RegionResults'));
 const SourceElements = lazy(() => import('./SourceElements'));
 
@@ -106,6 +107,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
   const [elements, setElements] = useState<ReadonlyMap<number, PageElements>>(new Map());
   const [spot, setSpot] = useState<{ pageNumber: number; bbox: NormalizedTextBox } | null>(null);
   const [shapesOpen, setShapesOpen] = useState(false);
+  const [datasetOpen, setDatasetOpen] = useState(false);
   const annotationFileRef = useRef<HTMLInputElement>(null);
   const [lastUndo, setLastUndo] = useState<UndoAction | null>(null);
   /** Documents shared with an MCP client, by document id. Nothing is shared until the person turns it on. */
@@ -434,6 +436,15 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
     const url = previewUrls[number]; if (!url) throw new Error('Page image is not ready.');
     return (await rasterCanvas(url)).toDataURL('image/png');
   };
+  /** Any page of any open document, for a training set. */
+  const drawPage = async (documentId: string, number: number) => {
+    const url = createSvgPreviewUrl(await fetchPage(documentId, number));
+    try {
+      const canvas = await rasterCanvas(url); const png = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+      if (!png) throw new Error('Canvas is unavailable.');
+      return { png, width: canvas.width, height: canvas.height };
+    } finally { revokeSvgPreviewUrl(url); }
+  };
   const cropBlock = async (block: PaperBlock) => {
     if (locked || !confirmedWorkspaceBlock(block)) return;
     setError('');
@@ -633,6 +644,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
               <div className="ocr-export-group" aria-hidden="true"><span>{tr({ ja: 'すべての注釈', en: 'All annotations', 'zh-CN': '全部注释' })}</span><b>{allBlocks.length}</b></div>
               <button role="menuitem" onClick={() => void exportResult('md')}>{tr({ ja: '抜粋とノート（Markdown）', en: 'Excerpts and notes (Markdown)', 'zh-CN': '摘录与笔记（Markdown）' })}</button>
               <button role="menuitem" onClick={() => void exportResult('json')}>JSON</button><button role="menuitem" onClick={() => void exportResult('csv')}>CSV</button>
+              <button role="menuitem" data-testid="open-dataset" onClick={() => { setExportOpen(false); setDatasetOpen(true); }}>{tr({ ja: '学習データ（COCO・YOLO）…', en: 'Training data (COCO, YOLO)…', 'zh-CN': '训练数据（COCO、YOLO）…' })}</button>
             </div>
           </div>}
         </div>}
@@ -796,6 +808,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
     {checksOpen && session && <Suspense fallback={null}><RecipeChecks key={session.document.documentId} session={session} opened={checkRecipe} file={recipeFile} instruction={instructionDraft ?? ''} labels={preparedLabelRules.issue ? [] : preparedLabelRules.rules} apiServerUrl={settings.apiServerUrl} locked={locked}
       onLoad={setCheckRecipe} onOpen={loadRecipe} onApply={applyRecipe} onPropose={proposeSteps} onSave={saveRecipeFile}
       onShow={(number) => { movePage(number); }} onClose={() => setChecksOpen(false)} /></Suspense>}
+    {datasetOpen && <Suspense fallback={null}><DatasetDialog sessions={sessions} drawPage={drawPage} loadElements={loadElements} onSave={download} onClose={() => setDatasetOpen(false)} /></Suspense>}
     {!error && !notice && lastUndo && <div className="ocr-notice" role="status"><span>{lastUndo.kind === 'delete' ? tr({ ja: '「{label}」を削除しました。', en: 'Deleted “{label}”.', 'zh-CN': '已删除“{label}”。' }, { label: blockLabel(lastUndo.block) }) : tr({ ja: 'P.{page}の{count}件を確定しました。', en: 'Confirmed {count} on page {page}.', 'zh-CN': '已确认第 {page} 页的 {count} 条。' }, { page: lastUndo.pageNumber, count: lastUndo.before.length })}</span><button className="ocr-notice-action" disabled={locked} onClick={undoLast}><Undo2 size={14} />{tr({ ja: '元に戻す', en: 'Undo', 'zh-CN': '撤销' })}</button><button aria-label={tr({ ja: '閉じる', en: 'Close', 'zh-CN': '关闭' })} onClick={() => setLastUndo(null)}><X size={15} /></button></div>}
     {(error || notice) && <div className={`ocr-notice${error ? ' is-error' : ''}`} role={error ? 'alert' : 'status'}><span>{error || notice}</span><button aria-label={tr({ ja: '閉じる', en: 'Close', 'zh-CN': '关闭' })} onClick={() => { setError(''); setNotice(''); }}><X size={15} /></button></div>}
   </div>;
