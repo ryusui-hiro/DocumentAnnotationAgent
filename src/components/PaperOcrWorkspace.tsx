@@ -15,6 +15,7 @@ import { languages, useI18n } from '../i18n';
 import type { AppSettings, ConvertedDocument, DocumentAnnotationRecord, NormalizedTextBox, ProviderId, TokenUsage } from '../types';
 import { cropAnnotationImage, loadExtractionImage, safeExtractionName } from '../extraction';
 import { escapeCsvCell } from '../csv';
+import { documentCapabilities } from '../documentCapabilities';
 import type { PageElements } from '../pageElements';
 import { shapeKinds, withBox, type AnnotationShape } from '../shapes';
 import { kindNames, needsReview, paperBlockColors, paperOcrMarkdown, type PaperBlock, type PaperBlockType, type PaperOcrDemo, type PaperPageResult } from '../paperOcrTypes';
@@ -31,6 +32,7 @@ import PageSurface, { type SurfaceTool } from './PageSurface';
 import './paper-ocr.css';
 
 const RecipeChecks = lazy(() => import('./RecipeChecks'));
+const SourceElements = lazy(() => import('./SourceElements'));
 
 const kinds: PaperBlockType[] = ['region', 'title', 'heading', 'text', 'figure', 'table', 'equation', 'caption'];
 const supportedFiles = /\.(pdf|docx|pptx|xlsx|png|jpe?g|webp|tiff?|mp4|m4v|webm|mov)$/iu;
@@ -397,7 +399,14 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
             }),
           });
           if (result.sourcePageNumber !== sourceNumber(source, target)) throw new Error('The result does not match the original page number.');
-          return scopeIntentResult(result, pageRunId);
+          const { flagUngrounded } = await import('../pageElements');
+          // A finished answer is kept even when the page can't be read again.
+          const found = await fetchPage(source.document.documentId, target, signal).then(readElements).catch(() => noElements);
+          return scopeIntentResult({ ...result, blocks: flagUngrounded(result.blocks, found, {
+            elsewhere: tr({ ja: '引用文はページの別の場所にあります。', en: 'The quoted text stands elsewhere on this page.', 'zh-CN': '引用文字位于本页其他位置。' }),
+            ambiguous: tr({ ja: '引用文がページ内に複数あり、この位置とは一致しません。', en: 'The quoted text appears several times, but not here.', 'zh-CN': '引用文字在本页出现多次，但不在此处。' }),
+            not_printed: tr({ ja: '引用文がページの文字と一致しません。', en: 'The quoted text does not match the text of the page.', 'zh-CN': '引用文字与页面文字不一致。' }),
+          }) }, pageRunId);
         },
         onComplete: (target, result) => {
           updateSession(source.document.documentId, (previous) => replacePage(previous, reconcileIntentPage(previous.pages.find((page) => page.pageNumber === target), result)));
@@ -567,6 +576,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
   };
   const activeShape = shapeKinds.find((kind) => kind === activeTool);
   const pageElements = elements.get(pageNumber) ?? noElements;
+  const capabilities = session ? documentCapabilities(session.document) : null;
   const runStatus = operation === 'ai' && runProgress ? (() => {
     const finished = runProgress.completedPages.length + runProgress.failedPages.length + runProgress.cancelledPages.length;
     const percent = runProgress.total ? Math.round((finished / runProgress.total) * 100) : 0;
@@ -633,6 +643,11 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
         <div className="ocr-doc-head">
           <h1 title={session.document.fileName}>{session.document.fileName}</h1>
           <p className="ocr-file-meta">{session.document.fileType.toUpperCase()} · {pageCountLabel(session.document.pageCount)}{session.paper.sourceUrl && <> · <a className="ocr-source" href={session.paper.sourceUrl} target="_blank" rel="noreferrer">{tr({ ja: '原文', en: 'Source', 'zh-CN': '原文' })}<ExternalLink size={11} /></a></>}</p>
+          {capabilities && <details className="ocr-capabilities"><summary>{tr({ ja: 'この表示について', en: 'About this view', 'zh-CN': '关于此显示' })}</summary><dl data-testid="document-capabilities">
+            <dt>{tr({ ja: '配置', en: 'Layout', 'zh-CN': '版式' })}</dt><dd>{{ original: tr({ ja: '元のまま', en: 'Original', 'zh-CN': '原样' }), reflowed: tr({ ja: '組み直し', en: 'Reflowed', 'zh-CN': '重新排版' }), picture: tr({ ja: '画像', en: 'Picture', 'zh-CN': '图片' }) }[capabilities.layout]}</dd>
+            <dt>{tr({ ja: '元の要素', en: 'Source', 'zh-CN': '源元素' })}</dt><dd>{capabilities.elements === 'none' || activePage && elements.has(pageNumber) && !pageElements.length ? tr({ ja: '位置のみ', en: 'Position only', 'zh-CN': '仅位置' }) : capabilities.elements === 'ids' ? tr({ ja: '文字とID', en: 'Text and IDs', 'zh-CN': '文字和 ID' }) : tr({ ja: '文字', en: 'Text', 'zh-CN': '文字' })}</dd>
+            <dt>{tr({ ja: '動き', en: 'Motion', 'zh-CN': '动态' })}</dt><dd>{tr({ ja: '静止', en: 'Still', 'zh-CN': '静止' })}</dd>
+          </dl></details>}
         </div>
         {fileList}
         <button className="ocr-button ocr-open-file" onClick={() => fileRef.current?.click()} disabled={locked}><Upload size={14} />{tr({ ja: '文書を開く', en: 'Open document', 'zh-CN': '打开文档' })}</button>
@@ -748,12 +763,13 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
               <button className="ocr-result-title" aria-expanded={open} onClick={() => setSelectedId(open ? null : block.id)}><span className="ocr-result-number">{index + 1}</span><b>{block.label || tr(kindNames[block.type])}</b>{block.provisional ? <span className="ocr-review-badge">{tr({ ja: '途中結果', en: 'Provisional', 'zh-CN': '临时结果' })}</span> : block.uncertain ? <span className="ocr-review-badge">{tr({ ja: '要確認', en: 'Review', 'zh-CN': '待审核' })}</span> : null}{block.source === 'manual' && <span className="ocr-result-origin">{tr({ ja: '手動', en: 'Manual', 'zh-CN': '手动' })}</span>}<ChevronDown size={14} /></button>
               {open ? <div className="ocr-result-detail">
                 {block.uncertaintyReason && <p className="ocr-review-reason"><CircleAlert size={13} />{block.uncertaintyReason}</p>}
+                {pageElements.length > 0 && <Suspense fallback={null}><SourceElements block={block} elements={pageElements} /></Suspense>}
                 <label>{tr({ ja: 'ラベル', en: 'Label', 'zh-CN': '标签' })}<input className="ocr-label-input" aria-label={tr({ ja: '注釈ラベル', en: 'Annotation label', 'zh-CN': '注释标签' })} value={block.label ?? tr(kindNames[block.type])} maxLength={120} disabled={locked} onChange={(event) => updateBlock(block.id, { label: event.target.value })} /></label>
                 <label>{tr({ ja: 'メモ', en: 'Note', 'zh-CN': '备注' })}<textarea className="ocr-note-input" aria-label={tr({ ja: '注釈メモ', en: 'Annotation note', 'zh-CN': '注释备注' })} value={block.note ?? ''} maxLength={5000} disabled={locked} onChange={(event) => updateBlock(block.id, { note: event.target.value })} /></label>
                 <label>{tr({ ja: '原文の抜粋', en: 'Source excerpt', 'zh-CN': '原文摘录' })}<textarea value={block.extractedText} maxLength={18000} disabled={locked} spellCheck={false} onChange={(event) => updateBlock(block.id, { extractedText: event.target.value })} /></label>
                 <label>{tr({ ja: '分類', en: 'Category', 'zh-CN': '分类' })}<select value={block.type} disabled={locked} onChange={(event) => updateBlock(block.id, { type: event.target.value as PaperBlockType, ...(event.target.value !== 'equation' ? { latex: null } : {}) })}>{kinds.map((kind) => <option value={kind} key={kind}>{tr(kindNames[kind])}</option>)}</select></label>
                 {(block.type === 'equation' || block.latex) && <label>LaTeX{block.latex && <FormulaPreview latex={block.latex} />}<textarea className="ocr-latex" value={block.latex ?? ''} maxLength={5000} disabled={locked} spellCheck={false} onChange={(event) => updateBlock(block.id, { latex: event.target.value })} /></label>}
-                <div className="ocr-result-actions">{pending && <button className="ocr-confirm" disabled={locked} onClick={() => confirmBlock(block)}><Check size={13} />{tr({ ja: '確定', en: 'Confirm', 'zh-CN': '确认' })}</button>}<button onClick={() => void copyText(block)}><Copy size={13} />{tr({ ja: 'コピー', en: 'Copy', 'zh-CN': '复制' })}</button><button disabled={locked || pending} onClick={() => void cropBlock(block)}><Download size={13} />PNG</button><button className="ocr-result-delete" disabled={locked} aria-label={tr({ ja: '注釈を削除', en: 'Delete annotation', 'zh-CN': '删除注释' })} title={tr({ ja: '注釈を削除', en: 'Delete annotation', 'zh-CN': '删除注释' })} onClick={() => deleteBlock(block.id)}><Trash2 size={13} /></button></div>
+                <div className="ocr-result-actions">{pending && <button className="ocr-confirm" disabled={locked} onClick={() => confirmBlock(block)}><Check size={13} />{tr({ ja: '確定', en: 'Confirm', 'zh-CN': '确认' })}</button>}{!pending && block.source !== 'manual' && !block.editedByHuman && <button className="ocr-confirm" disabled={locked} onClick={() => confirmBlock(block)}><Check size={13} />{tr({ ja: '確認済みにする', en: 'Mark reviewed', 'zh-CN': '标记为已审核' })}</button>}<button onClick={() => void copyText(block)}><Copy size={13} />{tr({ ja: 'コピー', en: 'Copy', 'zh-CN': '复制' })}</button><button disabled={locked || pending} onClick={() => void cropBlock(block)}><Download size={13} />PNG</button><button className="ocr-result-delete" disabled={locked} aria-label={tr({ ja: '注釈を削除', en: 'Delete annotation', 'zh-CN': '删除注释' })} title={tr({ ja: '注釈を削除', en: 'Delete annotation', 'zh-CN': '删除注释' })} onClick={() => deleteBlock(block.id)}><Trash2 size={13} /></button></div>
               </div> : <>
                 <button className="ocr-result-preview" onClick={() => selectBlock(block)}>{block.note || block.latex || block.extractedText || tr({ ja: '選択してラベルやメモを追加', en: 'Select to add a label or note', 'zh-CN': '选择后添加标签或备注' })}</button>
                 {pending && !block.provisional && <div className="ocr-result-quick">{block.uncertaintyReason && <p className="ocr-review-reason"><CircleAlert size={13} />{block.uncertaintyReason}</p>}<button className="ocr-confirm" disabled={locked} onClick={() => confirmBlock(block)}><Check size={13} />{tr({ ja: '確定', en: 'Confirm', 'zh-CN': '确认' })}</button><button className="ocr-result-delete" disabled={locked} onClick={() => deleteBlock(block.id)}><X size={13} />{tr({ ja: '削除', en: 'Remove', 'zh-CN': '删除' })}</button></div>}
