@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Fake MCP host</title>
+  <style>body{max-width:1100px;margin:24px auto;padding:0 16px;font:14px/1.5 system-ui,sans-serif}h1{font-size:18px}iframe{width:100%;height:450px;border:0}pre{padding:14px;background:#f4f4f1;white-space:pre-wrap}</style>
+</head>
+<body>
+  <h1>Chat</h1>
+  <label><input type="checkbox" id="ui" checked> This client can show MCP Apps</label>
+  <div id="result"></div>
+  <script type="module">
+    import { MCP_UI_EXTENSION, MCP_UI_MIME, clientShowsMcpApps } from '../../dist-annotator/astra-annotator.js';
+    import { SampleStore, sampleSession } from './host.js';
+
+    // A stand-in for both sides around the view: the MCP server's tool, and the client that shows its result.
+    const store = new SampleStore(sampleSession('pump-mcp'));
+    const callTool = (capabilities) => ({
+      content: [{ type: 'text', text: store.session.annotations.map((item) => `- ${item.label}: ${item.extractedText}${item.uncertain ? ' (needs review)' : ''}`).join('\n') }],
+      ...(clientShowsMcpApps(capabilities) ? { structuredContent: { session: store.session, saveTool: 'save_annotations' } } : {}),
+    });
+    const place = document.getElementById('result'); let stop = () => {};
+    const show = () => {
+      stop(); place.replaceChildren();
+      const capabilities = document.getElementById('ui').checked ? { extensions: { [MCP_UI_EXTENSION]: { mimeTypes: [MCP_UI_MIME] } } } : {};
+      const result = callTool(capabilities);
+      if (!result.structuredContent) { const text = document.createElement('pre'); text.textContent = result.content[0].text; place.append(text); return; }
+      const frame = document.createElement('iframe'); frame.src = './mcp-view.html'; frame.title = 'Annotation editor'; place.append(frame);
+      const listen = ({ source, data }) => {
+        if (source !== frame.contentWindow || data?.jsonrpc !== '2.0') return;
+        const send = (message) => source.postMessage({ jsonrpc: '2.0', ...message }, location.origin);
+        if (data.method === 'ui/initialize') send({ id: data.id, result: { protocolVersion: '2026-01-26', hostInfo: { name: 'fake-host', version: '1' }, hostCapabilities: { serverTools: {} }, hostContext: { locale: 'en' } } });
+        else if (data.method === 'ui/notifications/initialized') { send({ method: 'ui/notifications/tool-input', params: { arguments: {} } }); send({ method: 'ui/notifications/tool-result', params: result }); }
+        else if (data.method === 'tools/call' && data.params.name === 'save_annotations') send({ id: data.id, result: { content: [], structuredContent: store.save(data.params.arguments) } });
+        else if (data.id !== undefined && data.method) send({ id: data.id, error: { code: -32601, message: 'Method not found' } });
+      };
+      addEventListener('message', listen); stop = () => removeEventListener('message', listen);
+    };
+    document.getElementById('ui').onchange = show; show();
+  </script>
+</body>
+</html>

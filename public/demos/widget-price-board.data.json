@@ -1,0 +1,9 @@
+{
+  "items": [
+    { "name": "深蒸し茶 100g", "price": { "value": 1280, "unit": "円" }, "stock": "ok" },
+    { "name": "ほうじ茶ティーバッグ 20個入り", "price": { "value": 860, "unit": "円" }, "stock": "low" },
+    { "name": "抹茶ようかん", "price": { "value": null, "unit": "円" }, "stock": "out" }
+  ],
+  "sale": true,
+  "sold": 512
+}
