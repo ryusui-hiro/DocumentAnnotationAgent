@@ -1,5 +1,5 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from 'react';
-import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, CircleDot, Copy, FolderInput, Download, ExternalLink, Eye, FileText, Film, GitFork, Globe2, LoaderCircle, Maximize2, Merge, MessageSquareText, MoreHorizontal, MousePointer2, MoveHorizontal, MoveUpRight, Pencil, Pentagon, Redo2, Highlighter, Link2, PenLine, ScanLine, Search, Settings2, Shapes, Sparkles, Spline, Square, StopCircle, TextSelect, Trash2, Undo2, Upload, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type ReactNode } from 'react';
+import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, CircleDot, Copy, FolderInput, Download, ExternalLink, Eye, EyeOff, FileText, Film, GitFork, Globe2, LoaderCircle, Maximize2, Merge, MessageSquareText, MoreHorizontal, MousePointer2, MoveHorizontal, MoveUpRight, Pencil, Pentagon, Redo2, Highlighter, Link2, PenLine, ScanLine, Search, Settings2, Shapes, Sparkles, Spline, Square, StopCircle, TextSelect, Trash2, Undo2, Upload, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { createSvgPreviewUrl, revokeSvgPreviewUrl } from 'document-svg/preview-ui';
 import { apiFetch } from '../api';
 import { readResponseJson } from '../responseJson';
@@ -18,6 +18,7 @@ import { escapeCsvCell } from '../csv';
 import { documentCapabilities } from '../documentCapabilities';
 import type { PageElements } from '../pageElements';
 import { canRelate, linePoints, relationName, settleRelations } from '../relations';
+import { annotationLayers, hiddenBlocks, layerNames, layerOf, type Layer } from '../layers';
 import { shapeBox, shapeKinds, unionBox, withBox, type AnnotationShape } from '../shapes';
 import { kindNames, needsReview, paperBlockColors, paperOcrMarkdown, type PaperBlock, type PaperBlockType, type PaperOcrDemo, type PaperPageResult } from '../paperOcrTypes';
 import { consumeIntentStream, type IntentActivity } from '../intentStream';
@@ -29,7 +30,6 @@ import { applyAgentChanges, type AgentChange } from '../agentShare';
 import AgentShare, { AgentSync, type AgentShareState } from './AgentShare';
 import BulkEdit from './BulkEdit';
 import FormulaPreview from './FormulaPreview';
-import { EyeOff } from 'lucide-react';
 import VideoWorkspace, { type VideoSession } from './VideoWorkspace';
 import { createSampleClip, sampleVideo } from '../videoSample';
 import ActionMenu from './ActionMenu';
@@ -65,6 +65,8 @@ const shortcut = (key: string, shift = false) => /Mac|iP/u.test(navigator.platfo
 const blockLabel = (block: PaperBlock) => block.label?.trim() || (block.link ? 'relation' : block.type);
 
 /** The same document surface is used for uploads, manual annotation, intent runs, and the optional paper demo. */
+const layerIcons: Record<Layer, ReactNode> = { source: <TextSelect size={14} />, manual: <Pencil size={14} />, candidate: <Sparkles size={14} />, approved: <CircleCheck size={14} />, warning: <CircleAlert size={14} /> };
+
 export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, apiKey, onUsage }: WorkspaceProps) {
   const { language, setLanguage, tr } = useI18n();
   const model = requestModel(settings);
@@ -81,7 +83,8 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
   const [zoom, setZoom] = useState(1);
   const [fitMode, setFitModeState] = useState<'width' | 'page'>(() => { try { return localStorage.getItem('astra.pageFit') === 'page' ? 'page' : 'width'; } catch { return 'width'; } });
   const setFitMode = (mode: 'width' | 'page') => { setFitModeState(mode); setZoom(1); try { localStorage.setItem('astra.pageFit', mode); } catch { /* storage can be unavailable */ } };
-  const [showBoxes, setShowBoxes] = useState(true);
+  const [hiddenLayers, setHiddenLayers] = useState<ReadonlySet<Layer>>(new Set<Layer>(['source']));
+  const reveal = (...layers: Layer[]) => setHiddenLayers((hidden) => new Set([...hidden].filter((layer) => !layers.includes(layer))));
   const [activeTool, setActiveTool] = useState<ManualTool>('select');
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -135,6 +138,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
   const selectedBlocks = chosenIds.length ? pageResult?.blocks.filter((block) => chosenIds.includes(block.id)) ?? [] : [];
   const selectedIds = selectedBlocks.map((block) => block.id); const selectedId = chosenIds.length === 1 ? chosenIds[0]! : null; const selected = selectedBlocks.length === 1 ? selectedBlocks[0] : undefined;
   const duplicates = useMemo(() => findDuplicates(pageResult?.blocks ?? []), [pageResult?.blocks]); const duplicateIds = new Set(duplicates.flat());
+  const hiddenIds = hiddenBlocks(pageResult?.blocks ?? [], hiddenLayers, selectedIds);
   const visibleBlocks = pageResult?.blocks.filter((block) => filter === 'all' || block.type === filter) ?? [];
   const allBlocks = useMemo(() => session?.pages.flatMap((page) => page.blocks) ?? [], [session?.pages]);
   const confirmedCount = allBlocks.filter(confirmedWorkspaceBlock).length;
@@ -193,7 +197,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
     const outcome = applyPreview(target, layout, planned, (number) => freshPage(target, number));
     if (!outcome) { setError(tr({ ja: 'ページの表示が変わったため、適用しませんでした。もう一度手順を開いて確かめてください。', en: 'The page layout changed, so nothing was applied. Open the steps again to check them.', 'zh-CN': '页面布局已更改，因此未应用。请重新打开步骤进行检查。' })); return; }
     updateSession(documentId, (previous) => flagRelations({ ...previous, pages: (applyPreview(previous, layout, planned, (number) => freshPage(previous, number))?.pages ?? previous.pages).map((page) => page.status === 'unprocessed' ? { ...page, status: 'manual' as const } : page) }));
-    setChecksOpen(false); setFilter('all'); setShowBoxes(true);
+    setChecksOpen(false); setFilter('all'); reveal(...annotationLayers);
     setNotice(outcome.kept ? tr({ ja: '{added}件の注釈を付けました。人が直した{kept}件はそのままです。', en: 'Added {added} annotations. {kept} edited by a person were left as they are.', 'zh-CN': '已添加 {added} 条注释，保留了人工修改的 {kept} 条。' }, { added: outcome.added, kept: outcome.kept }) : tr({ ja: '{added}件の注釈を付けました。', en: 'Added {added} annotations.', 'zh-CN': '已添加 {added} 条注释。' }, { added: outcome.added }));
   };
   const proposeSteps = async (input: StepProposalInput, signal: AbortSignal) => {
@@ -297,7 +301,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
     setUndoNote('');
     const place = step.changes[0]!; const shown = direction === 'undo' ? place.before : place.after;
     if (place.pageNumber !== pageNumber) movePage(place.pageNumber);
-    setFilter('all'); setShowBoxes(true);
+    setFilter('all'); reveal(...annotationLayers);
     if (shown && step.changes.length === 1) focusBlock(shown.id); else setSelectedId(null);
   };
   const updateBlock = (id: string, patch: Partial<PaperBlock>, kind: EditKind = 'edit') => edit(kind, onPage((page) => ({ ...page, blocks: page.blocks.map((block) => block.id === id ? { ...(patch.bbox && !patch.shape ? withBox(block, patch.bbox) : block), ...patch, editedByHuman: true } : block) })));
@@ -347,7 +351,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
         unsure: tr({ ja: '文書の表示が変わり、元の位置を確かめられません。', en: 'The document looks different now, and the old place can’t be confirmed.', 'zh-CN': '文档显示已更改，无法确认原位置。' }),
       }, (number) => freshPage(target, number));
       if (!placed) throw new Error(tr({ ja: 'この文書の注釈ではありません。', en: 'These annotations belong to another document.', 'zh-CN': '这些注释属于其他文档。' }));
-      updateSession(target.document.documentId, () => placed.session); setFilter('all'); setShowBoxes(true);
+      updateSession(target.document.documentId, () => placed.session); setFilter('all'); reveal(...annotationLayers);
       setNotice([tr({ ja: '{count}件を読み込みました', en: 'Loaded {count}', 'zh-CN': '已载入 {count} 条' }, { count: placed.added }), placed.review ? tr({ ja: '位置の確認 {count}件', en: '{count} to check', 'zh-CN': '待检查位置 {count} 条' }, { count: placed.review }) : '', placed.kept ? tr({ ja: '今の注釈を優先 {count}件', en: '{count} kept as they are now', 'zh-CN': '保留现有 {count} 条' }, { count: placed.kept }) : '', placed.missing ? tr({ ja: '置けない注釈 {count}件', en: '{count} could not be placed', 'zh-CN': '无法放置 {count} 条' }, { count: placed.missing }) : ''].filter(Boolean).join(' · '));
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
     finally { setLoading(false); }
@@ -400,7 +404,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
     const source = session; const abort = new AbortController(); abortRef.current = abort; stopRef.current = false;
     const runId = crypto.randomUUID();
     const labelRules = structuredClone(preparedLabelRules.rules);
-    setBusy(true); setOperation('ai'); setError(''); setNotice(''); setActivities([]); setFilter('all'); setShowBoxes(true); setActiveTool('select'); setComposerPinned(false);
+    setBusy(true); setOperation('ai'); setError(''); setNotice(''); setActivities([]); setFilter('all'); reveal(...annotationLayers); setActiveTool('select'); setComposerPinned(false);
     updateSession(source.document.documentId, (previous) => ({ ...previous, provenance: { ...previous.provenance, lastInstruction: instruction, labelRules, lastRunStartedAt: new Date().toISOString() } }));
     const failPage = (target: number, detail: string) => updateSession(source.document.documentId, (previous) => {
       const page = previous.pages.find((item) => item.pageNumber === target) ?? freshPage(previous, target);
@@ -550,7 +554,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
   const openMatch = (match: { pageNumber: number; block: PaperBlock }) => {
     if (navigationLocked) return;
     if (match.pageNumber !== pageNumber) movePage(match.pageNumber);
-    setSearchQuery(''); setFilter('all'); setShowBoxes(true); setActiveTool('select'); focusBlock(match.block.id);
+    setSearchQuery(''); setFilter('all'); setActiveTool('select'); focusBlock(match.block.id);
   };
   const openRegion = (match: { pageNumber: number; bbox: NormalizedTextBox }) => { if (navigationLocked) return; movePage(match.pageNumber); setActiveTool('select'); setSpot({ pageNumber: match.pageNumber, bbox: match.bbox }); };
   const hasAiResults = allBlocks.some((block) => block.source === 'ai');
@@ -566,7 +570,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
     const position = pageResult?.blocks.findIndex((block) => block.id === selectedId) ?? -1;
     const next = reviewQueue.find((item) => item.pageNumber > pageNumber || (item.pageNumber === pageNumber && item.index > position)) ?? reviewQueue[0];
     if (next.pageNumber !== pageNumber) movePage(next.pageNumber);
-    setFilter('all'); setShowBoxes(true); focusBlock(next.id);
+    setFilter('all'); focusBlock(next.id);
   };
   const confirmBlock = (block: PaperBlock) => updateBlock(block.id, { uncertain: false, provisional: false, uncertaintyReason: '' });
   const chooseTool = (tool: ManualTool) => { setActiveTool(tool); setSpot(null); };
@@ -584,7 +588,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
     if (target?.closest('input, textarea, select, [contenteditable="true"], [role="menu"]') || document.querySelector('[role="dialog"]')) return;
     const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
     if (event.metaKey || event.ctrlKey) {
-      if (key === 'a' && visibleBlocks.length && activePage) { setChosenIds(visibleBlocks.map((block) => block.id)); event.preventDefault(); return; }
+      if (key === 'a' && visibleBlocks.length && activePage) { setChosenIds(visibleBlocks.filter((block) => !hiddenIds.has(block.id)).map((block) => block.id)); event.preventDefault(); return; }
       if (key !== 'z' && key !== 'y') return;
       travel(key === 'y' || event.shiftKey ? 'redo' : 'undo'); event.preventDefault(); return;
     }
@@ -730,7 +734,9 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
             <button disabled={pageNumber >= session.document.pageCount || navigationLocked} onClick={() => movePage(pageNumber + 1)} aria-label={tr({ ja: '次のページ', en: 'Next page', 'zh-CN': '下一页' })} title="→"><ChevronRight size={16} /></button>
           </div>
           <div className="ocr-view-controls">
-            <button className={showBoxes ? 'is-active' : ''} onClick={() => setShowBoxes(!showBoxes)} aria-pressed={showBoxes} aria-label={tr({ ja: '注釈を表示', en: 'Show annotations', 'zh-CN': '显示注释' })} title={tr({ ja: '注釈を表示', en: 'Show annotations', 'zh-CN': '显示注释' })}><Eye size={15} /></button>
+            <ActionMenu active={!annotationLayers.some((layer) => hiddenLayers.has(layer))} label={tr({ ja: '表示の切り替え', en: 'Show or hide', 'zh-CN': '显示或隐藏' })} icon={annotationLayers.every((layer) => hiddenLayers.has(layer)) ? <EyeOff size={15} /> : <Eye size={15} />}>
+              {(['source', ...annotationLayers] as const).map((layer) => { const on = !hiddenLayers.has(layer); const count = layer === 'source' ? pageElements.length : pageResult?.blocks.filter((block) => layerOf(block) === layer).length ?? 0; return <button key={layer} role="menuitemcheckbox" aria-checked={on} data-stay disabled={layer === 'source' && !count} onClick={() => setHiddenLayers(new Set(on ? [...hiddenLayers, layer] : [...hiddenLayers].filter((item) => item !== layer)))}><Check size={14} style={{ visibility: on ? 'visible' : 'hidden' }} />{layerIcons[layer]}{layerNames[layer][language]}<small>{count}</small></button>; })}
+            </ActionMenu>
             <i aria-hidden="true" />
             <button onClick={() => setZoom(Math.max(.6, zoom - .2))} aria-label={tr({ ja: '縮小', en: 'Zoom out', 'zh-CN': '缩小' })}><ZoomOut size={15} /></button>
             <span className="ocr-zoom-value">{Math.round(zoom * 100)}%</span>
@@ -751,8 +757,8 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
             </div>
             <a className="ocr-welcome-source" href={REPOSITORY_URL} target="_blank" rel="noreferrer"><GitFork size={13} /><span>github.com/ryusui-hiro/DocumentAnnotationAgent</span><ExternalLink size={11} /></a>
           </div> : activePage && previewUrls[pageNumber] ? <PageSurface key={`${session.document.documentId}:${pageNumber}`} image={previewUrls[pageNumber]!} alt={`${session.document.fileName} — ${tr({ ja: 'ページ', en: 'Page', 'zh-CN': '页面' })} ${sourcePage}`} width={activePage.width} height={activePage.height}
-            blocks={visibleBlocks} showBoxes={showBoxes} selectedId={selectedId} selectedIds={selectedIds} hoveredId={hoveredId} tool={activeTool} editable={!locked} zoom={zoom} fit={fitMode} language={language}
-            onSelect={selectBlock} onSelectMany={(ids, add) => { setChosenIds(add ? [...new Set([...selectedIds, ...ids])] : ids); setSpot(null); }} onHover={setHoveredId} onDrawStart={() => { setSelectedId(null); setShowBoxes(true); }} onCreate={createBlock} onRelate={relate} onMove={(id, bbox) => updateBlock(id, { bbox })} elements={pageElements} onPick={(chosen) => createBlock(unionBox(chosen.map((element) => element.boundingBox)), undefined, chosen.map((element) => element.text).join('\n'))} spot={spot?.pageNumber === pageNumber ? spot.bbox : null} /> : <div className="ocr-loading">{previewErrors[pageNumber] ? <><FileText size={25} /><span>{previewErrors[pageNumber]}</span></> : <><LoaderCircle className="spin" size={25} /><span>{tr({ ja: 'ページを準備しています', en: 'Preparing page', 'zh-CN': '正在准备页面' })}</span></>}</div>}
+            blocks={visibleBlocks} hiddenIds={hiddenIds} showElements={!hiddenLayers.has('source')} selectedId={selectedId} selectedIds={selectedIds} hoveredId={hoveredId} tool={activeTool} editable={!locked} zoom={zoom} fit={fitMode} language={language}
+            onSelect={selectBlock} onSelectMany={(ids, add) => { setChosenIds(add ? [...new Set([...selectedIds, ...ids])] : ids); setSpot(null); }} onHover={setHoveredId} onDrawStart={() => { setSelectedId(null); reveal('manual'); }} onCreate={createBlock} onRelate={relate} onMove={(id, bbox) => updateBlock(id, { bbox })} elements={pageElements} onPick={(chosen) => createBlock(unionBox(chosen.map((element) => element.boundingBox)), undefined, chosen.map((element) => element.text).join('\n'))} spot={spot?.pageNumber === pageNumber ? spot.bbox : null} /> : <div className="ocr-loading">{previewErrors[pageNumber] ? <><FileText size={25} /><span>{previewErrors[pageNumber]}</span></> : <><LoaderCircle className="spin" size={25} /><span>{tr({ ja: 'ページを準備しています', en: 'Preparing page', 'zh-CN': '正在准备页面' })}</span></>}</div>}
         </div>
       </main>}
       {session && <aside className="ocr-inspector" aria-label={tr({ ja: '指示と注釈', en: 'Instruction and annotations', 'zh-CN': '指令与注释' })}>

@@ -12,8 +12,9 @@
 .ocr-region.is-selected, .ocr-region.is-hovered, .ocr-region:hover { z-index: 3; border-width: 2px; background: color-mix(in srgb, var(--block-color) 14%, transparent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--block-color) 18%, transparent); }
 .ocr-region.is-uncertain { border-style: dashed; }
 .ocr-region > span em { font-style: normal; }
+.ocr-region > span svg { flex: 0 0 auto; }
 /* Labels stay as a number until the box is pointed at or selected, so tags don't cover the text of the box above. */
-.ocr-page:not(.has-labels) .ocr-region > span { padding-right: 1px; }
+.ocr-page:not(.has-labels) .ocr-region > span { padding-right: 3px; }
 .ocr-page:not(.has-labels) .ocr-region > span em { display: none; }
 .ocr-page:not(.has-labels) .ocr-region:is(.is-selected, .is-hovered, :hover, :focus-visible, .is-editing) > span { padding-right: 5px; }
 .ocr-page:not(.has-labels) .ocr-region:is(.is-selected, .is-hovered, :hover, :focus-visible, .is-editing) > span em { display: inline; }
@@ -48,6 +49,7 @@
 .ocr-shape-done { position: absolute; z-index: 9; min-height: 30px; margin: 10px; padding: 4px 12px; border: 0; border-radius: 15px; background: #1f1f1d; color: #fff; font-size: 12px; cursor: pointer; white-space: nowrap; }
 .ocr-element { position: absolute; z-index: 5; padding: 0; border: 1px solid #1f6f6666; border-radius: 2px; background: transparent; cursor: pointer; }
 .ocr-element:is(:hover, :focus-visible) { border-color: #1f6f66; background: #1f6f6622; outline: none; }
+.ocr-element-outline { position: absolute; border: 1px dotted #55554f; pointer-events: none; }
 .ocr-element.is-picked { border: 2px solid #1f6f66; background: #1f6f6640; }
 .ocr-choices { position: absolute; z-index: 10; display: grid; max-width: 260px; max-height: 230px; margin: 10px; padding: 5px; overflow: auto; border: 1px solid #dcdcd6; border-radius: 9px; background: #fff; box-shadow: 0 10px 30px #0003; cursor: default; }
 .ocr-choices button { min-height: 32px; padding: 4px 10px; overflow: hidden; border: 0; border-radius: 6px; background: transparent; color: #1f1f1d; font-size: 13px; text-align: left; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }

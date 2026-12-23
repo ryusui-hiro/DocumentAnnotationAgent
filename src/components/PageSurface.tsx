@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
+import { Check, CircleAlert, Pencil, Sparkles } from 'lucide-react';
 import { moveBox, resizeBox, type ResizeHandle } from '../annotationEditing';
 import { elementsAt, markText, type PageElements } from '../elementPicking';
+import { layerNames, layerOf, type AnnotationLayer } from '../layers';
 import { kindNames, needsReview, paperBlockColors, type PaperBlock } from '../paperOcrTypes';
 import { linePoints, relationName } from '../relations';
 import { canFinish, highlightBoxes, highlightShape, shapeBox, shapeKinds, simplifyPath, withBox, type AnnotationShape, type ShapeKind, type ShapePoint } from '../shapes';
@@ -9,6 +11,8 @@ import { moveInMenu } from './ActionMenu';
 import './page-surface.css';
 
 export type SurfaceTool = 'select' | 'rectangle' | 'note' | 'element' | 'relation' | ShapeKind;
+/** The state has a sign of its own, so it doesn't hang on the colour. */
+const layerIcons: Record<AnnotationLayer, ReactNode> = { manual: <Pencil size={9} />, candidate: <Sparkles size={9} />, approved: <Check size={10} strokeWidth={3} />, warning: <CircleAlert size={10} /> };
 const resizeHandles: ResizeHandle[] = ['nw', 'ne', 'sw', 'se'];
 const minimumDraw = 0.008;
 const clamp = (value: number) => Math.min(1, Math.max(0, value));
@@ -19,7 +23,7 @@ const editHint = { ja: 'ドラッグで移動、角でサイズ変更（Shift+�
 
 type SurfaceProps = {
   image: string; alt: string; width: number; height: number;
-  blocks: PaperBlock[]; showBoxes?: boolean; selectedId: string | null; /** Marked while several are selected; `selectedId` is null then. */ selectedIds?: readonly string[]; hoveredId?: string | null;
+  blocks: PaperBlock[]; /** Not drawn and not clickable; the numbers of the others stay. */ hiddenIds?: ReadonlySet<string>; /** Outlines the text of the page without making it clickable. */ showElements?: boolean; selectedId: string | null; /** Marked while several are selected; `selectedId` is null then. */ selectedIds?: readonly string[]; hoveredId?: string | null;
   tool: SurfaceTool; editable: boolean; zoom: number; fit: 'width' | 'page'; language: 'ja' | 'en' | 'zh-CN';
   onSelect: (block: PaperBlock, add?: boolean) => void;
   /** A frame was dragged around these. Without this, dragging on the empty page does nothing. */
@@ -42,7 +46,7 @@ type SurfaceProps = {
  * coordinates. It holds only the gesture in progress; whoever renders it owns the
  * annotations. The app and the embedded editor both use this component.
  */
-export default function PageSurface({ image, alt, width, height, blocks, showBoxes = true, selectedId, selectedIds = [], hoveredId = null, tool, editable, zoom, fit, language, onSelect, onSelectMany, onHover, onDrawStart, onCreate, onRelate, onMove, elements = [], onPick, spot = null }: SurfaceProps) {
+export default function PageSurface({ image, alt, width, height, blocks, hiddenIds, showElements = false, selectedId, selectedIds = [], hoveredId = null, tool, editable, zoom, fit, language, onSelect, onSelectMany, onHover, onDrawStart, onCreate, onRelate, onMove, elements = [], onPick, spot = null }: SurfaceProps) {
   const pageRef = useRef<HTMLDivElement>(null);
   const drawing = useRef<{ x: number; y: number; pointerId: number } | null>(null);
   const boxDrag = useRef<{ id: string; mode: 'move' | ResizeHandle; pointerId: number; x: number; y: number; bbox: NormalizedTextBox; moved: boolean } | null>(null);
@@ -53,7 +57,7 @@ export default function PageSurface({ image, alt, width, height, blocks, showBox
   const [picked, setPicked] = useState<readonly number[]>([]); const dragged = useRef(false);
   /** Things under one click. */
   const [choices, setChoices] = useState<{ at: ShapePoint; items: Array<{ key: string; name: string; text?: string; current: boolean; id?: string; choose: () => void }> } | null>(null);
-  const kind = shapeTool(tool);
+  const kind = shapeTool(tool); const shown = blocks.filter((block) => !hiddenIds?.has(block.id));
   const reset = () => { drawing.current = null; setDraft(null); setPoints([]); setPointer(null); setTrail([]); setRelateFrom(null); setPicked([]); setChoices(null); };
   useEffect(reset, [tool]);
   // Keep the selected box in view when it was chosen from the list, a search result or Next to review.
@@ -112,7 +116,7 @@ export default function PageSurface({ image, alt, width, height, blocks, showBox
     if (dragged.current) { dragged.current = false; return; }
     if (tool === 'relation') { if (!relateFrom) setRelateFrom(block.id); else { if (relateFrom !== block.id) onRelate?.(relateFrom, block.id); setRelateFrom(null); } return; }
     // A key press and a click on the number name one annotation already.
-    const point = pointOnPage(event); const hits = event.detail && tool === 'select' && !(event.target as Element).closest('span') ? blocks.filter((item) => hit(item, point)).sort((a, b) => a.bbox.width * a.bbox.height - b.bbox.width * b.bbox.height) : [];
+    const point = pointOnPage(event); const hits = event.detail && tool === 'select' && !(event.target as Element).closest('span') ? shown.filter((item) => hit(item, point)).sort((a, b) => a.bbox.width * a.bbox.height - b.bbox.width * b.bbox.height) : [];
     const chosen = hits.find((item) => item.id === selectedId) ?? hits[0] ?? block; onSelect(chosen, event.shiftKey);
     if (hits.length > 1 && !event.shiftKey) setChoices({ at: point, items: hits.map((item) => ({ key: item.id, id: item.id, current: item === chosen, name: `${blocks.indexOf(item) + 1} ${item.label || kindNames[item.type][language]}`, text: item.extractedText.slice(0, 30), choose: () => onSelect(item) })) });
   };
@@ -151,7 +155,7 @@ export default function PageSurface({ image, alt, width, height, blocks, showBox
       const rect = pageRef.current!.getBoundingClientRect(); const frame = bbox; const still = Math.hypot(bbox.width * rect.width, bbox.height * rect.height) < 4;
       const touched = (box: NormalizedTextBox) => box.x < frame.x + frame.width && box.x + box.width > frame.x && box.y < frame.y + frame.height && box.y + box.height > frame.y;
       if (tool === 'element') { if (still) clickElement({ x: start.x, y: start.y }, event.shiftKey); else setPicked([...new Set([...(event.shiftKey ? picked : []), ...elements.flatMap((element, index) => touched(element.boundingBox) ? [index] : [])])]); return; }
-      const ids = still || !showBoxes ? [] : blocks.filter((block) => touched(placeOf(block))).map((block) => block.id); if (!still || selectedIds.length > 1) onSelectMany?.(ids, event.shiftKey); return;
+      const ids = still ? [] : shown.filter((block) => touched(placeOf(block))).map((block) => block.id); if (!still || selectedIds.length > 1) onSelectMany?.(ids, event.shiftKey); return;
     }
     if (kind === 'freehand') { const path = simplifyPath([...trail, pointOnPage(event)]); const around = shapeBox(path); if (Math.max(around.width, around.height) > minimumDraw) onCreate(around, { kind, points: path }); return; }
     if (kind === 'highlight') {
@@ -210,21 +214,23 @@ export default function PageSurface({ image, alt, width, height, blocks, showBox
 
   return <div ref={pageRef} className={`ocr-page is-fit-${fit}${zoom >= 1.6 ? ' has-labels' : ''}${tool !== 'select' ? ' is-drawing' : ''}${tool === 'relation' ? ' is-relating' : ''}`} style={{ '--ratio': width / height, '--ocr-zoom': zoom } as CSSProperties} onPointerDown={beginDraw} onPointerMove={(event) => { if (points.length || relateFrom || kind === 'arrow' && drawing.current) setPointer(pointOnPage(event)); if (kind === 'freehand' && drawing.current) { const point = pointOnPage(event); setTrail((path) => [...path, point]); } const next = drawBounds(event); if (next) setDraft(next); }} onPointerUp={finishDraw} onPointerCancel={reset}>
     <img src={image} draggable={false} alt={alt} />
-    {showBoxes && blocks.map((block, index) => {
+    {showElements && tool !== 'element' && elements.map(({ boundingBox: box }, index) => <i key={index} className="ocr-element-outline" aria-hidden="true" style={{ left: `${box.x * 100}%`, top: `${box.y * 100}%`, width: `${box.width * 100}%`, height: `${box.height * 100}%` }} />)}
+    {shown.map((block) => {
+      const index = blocks.indexOf(block); const layer = layerOf(block);
       const editing = boxEdit?.id === block.id; const bbox = placeOf(block);
       const selected = block.id === selectedId || selectedIds.includes(block.id); const canEdit = block.id === selectedId && tool === 'select' && editable && !block.link;
       const name = block.label || (block.link ? relationName : kindNames[block.type])[language];
       return <button key={block.id} data-region-id={block.id} type="button" className={`ocr-region${block.link ? ' is-link' : block.shape ? ' has-shape' : ''}${block.id === relateFrom ? ' is-hovered' : ''}${selected ? ' is-selected' : ''}${block.id === hoveredId ? ' is-hovered' : ''}${needsReview(block) ? ' is-uncertain' : ''}${canEdit ? ' is-editable' : ''}${editing ? ' is-editing' : ''}`}
-        aria-label={`${name} ${index + 1}`} aria-pressed={selected} title={canEdit ? editHint[language] : undefined}
+        aria-label={`${name} ${index + 1}, ${layerNames[layer][language]}`} aria-pressed={selected} title={canEdit ? editHint[language] : undefined}
         style={{ left: `${bbox.x * 100}%`, top: `${bbox.y * 100}%`, width: `${bbox.width * 100}%`, height: `${bbox.height * 100}%`, '--block-color': paperBlockColors[block.type] } as CSSProperties}
         onClick={(event) => clickRegion(event, block)} onMouseEnter={() => onHover?.(block.id)} onMouseLeave={() => onHover?.(null)}
         onPointerDown={(event) => beginBoxEdit(event, block, 'move')} onPointerMove={moveBoxEdit} onPointerUp={finishBoxEdit} onPointerCancel={cancelBoxEdit}>
-        <span><b>{index + 1}</b><em>{name}</em></span>
+        <span><b>{index + 1}</b>{layerIcons[layer]}<em>{name}</em></span>
         {canEdit && resizeHandles.map((handle) => <i key={handle} className={`ocr-handle is-${handle}`} aria-hidden="true" onPointerDown={(event) => beginBoxEdit(event, block, handle)} />)}
       </button>;
     })}
-    {(pending.length > 0 || showBoxes && blocks.some((block) => block.shape)) && <svg className="ocr-shapes" viewBox={`0 0 ${width} ${height}`} aria-hidden="true">
-      {showBoxes && blocks.map((block) => { const mark = markOf(block); return mark && drawnShape(mark, block.id, `${block.id === selectedId || selectedIds.includes(block.id) || block.id === hoveredId ? 'is-selected' : ''}${needsReview(block) ? ' is-uncertain' : ''}${block.link ? ' is-relation' : ''}`, paperBlockColors[block.type]); })}
+    {(pending.length > 0 || shown.some((block) => block.shape)) && <svg className="ocr-shapes" viewBox={`0 0 ${width} ${height}`} aria-hidden="true">
+      {shown.map((block) => { const mark = markOf(block); return mark && drawnShape(mark, block.id, `${block.id === selectedId || selectedIds.includes(block.id) || block.id === hoveredId ? 'is-selected' : ''}${needsReview(block) ? ' is-uncertain' : ''}${block.link ? ' is-relation' : ''}`, paperBlockColors[block.type]); })}
       {pending.length > 0 && drawnShape({ kind: relating ? 'arrow' : pending.length < 3 && kind === 'polygon' ? 'polyline' : kind!, points: pending }, 'draft', 'is-draft')}
     </svg>}
     {kind && canFinish(kind, points) && <button type="button" className="ocr-shape-done" style={{ left: `${points.at(-1)!.x * 100}%`, top: `${points.at(-1)!.y * 100}%` }} onPointerDown={(event) => event.stopPropagation()} onClick={() => finishShape(points)}>{finishText[language]}</button>}

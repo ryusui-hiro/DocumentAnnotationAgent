@@ -42,6 +42,20 @@ The menu of the *Text* tool also offers the whole cell or shape when the source 
 
 While two or more annotations are selected, a small form gives them all one label or none, confirms, merges, relates (exactly two) or deletes them. Each of these is one undo step.
 
+### Layers
+
+The eye in the toolbar shows and hides what is drawn on the page, with the number of each:
+
+| Layer | Holds |
+|---|---|
+| Source text | Outlines of the texts the file holds. Off at first |
+| To review | Everything uncertain or not finished, whoever made it |
+| Manual | Drawn or picked by a person |
+| Approved | Made by AI or check steps, then confirmed or changed by a person |
+| AI candidates | The rest: made by AI or check steps and seen by nobody |
+
+Each annotation is on exactly one layer, and its tag has the layer's sign beside the number: exclamation mark, pencil, tick or sparkle. Screen readers hear the layer after the name, and boxes to review have a dashed edge. Hiding affects the page only: the list, the counts and all exports stay the same. A selected annotation is always drawn, and a relation is hidden with either of its ends. The choice is not saved.
+
 ### Duplicates
 
 Two annotations are called duplicates when their boxes share at least 60% of their joint area, and neither their excerpts nor their labels disagree. Drawn shapes, relations and two decisions of a person are never called so. They carry a mark in the list, and *More actions → Merge duplicates* joins those of the page. Nothing is merged without being asked.

@@ -106,5 +106,4 @@ Not measured: how the same model does with a picture alone, with text, with coor
 
 - Text boxes of a PDF are estimated from font size, so an element's box can end a few points before or after its last letter.
 - The PDF export draws shapes as their surrounding box, leaves relations out, and says so. JSON, JSON Lines and W3C keep the shape.
-- No layers.
 - The default workspace needs a width of 740 px and scrolls sideways on a phone.

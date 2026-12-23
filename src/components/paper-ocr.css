@@ -114,11 +114,12 @@
 .ocr-manual-toolbar button.is-active, .ocr-manual-toolbar button[aria-pressed="true"] { border-color: #cfe1dc; background: var(--ocr-accent-soft); color: var(--ocr-accent); font-weight: 600; }
 .ocr-menu { position: relative; }
 .ocr-menu-shade { position: fixed; z-index: 19; inset: 0; }
-.ocr-menu [role='menu'] { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; display: grid; min-width: 150px; padding: 5px; border: 1px solid var(--ocr-line); border-radius: 9px; background: var(--ocr-surface); box-shadow: 0 10px 30px #0002; }
+.ocr-menu [role='menu'] { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; display: grid; width: max-content; min-width: 150px; padding: 5px; border: 1px solid var(--ocr-line); border-radius: 9px; background: var(--ocr-surface); box-shadow: 0 10px 30px #0002; }
 .ocr-menu.is-end [role='menu'] { right: 0; left: auto; }
 .ocr-shell .ocr-menu [role='menu'] button { display: flex; min-height: 32px; align-items: center; justify-content: flex-start; gap: 8px; padding: 4px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--ocr-text); font-size: 13px; font-weight: 400; white-space: nowrap; }
 .ocr-shell .ocr-menu [role='menu'] button:is(:hover, :focus-visible):not(:disabled) { background: #f0f0ed; }
 .ocr-shell .ocr-menu [role='menu'] button[aria-checked='true'] { color: var(--ocr-accent); font-weight: 600; }
+.ocr-menu [role='menu'] button svg { flex: 0 0 auto; }
 .ocr-menu [role='menu'] button :is(small, b) { margin-left: auto; padding-left: 14px; color: var(--ocr-muted); font-size: 12px; font-weight: 400; }
 .ocr-results-heading .ocr-menu { align-self: center; }
 .ocr-results-heading .ocr-menu > button { display: grid; width: 32px; height: 32px; place-items: center; border: 0; border-radius: 6px; background: transparent; color: var(--ocr-muted); }
