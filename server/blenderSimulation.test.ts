@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { BlenderSimulation, findBlender, simulationLimits } from './blenderSimulation';
+import { buildScene, exampleEvaluation, generateVariants, specOf } from '../src/evaluation/evaluation';
 import { comparePlacements, simulateTabletop, type TabletopInput, type TabletopSample } from '../src/runs/tabletop';
 
 const blender = await findBlender();
@@ -98,6 +99,22 @@ test('the Bullet physics decides where things end up, and repeats itself', { ski
     assert.equal(heavy.placements[0]!.result, 'done');
     context.diagnostic(`Blender ${blender!.version}: placed ${plain.placements[0]!.distance} mm off; blocked at x = ${blocked.placements[0]!.actual!.x} mm; half over a block: ${JSON.stringify(edge.placements[0])}`);
   } finally { simulation.close(); }
+});
+
+test('the evaluation example keeps the contract in Blender: same ids, ordered events, one result for every variant', { skip }, async () => {
+  const simulation = new BlenderSimulation(async () => blender); const box = (x: number, y: number, width: number, height: number) => ({ x, y, width, height });
+  const boxes = { slot: box(345, 125, 50, 50), bin: box(40, 60, 60, 52), 'post-top': box(215, 30, 20, 84), 'post-bottom': box(215, 186, 20, 84), 'cup-a': box(50, 130, 40, 40), 'cup-b': box(50, 200, 40, 40) };
+  const document = generateVariants(exampleEvaluation('scene', ''), new Set()); const results: Record<string, string> = {};
+  try {
+    for (const variant of document.variants) {
+      const { scene: input, problems } = buildScene(specOf(document, variant), boxes, box(0, 0, 480, 300));
+      if (!input) { results[variant.id] = problems[0]!.code; await assert.rejects(simulation.start(variant.id, blender!.version, { ...scene(), objects: [object('a', 0), object('b', 10)] }), { status: 422 }); continue; }
+      await simulation.start(variant.id, blender!.version, input); const events = await finish(simulation, variant.id);
+      assert.ok(events.every((event, index) => event.runId === variant.id && event.seq === index)); assert.ok(samplesOf(events).every(({ data }) => data.objects.map(({ id }) => id).join() === 'cup-a,cup-b'));
+      results[variant.id] = comparePlacements(input, samplesOf(events))[0]!.result;
+    }
+  } finally { simulation.close(); }
+  assert.deepEqual(Object.values(results), ['done', 'done', 'dropped', 'dropped', 'done', 'done', 'done', 'dropped', 'off-target', 'off-target', 'off-target', 'dropped', 'missed', 'missed', 'missed', 'missed', 'overlap', 'overlap', 'overlap', 'overlap']);
 });
 
 test('the API answers only this computer and reaches the simulator', async () => {

@@ -101,6 +101,8 @@ Open `?view=performance` to compare the time, output error and predicted cycles 
 
 Open it with `?view=storyboard` to turn a finished drawing and a work instruction into work cards and try them, on a fake or with the physics of a locally installed Blender. See [docs/storyboard.md](docs/storyboard.md).
 
+Open it with `?view=evaluation` to vary conditions on a drawing, run up to a chosen number of them and compare two results side by side. See [docs/evaluation.md](docs/evaluation.md).
+
 ## Asset studio
 
 Open the app with `?view=assets` to take figures, text and images out of SVGs and documents, arrange them on a canvas and export SVG, PNG or PDF in several sizes. See [docs/asset-studio.md](docs/asset-studio.md). A small browser extension can send it one SVG from a web page: [docs/svg-extension.md](docs/svg-extension.md).

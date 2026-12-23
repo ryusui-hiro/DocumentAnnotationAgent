@@ -1,0 +1,22 @@
+.evl-tally { display: flex; flex-wrap: wrap; gap: 6px; }
+.wst-shell .evl-tally button { padding: 4px 10px 4px 6px; font-variant-numeric: tabular-nums; }
+.evl-tally button[aria-pressed='true'] { border-color: #1f1f1d; }
+.evl-other { display: flex; flex-wrap: wrap; gap: 4px 8px; margin: 10px 0; }
+.evl-other dt { color: #63635d; }
+.evl-other dd { margin: 0 16px 0 0; }
+.evl-list tr.is-selected td { background: #f1f6f5; }
+.wst-shell .evl-list button { min-height: 28px; padding: 3px 8px; }
+.tt-block .evl-list input { width: auto; min-height: 0; }
+.wst-shell .evl-list .evl-link { padding: 3px 0; border: 0; background: none; text-decoration: underline; }
+.evl-time { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; }
+.evl-time input { flex: 1; }
+.evl-time output { min-width: 52px; font-variant-numeric: tabular-nums; }
+.tt-block .is-different td { background: #fdf9ee; }
+.evl-events { display: flex; flex-wrap: wrap; gap: 4px; }
+.wst-shell .tt-block td button { min-height: 28px; padding: 3px 8px; text-align: left; }
+.evl-range { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 8px; grid-column: 1 / -1; }
+.evl-range > label:first-child { display: flex; align-items: center; gap: 6px; grid-column: 1 / -1; }
+.evl-range > label:first-child input { width: auto; min-height: 0; }
+.tt-panel.evl-base .run-stage { max-width: 640px; margin: 0 auto; }
+.evl-list :is(td, th) { vertical-align: middle; white-space: nowrap; }
+.evl-time input { accent-color: #1f6f66; }
