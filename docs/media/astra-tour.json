@@ -1,0 +1,56 @@
+{
+  "source": "Screenshots of the published GitHub Pages app (ryusui-hiro.github.io/DocumentAnnotationAgent) after PR #124, using its saved paper demo and video sample. No model call was made.",
+  "capturedAt": "2026-12-22",
+  "width": 1440,
+  "height": 896,
+  "fps": 30,
+  "crossFadeSeconds": 0.5,
+  "mp4Bytes": 3496538,
+  "gifBytes": 4808549,
+  "scenes": [
+    {
+      "caption": "Astra Annotator: annotate documents with AI, on your terms",
+      "sha256": "8935998d62a04660c5a2acbb59e8a6780cbf54194d26d8ab10a5808281b192c8"
+    },
+    {
+      "caption": "Open a PDF, Office file or image. The page fills the screen.",
+      "sha256": "ec3d1c8e4552d9fea4c1183ddc581c65a00cf2c5b7ebc81176ad0104ef87c81e"
+    },
+    {
+      "caption": "Uncertain findings wait for you to review, fix or confirm",
+      "sha256": "32e3fdbf1b22ad2bf435c07a282c12cba26660be1a59702512d1872cb48289fd"
+    },
+    {
+      "caption": "Search every annotation on every page",
+      "sha256": "2a8bd223033fc406aebd795aed5d2cbeb9b7124e849775f0bf93800981b8b521"
+    },
+    {
+      "caption": "Figures, captions and passages, each in its own box",
+      "sha256": "d8b1fa7fce382436f1886842b2fc7554db9fcea8bafac24642d6affee3840d2d"
+    },
+    {
+      "caption": "Tables and equations come out as text you can reuse",
+      "sha256": "2787f10ca193a4af42cecfe6d15f0f6d7f06446a43b74bfdf89a2140609af12f"
+    },
+    {
+      "caption": "Use your own labels and save them as a recipe",
+      "sha256": "df7135ec2a27cdd0abdfcd5b384f12f300261e4602c61cb66c508652fef011b8"
+    },
+    {
+      "caption": "Export an annotated PDF, PNG regions, Markdown, JSON or CSV",
+      "sha256": "aca5bb62915866151ced3abf4f4d759e7108973784097d0bfe02bd434bf703b7"
+    },
+    {
+      "caption": "English, Japanese and Simplified Chinese",
+      "sha256": "bceed7db6282336ad9a6ee5a2f423c38337528a9f4785f403ab640ec6d0bcb84"
+    },
+    {
+      "caption": "Video too: tracked skeletons and motion over time",
+      "sha256": "50e033ff35b07d82ba2ed42e7a8538879c45c2f8eb83f8c13c8b4391acd7dee5"
+    },
+    {
+      "caption": "Free in your browser: ryusui-hiro.github.io/DocumentAnnotationAgent",
+      "sha256": "8935998d62a04660c5a2acbb59e8a6780cbf54194d26d8ab10a5808281b192c8"
+    }
+  ]
+}

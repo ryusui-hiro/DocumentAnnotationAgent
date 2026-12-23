@@ -17,6 +17,8 @@ import { paperBlockColors, paperOcrMarkdown, type PaperBlock, type PaperBlockTyp
 import { consumeIntentStream, type IntentActivity } from '../intentStream';
 import { confirmedWorkspaceBlock, markIntentPageIncomplete, reconcileIntentPage, scopeIntentResult } from '../documentWorkspaceState';
 import { confirmBlocks, moveBox, resizeBox, restoreBlock, revertBlocks, searchAnnotations, type ResizeHandle } from '../annotationEditing';
+import { applyAgentChanges, type AgentChange } from '../agentShare';
+import AgentShare, { AgentSync, type AgentShareState } from './AgentShare';
 import FormulaPreview from './FormulaPreview';
 import { EyeOff } from 'lucide-react';
 import VideoWorkspace, { type VideoSession } from './VideoWorkspace';
@@ -95,6 +97,9 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
   const [searchQuery, setSearchQuery] = useState('');
   const [boxEdit, setBoxEdit] = useState<{ id: string; bbox: NormalizedTextBox } | null>(null);
   const [lastUndo, setLastUndo] = useState<UndoAction | null>(null);
+  /** Documents shared with an MCP client, by document id. Nothing is shared until the person turns it on. */
+  const [agentShares, setAgentShares] = useState<Record<string, AgentShareState>>({});
+  const [agentShareError, setAgentShareError] = useState('');
   const searchRef = useRef<HTMLInputElement>(null);
   const boxDragRef = useRef<{ id: string; mode: 'move' | ResizeHandle; pointerId: number; x: number; y: number; bbox: NormalizedTextBox; moved: boolean } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -143,6 +148,18 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
   useEffect(() => { if (!lastUndo) return; const timer = setTimeout(() => setLastUndo(null), 8000); return () => clearTimeout(timer); }, [lastUndo]);
 
   const updateSession = (id: string, update: (value: PaperOcrDemo) => PaperOcrDemo) => setSessions((previous) => previous.map((item) => item.document.documentId === id ? update(item) : item));
+  const applyFromAgent = (id: string, changes: AgentChange[]) => updateSession(id, (previous) => applyAgentChanges(previous, changes, tr({ ja: 'エージェントが確認を求めています。', en: 'The agent asked for a review.', 'zh-CN': '代理请求审核。' })));
+  const toggleAgentShare = (id: string, shared: boolean, reason = '') => {
+    setAgentShareError(reason);
+    setAgentShares((previous) => {
+      const { [id]: _removed, ...rest } = previous;
+      return shared ? { ...rest, [id]: { mcpUrl: '', error: '' } } : rest;
+    });
+  };
+  const updateAgentShare = (id: string, state: AgentShareState) => setAgentShares((previous) => {
+    const current = previous[id];
+    return !current || (current.mcpUrl === state.mcpUrl && current.error === state.error) ? previous : { ...previous, [id]: state };
+  });
   const openSession = (value: PaperOcrDemo) => {
     setSessions((previous) => [...previous.filter((item) => item.document.documentId !== value.document.documentId), value]);
     setActiveVideoId(null); setActiveId(value.document.documentId); setPageNumber(1); setSelectedId(null); setFilter('all'); setZoom(1); setDraft(null); setActiveTool('select'); setActivities([]); setRunProgress(null); setNotice(''); setComposerPinned(false); setSearchQuery(''); setBoxEdit(null); boxDragRef.current = null;
@@ -186,6 +203,13 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
     return () => { abort.abort(); urls.forEach(revokeSvgPreviewUrl); };
   }, [session?.document.documentId, settings.apiServerUrl]);
 
+  // Keep the selected box in view when it was chosen from the list, a search result or Next to review.
+  const pageReady = Boolean(previewUrls[pageNumber]);
+  useEffect(() => {
+    if (!selectedId || !pageReady) return;
+    const frame = requestAnimationFrame(() => pageRef.current?.querySelector(`[data-region-id="${CSS.escape(selectedId)}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' }));
+    return () => cancelAnimationFrame(frame);
+  }, [selectedId, pageNumber, pageReady]);
   const movePage = (value: number) => { if (!session) return; setPageNumber(Math.max(1, Math.min(session.document.pageCount, value))); setSelectedId(null); setDraft(null); setZoom(1); };
   const selectBlock = (block: PaperBlock) => {
     setSelectedId(block.id);
@@ -576,6 +600,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
         </div>}
       </div>
     </header>
+    {sessions.filter((item) => agentShares[item.document.documentId]).map((item) => <AgentSync key={item.document.documentId} session={item} apiServerUrl={settings.apiServerUrl} onChanges={applyFromAgent} onState={updateAgentShare} onEnded={(id, reason) => toggleAgentShare(id, false, reason)} />)}
     <input ref={fileRef} className="visually-hidden" data-testid="document-file-input" type="file" multiple accept={acceptFiles} onChange={(event) => void openFiles(Array.from(event.target.files ?? []))} />
     <div className={`ocr-workspace${session || activeVideo ? '' : ' is-empty'}`}>
       {activeVideo && <VideoWorkspace session={activeVideo} settings={settings} apiKey={apiKey} headerSlot={headerSlot} sidebarList={fileList} onUpdate={updateVideo} onOpenFile={() => fileRef.current?.click()} onOpenSettings={onOpenSettings} onUsage={onUsage} onBusyChange={setVideoBusy}
@@ -587,6 +612,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
         </div>
         {fileList}
         <button className="ocr-button ocr-open-file" onClick={() => fileRef.current?.click()} disabled={locked}><Upload size={14} />{tr({ ja: '文書を開く', en: 'Open document', 'zh-CN': '打开文档' })}</button>
+        {!usesBrowserRuntime(settings.apiServerUrl) && <AgentShare key={session.document.documentId} state={agentShares[session.document.documentId]} error={agentShareError} onToggle={(shared) => toggleAgentShare(session.document.documentId, shared)} />}
         <div className="ocr-page-list">{session.document.pages.map((page) => {
           const result = session.pages.find((item) => item.pageNumber === page.pageNumber);
           const pending = result?.blocks.filter(needsReview).length ?? 0;
@@ -638,7 +664,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
             {showBoxes && visibleBlocks.map((block, index) => {
               const bbox = boxEdit?.id === block.id ? boxEdit.bbox : block.bbox;
               const editable = block.id === selectedId && activeTool === 'select' && !locked;
-              return <button key={block.id} className={`ocr-region${block.id === selectedId ? ' is-selected' : ''}${block.id === hoveredId ? ' is-hovered' : ''}${needsReview(block) ? ' is-uncertain' : ''}${editable ? ' is-editable' : ''}${boxEdit?.id === block.id ? ' is-editing' : ''}`} aria-label={`${block.label || tr(kindNames[block.type])} ${index + 1}`} title={editable ? tr({ ja: 'ドラッグで移動、角でサイズ変更（Shift+矢印で微調整）', en: 'Drag to move, drag a corner to resize (Shift+arrows to nudge)', 'zh-CN': '拖动以移动，拖动角以调整大小（Shift+方向键微调）' }) : undefined} style={{ left: `${bbox.x * 100}%`, top: `${bbox.y * 100}%`, width: `${bbox.width * 100}%`, height: `${bbox.height * 100}%`, '--block-color': paperBlockColors[block.type] } as CSSProperties} onClick={() => selectBlock(block)} onMouseEnter={() => setHoveredId(block.id)} onMouseLeave={() => setHoveredId(null)} onPointerDown={(event) => beginBoxEdit(event, block, 'move')} onPointerMove={moveBoxEdit} onPointerUp={finishBoxEdit} onPointerCancel={cancelBoxEdit}><span><b>{index + 1}</b><em>{block.label || tr(kindNames[block.type])}</em></span>{editable && resizeHandles.map((handle) => <i key={handle} className={`ocr-handle is-${handle}`} aria-hidden="true" onPointerDown={(event) => beginBoxEdit(event, block, handle)} />)}</button>;
+              return <button key={block.id} data-region-id={block.id} className={`ocr-region${block.id === selectedId ? ' is-selected' : ''}${block.id === hoveredId ? ' is-hovered' : ''}${needsReview(block) ? ' is-uncertain' : ''}${editable ? ' is-editable' : ''}${boxEdit?.id === block.id ? ' is-editing' : ''}`} aria-label={`${block.label || tr(kindNames[block.type])} ${index + 1}`} title={editable ? tr({ ja: 'ドラッグで移動、角でサイズ変更（Shift+矢印で微調整）', en: 'Drag to move, drag a corner to resize (Shift+arrows to nudge)', 'zh-CN': '拖动以移动，拖动角以调整大小（Shift+方向键微调）' }) : undefined} style={{ left: `${bbox.x * 100}%`, top: `${bbox.y * 100}%`, width: `${bbox.width * 100}%`, height: `${bbox.height * 100}%`, '--block-color': paperBlockColors[block.type] } as CSSProperties} onClick={() => selectBlock(block)} onMouseEnter={() => setHoveredId(block.id)} onMouseLeave={() => setHoveredId(null)} onPointerDown={(event) => beginBoxEdit(event, block, 'move')} onPointerMove={moveBoxEdit} onPointerUp={finishBoxEdit} onPointerCancel={cancelBoxEdit}><span><b>{index + 1}</b><em>{block.label || tr(kindNames[block.type])}</em></span>{editable && resizeHandles.map((handle) => <i key={handle} className={`ocr-handle is-${handle}`} aria-hidden="true" onPointerDown={(event) => beginBoxEdit(event, block, handle)} />)}</button>;
             })}
             {draft && <div className="ocr-draft-region" style={{ left: `${draft.x * 100}%`, top: `${draft.y * 100}%`, width: `${draft.width * 100}%`, height: `${draft.height * 100}%` }} />}
           </div> : <div className="ocr-loading">{previewErrors[pageNumber] ? <><FileText size={25} /><span>{previewErrors[pageNumber]}</span></> : <><LoaderCircle className="spin" size={25} /><span>{tr({ ja: 'ページを準備しています', en: 'Preparing page', 'zh-CN': '正在准备页面' })}</span></>}</div>}
