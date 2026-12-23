@@ -78,7 +78,7 @@ test('the document API converts DOCX and PPTX uploads and returns annotation-bea
   try {
     await waitForApi(apiUrl, api);
     for (const [fileName, mimeType, source, target] of [
-      ['review.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', await createDocxFixture(), { kind: 'page', page: 1, boundingBox: { x: 0.1, y: 0.2, width: 0.75, height: 0.08 } }],
+      ['契約書 レビュー.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', await createDocxFixture(), { kind: 'page', page: 1, boundingBox: { x: 0.1, y: 0.2, width: 0.75, height: 0.08 } }],
       ['roadmap.pptx', 'application/vnd.openxmlformats-officedocument.presentationml.presentation', await createPptxFixture(), { kind: 'slide', slide: 1, boundingBox: { x: 0.1, y: 0.2, width: 0.7, height: 0.25 } }],
     ]) {
       const sourceCopy = Buffer.from(source);

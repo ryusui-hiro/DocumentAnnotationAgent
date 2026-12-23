@@ -1,6 +1,7 @@
 node_modules/
 dist/
 dist-pages/
+dist-embed/
 src-tauri/resources/desktop-runtime/*
 !src-tauri/resources/desktop-runtime/.keep
 .cache/desktop-runtime/

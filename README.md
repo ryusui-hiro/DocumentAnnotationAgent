@@ -10,6 +10,12 @@ Tell Astra what matters in a document. Watch annotations arrive, refine them by 
 
 *Actual English recording, annotation phase only, 4× playback. Three pages were processed concurrently by GPT-6 Astra through the local Codex App Server. The app retained a human note and respected seven exact label names. This is recorded model output, not simulated animation. The source is the [OpenAI DALL·E paper](https://proceedings.mlr.press/v139/ramesh21a.html), selected pages 1, 2 and 5, under CC BY 4.0.*
 
+## A 30-second tour
+
+[![A 30-second tour of Astra Annotator: open a paper, review uncertain findings, search, set labels, export](docs/media/astra-tour.gif)](docs/media/astra-tour.mp4)
+
+*Screens captured from the published app using its saved paper demo and video sample; no model was called. Select the animation to open the [full-resolution MP4](docs/media/astra-tour.mp4).*
+
 ## Use the hosted app
 
 1. Open **[Astra Annotator](https://ryusui-hiro.github.io/DocumentAnnotationAgent/)**.
@@ -23,15 +29,18 @@ The website is a static GitHub Pages app. Files are processed in your browser; p
 
 ## What you can do
 
-- Import multiple documents into one uncluttered workspace.
+- Import multiple documents into one uncluttered workspace. Pages fill the width of the screen, or fit the whole page with one click.
 - Draw a region or add a note yourself; edit labels, excerpts and LaTeX.
 - Give natural-language instructions without choosing a task mode first.
 - Watch validated regions arrive before the final model response. Incomplete results remain unconfirmed.
 - Keep manually created or edited annotations when you rerun AI.
-- Generate labels dynamically, or enforce your own exact label names and definitions.
+- Step through uncertain findings with **Next to review**, then confirm, fix or remove them.
+- Search every annotation on every page and jump straight to the box.
+- Generate labels dynamically, or enforce your own exact label names and definitions, and save them with the instruction as a reusable recipe file.
 - Extract PNG regions, text, tables and mathematical expressions.
 - Export annotated PDFs, JSON, CSV, Markdown and ZIP collections.
 - Switch between English (default), Japanese and Simplified Chinese without changing source text.
+- Let Codex CLI or Claude Code open, annotate and export documents through the built-in MCP server.
 
 ## Browser and local capabilities
 
@@ -72,6 +81,10 @@ codex mcp add astra-annotator -- npm --prefix /path/to/DocumentAnnotationAgent r
 
 See [docs/agent-integration.md](docs/agent-integration.md) for the tools, which folders it can use and its limits.
 
+## Data-driven SVG widgets
+
+Open the app with `?view=widgets` to tie parts of an SVG to JSON values and save the result as a small embeddable widget for price boards, scoreboards or status displays. See [docs/widgets.md](docs/widgets.md).
+
 ## Verification and limitations
 
 The recorded three-page run returned **60 AI annotations plus one preserved manual note** in about **124 seconds**. Every AI label matched the seven supplied names. Two model findings remained uncertain. This demonstrates the workflow, not a benchmark of OCR accuracy: small lettering, mathematical glyphs and complex tables still need review.
@@ -95,6 +108,14 @@ Default tests use fixtures and make no paid model calls. Live scripts require an
 - [Third-party notices](THIRD_PARTY_NOTICES.md)
 
 ## Screenshots
+
+All screenshots are from the published app.
+
+| Review | Search |
+| --- | --- |
+| ![Reviewing an uncertain figure annotation](docs/media/screen-review.jpg) | ![Searching annotations across pages](docs/media/screen-search.jpg) |
+| **Labels and recipes** | **Video** |
+| ![Defining a label and saving it as a recipe](docs/media/screen-labels.jpg) | ![The video sample with a tracked skeleton](docs/media/screen-video.jpg) |
 
 ![Live concurrent annotations](docs/product-hunt/assets/launch-gallery-01-live-1600x1200.png)
 

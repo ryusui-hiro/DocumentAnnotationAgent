@@ -7,11 +7,11 @@ export function scopeIntentResult(result: PaperPageResult, runId: string): Paper
   return { ...result, blocks: result.blocks.map((block) => ({ ...block, id: `${runId}:${block.id}` })) };
 }
 
-/** A successful final model response replaces provisional/old AI output, while human work remains authoritative. */
+/** A successful final model response replaces provisional/old AI output, while human work and annotations added by check steps or a connected agent are kept. */
 export function reconcileIntentPage(previous: PaperPageResult | undefined, result: PaperPageResult): PaperPageResult {
-  const humanBlocks = (previous?.blocks ?? []).filter((block) => block.source === 'manual' || block.source === 'recipe' || block.editedByHuman);
-  const humanIds = new Set(humanBlocks.map((block) => block.id));
-  return { ...result, status: 'complete', blocks: [...humanBlocks, ...result.blocks.filter((block) => !humanIds.has(block.id)).map((block) => ({ ...block, source: 'ai' as const, provisional: false }))] };
+  const keptBlocks = (previous?.blocks ?? []).filter((block) => block.source === 'manual' || block.source === 'recipe' || block.editedByHuman || block.agent);
+  const keptIds = new Set(keptBlocks.map((block) => block.id));
+  return { ...result, status: 'complete', blocks: [...keptBlocks, ...result.blocks.filter((block) => !keptIds.has(block.id)).map((block) => ({ ...block, source: 'ai' as const, provisional: false }))] };
 }
 
 export function markIntentPageIncomplete(page: PaperPageResult, error: string): PaperPageResult {
