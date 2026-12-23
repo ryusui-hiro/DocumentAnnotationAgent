@@ -93,7 +93,7 @@ export default function RecipeChecks({ session, opened, file, instruction, label
   })) : [];
   const unresolved = run?.results.filter((result) => !['pass', 'fail', 'found', 'skipped'].includes(result.status)).length ?? 0;
 
-  const annotations = session.pages.flatMap((page) => page.blocks.filter((block) => !block.provisional && !block.uncertain && block.source !== 'recipe').map((block) => ({ block, pageNumber: page.pageNumber })));
+  const annotations = session.pages.flatMap((page) => page.blocks.filter((block) => !block.provisional && !block.uncertain && !block.link && block.source !== 'recipe').map((block) => ({ block, pageNumber: page.pageNumber })));
   const addFromAnnotations = () => {
     if (!pages) return;
     const taken = new Set(checks.steps.map(stepKey));

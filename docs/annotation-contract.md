@@ -9,10 +9,11 @@ One record describes every annotation, whether a person drew it, a model or a ru
 | Part | Holds |
 |---|---|
 | `target` | Document ID, file name, SHA-256 of the file, page ID and number, page size in points, `layoutHash` of this rendering, and the selectors |
-| `target.selectors` | Alternatives for one place, the most exact first: `PolygonSelector`, `PolylineSelector` or `PointSelector` when a shape was drawn, `RectSelector` (always), `ElementSelector` (the converter's element ID, and the cell or shape in the original when known), `TextQuoteSelector` |
-| `body` | Label, comment, category, LaTeX |
+| `target.selectors` | Alternatives for one place, the most exact first: `PolygonSelector`, `PolylineSelector`, `PointSelector` or `MultiRegionSelector` when a [shape](annotating.md#shapes) was drawn, `RectSelector` (always), `ElementSelector` (the converter's element ID, and the cell or shape in the original when known), `TextQuoteSelector` |
+| `body` | `kind` (`label`, `comment` or `relation`), the IDs a relation joins, label, comment, category, LaTeX |
 | `origin` | `manual`, `ai`, `rule` or `imported`, with the route, provider and model, or the recipe and its revision. `agent` marks an answer sent through MCP, `demo` a recorded one |
-| `review` | `proposed`, `needs_review`, `accepted` or `corrected`. `human` is true only when a person drew, changed or confirmed it |
+| `review` | `proposed`, `needs_review`, `accepted` or `corrected`. `human` is true only when a person drew, changed or confirmed it. `history` lists the states before |
+| `revision`, `created`, `modified`, `revisions` | The number of states so far, their times, and what each change replaced. See [history](annotating.md#undo-redo-and-history) |
 
 Coordinates in a record are page points from the top-left corner. Inside the app they run from 0 to 1.
 
@@ -36,8 +37,9 @@ document-svg closed issue #120 and publishes an annotation schema 1.0. It came a
 | Origin | `manual`, `ai`, `imported`, `rule` | The same, with `agent` and `demo` as extra fields |
 | Review | `proposed`, `needs_review`, `accepted`, `corrected`, `rejected` | The same. Rejected annotations are not loaded |
 | Rendering | `renditionId` | `target.page.layoutHash`. The two are calculated differently and are not compared |
+| Revision | A number per annotation | The same, counted from the `revisions` in the file. A higher number from another tool that lists no revisions starts again at 1 |
 | Only there | `taxonomy`, `confidence`, `evidence`, `runId`, `promptVersion`, quote `prefix` and `suffix`, `conflictsWith`, time and layer selectors | Dropped on opening |
-| Only here | | `origin.route`, file name, page number and size, category, LaTeX, `review.human`, `review.reason`, `review.partial` |
+| Only here | | `origin.route`, `body.relation`, shape names (`kind`), file name, page number and size, category, LaTeX, `review.human`, `review.reason`, `review.partial`, `revisions` |
 
 `src/annotationContract.fixture.json` is `report-v1` from that project's own anchor fixtures (synthetic; MIT or Apache-2.0). A test opens it, writes it and opens the result again.
 
@@ -65,7 +67,7 @@ Coordinates outside the page, answers for another page, repeated IDs and streams
 
 ## Opening saved annotations
 
-The folder button next to *Annotations* reads a `.json` or `.jsonl` file onto the open document; dropping the file on the page does the same. It accepts this record, a document-svg sidecar, the app's JSON export from before the record existed, and the JSON export of the advanced workspace (page annotations only, not cell ranges).
+*More actions → Load annotations*, next to *Annotations*, reads a `.json` or `.jsonl` file onto the open document; dropping the file on the page does the same. It accepts this record, a document-svg sidecar, the app's JSON export from before the record existed, and the JSON export of the advanced workspace (page annotations only, not cell ranges).
 
 | The open document | What happens |
 |---|---|
@@ -103,6 +105,5 @@ Not measured: how the same model does with a picture alone, with text, with coor
 ## Limits
 
 - Text boxes of a PDF are estimated from font size, so an element's box can end a few points before or after its last letter.
-- The PDF export draws points, arrows, lines and polygons as their surrounding box and says so. JSON, JSON Lines and W3C keep the shape.
-- No freehand lines, links between annotations, layers, selecting several at once, or history beyond undoing the last deletion or confirmation.
+- The PDF export draws shapes as their surrounding box, leaves relations out, and says so. JSON, JSON Lines and W3C keep the shape.
 - The default workspace needs a width of 740 px and scrolls sideways on a phone.
