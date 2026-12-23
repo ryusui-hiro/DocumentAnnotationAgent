@@ -1,0 +1,111 @@
+{
+ "kind": "astra-listing",
+ "version": 1,
+ "name": "fw-1.1 stripped",
+ "buildId": "fixture-11d95b03",
+ "madeUp": true,
+ "functions": [],
+ "instructions": [
+  {
+   "pc": "0x08001a00",
+   "bytes": "b5 10",
+   "text": "push {r4, lr}"
+  },
+  {
+   "pc": "0x08001a02",
+   "bytes": "f0 00 f8 3e",
+   "text": "bl 0x08001a70"
+  },
+  {
+   "pc": "0x08001a06",
+   "bytes": "60 20",
+   "text": "str r0, [r4]"
+  },
+  {
+   "pc": "0x08001a08",
+   "bytes": "bd 10",
+   "text": "pop {r4, pc}"
+  },
+  {
+   "pc": "0x08001a40",
+   "bytes": "b5 10",
+   "text": "push {r4, lr}"
+  },
+  {
+   "pc": "0x08001a42",
+   "bytes": "f0 00 f8 1e",
+   "text": "bl 0x08001a70"
+  },
+  {
+   "pc": "0x08001a46",
+   "bytes": "28 00",
+   "text": "cmp r0, #0"
+  },
+  {
+   "pc": "0x08001a48",
+   "bytes": "d0 02",
+   "text": "beq 0x08001aa0"
+  },
+  {
+   "pc": "0x08001a4a",
+   "bytes": "60 60",
+   "text": "str r0, [r4, #4]"
+  },
+  {
+   "pc": "0x08001a4c",
+   "bytes": "bd 10",
+   "text": "pop {r4, pc}"
+  },
+  {
+   "pc": "0x08001a70",
+   "bytes": "48 02",
+   "text": "ldr r0, [pc, #8]"
+  },
+  {
+   "pc": "0x08001a72",
+   "bytes": "68 00",
+   "text": "ldr r0, [r0]"
+  },
+  {
+   "pc": "0x08001a74",
+   "bytes": "47 70",
+   "text": "bx lr"
+  },
+  {
+   "pc": "0x08001aa0",
+   "bytes": "34 01",
+   "text": "adds r4, #1"
+  },
+  {
+   "pc": "0x08001aa2",
+   "bytes": "2c 03",
+   "text": "cmp r4, #3"
+  },
+  {
+   "pc": "0x08001aa4",
+   "bytes": "d2 1c",
+   "text": "bcs 0x08001ae0"
+  },
+  {
+   "pc": "0x08001ae0",
+   "bytes": "b6 72",
+   "text": "cpsid i"
+  },
+  {
+   "pc": "0x08001ae2",
+   "bytes": "20 00",
+   "text": "movs r0, #0"
+  },
+  {
+   "pc": "0x08001ae4",
+   "bytes": "60 08",
+   "text": "str r0, [r1]"
+  },
+  {
+   "pc": "0x08001ae6",
+   "bytes": "e7 fe",
+   "text": "b ."
+  }
+ ],
+ "sources": {}
+}

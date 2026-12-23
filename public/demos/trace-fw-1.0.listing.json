@@ -1,0 +1,181 @@
+{
+ "kind": "astra-listing",
+ "version": 1,
+ "name": "fw-1.0",
+ "buildId": "fixture-10a4c7e2",
+ "madeUp": true,
+ "functions": [
+  {
+   "name": "travel_step",
+   "from": "0x08001a00",
+   "to": "0x08001a0a"
+  },
+  {
+   "name": "draw_step",
+   "from": "0x08001a40",
+   "to": "0x08001a4e"
+  },
+  {
+   "name": "sensor_read",
+   "from": "0x08001a80",
+   "to": "0x08001a86"
+  },
+  {
+   "name": "sensor_wait",
+   "from": "0x08001ac0",
+   "to": "0x08001ac6"
+  },
+  {
+   "name": "fault_stop",
+   "from": "0x08001b00",
+   "to": "0x08001b08"
+  }
+ ],
+ "instructions": [
+  {
+   "pc": "0x08001a00",
+   "bytes": "b5 10",
+   "text": "push {r4, lr}",
+   "source": "motion.c:4"
+  },
+  {
+   "pc": "0x08001a02",
+   "bytes": "f0 00 f8 3e",
+   "text": "bl sensor_read",
+   "source": "motion.c:5"
+  },
+  {
+   "pc": "0x08001a06",
+   "bytes": "60 20",
+   "text": "str r0, [r4]"
+  },
+  {
+   "pc": "0x08001a08",
+   "bytes": "bd 10",
+   "text": "pop {r4, pc}",
+   "source": "motion.c:6"
+  },
+  {
+   "pc": "0x08001a40",
+   "bytes": "b5 10",
+   "text": "push {r4, lr}",
+   "source": "motion.c:9"
+  },
+  {
+   "pc": "0x08001a42",
+   "bytes": "f0 00 f8 1e",
+   "text": "bl sensor_read",
+   "source": "motion.c:10"
+  },
+  {
+   "pc": "0x08001a46",
+   "bytes": "28 00",
+   "text": "cmp r0, #0",
+   "source": "motion.c:11"
+  },
+  {
+   "pc": "0x08001a48",
+   "bytes": "d0 02",
+   "text": "beq sensor_wait",
+   "source": "motion.c:11"
+  },
+  {
+   "pc": "0x08001a4a",
+   "bytes": "60 60",
+   "text": "str r0, [r4, #4]"
+  },
+  {
+   "pc": "0x08001a4c",
+   "bytes": "bd 10",
+   "text": "pop {r4, pc}",
+   "source": "motion.c:12"
+  },
+  {
+   "pc": "0x08001a80",
+   "bytes": "48 02",
+   "text": "ldr r0, [pc, #8]",
+   "source": "sensor.c:2"
+  },
+  {
+   "pc": "0x08001a82",
+   "bytes": "68 00",
+   "text": "ldr r0, [r0]",
+   "source": "sensor.c:2"
+  },
+  {
+   "pc": "0x08001a84",
+   "bytes": "47 70",
+   "text": "bx lr",
+   "source": "sensor.c:3"
+  },
+  {
+   "pc": "0x08001ac0",
+   "bytes": "34 01",
+   "text": "adds r4, #1",
+   "source": "sensor.c:7"
+  },
+  {
+   "pc": "0x08001ac2",
+   "bytes": "2c 03",
+   "text": "cmp r4, #3",
+   "source": "sensor.c:8"
+  },
+  {
+   "pc": "0x08001ac4",
+   "bytes": "d2 1c",
+   "text": "bcs fault_stop",
+   "source": "sensor.c:8"
+  },
+  {
+   "pc": "0x08001b00",
+   "bytes": "b6 72",
+   "text": "cpsid i",
+   "source": "fault.c:3"
+  },
+  {
+   "pc": "0x08001b02",
+   "bytes": "20 00",
+   "text": "movs r0, #0",
+   "source": "fault.c:4"
+  },
+  {
+   "pc": "0x08001b04",
+   "bytes": "60 08",
+   "text": "str r0, [r1]",
+   "source": "fault.c:4"
+  },
+  {
+   "pc": "0x08001b06",
+   "bytes": "e7 fe",
+   "text": "b .",
+   "source": "fault.c:5"
+  }
+ ],
+ "sources": {
+  "motion.c": [
+   "#include \"motion.h\"",
+   "",
+   "void travel_step(void) {",
+   "  enter();",
+   "  last = sensor_read();",
+   "}",
+   "",
+   "void draw_step(void) {",
+   "  enter();",
+   "  int mm = sensor_read();",
+   "  if (!mm) return sensor_wait();",
+   "  step_to(mm); }"
+  ],
+  "sensor.c": [
+   "int sensor_read(void) {",
+   "  return *DISTANCE;",
+   "}",
+   "",
+   "static int misses;",
+   "void sensor_wait(void) {",
+   "  misses += 1;",
+   "  if (misses >= 3) fault_stop();",
+   "}"
+  ]
+ }
+}
