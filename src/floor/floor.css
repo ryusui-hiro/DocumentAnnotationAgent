@@ -1,0 +1,31 @@
+.wst-preview.flr-main { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.flr-main > * { flex: none; }
+.flr-tools, .flr-layouts { display: flex; flex-wrap: wrap; gap: 6px; }
+.flr-tools { width: 100%; max-width: 900px; align-items: center; }
+.flr-tools span { flex: 1; }
+.flr-tools i, .flr-areas i, .flr-result thead i { display: inline-block; width: 10px; height: 10px; flex: none; border-radius: 2px; }
+.flr-result thead i { margin-right: 6px; }
+.wst-shell :is(.flr-tools, .flr-layouts) button[aria-pressed='true'] { border-color: #1f6f66; background: #e7f1ee; color: #1f6f66; }
+.wst-preview > div.flr-view { overflow: auto; max-height: 68vh; cursor: default; }
+.flr-view .run-stage { max-width: none; }
+.flr-view:not([data-tool='none']) .run-stage { cursor: crosshair; }
+.flr-result { width: 100%; max-width: 900px; border-collapse: collapse; background: #fff; }
+.flr-result :is(th, td) { padding: 6px 10px; border-top: 1px solid #eeede8; overflow-wrap: anywhere; text-align: left; }
+.flr-result tr > th:first-child { width: 110px; color: #63635d; font-weight: 400; }
+.flr-result .is-different td { background: #fdf9ee; }
+.flr-result .run-badge { margin-right: 6px; }
+.wst-shell .flr-fields { padding: 0; }
+.wst-shell .flr-points li { display: flex; align-items: center; gap: 8px; }
+.wst-shell .flr-points { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.flr-points label { display: flex; flex: 1; min-width: 0; align-items: center; gap: 4px; }
+.wst-shell :is(.flr-points, .flr-areas) :is(input, select) { width: 100%; min-width: 0; box-sizing: border-box; min-height: 32px; padding: 4px 6px; border: 1px solid #d6d5cf; border-radius: 6px; background: #fff; }
+.wst-shell .flr-areas li { display: grid; grid-template-columns: auto minmax(0, 1fr) 92px auto; align-items: center; gap: 6px; padding: 2px 6px; }
+.wst-shell :is(.flr-points, .flr-areas) button { padding: 6px 8px; }
+.flr-problem { color: #8a5a12; }
+.flr-places { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; font-variant-numeric: tabular-nums; }
+.flr-places dt { color: #63635d; }
+.flr-places dd { margin: 0; }
+.wst-shell .flr-runs li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; padding: 6px 10px; }
+.flr-runs :is(label, span) { display: flex; align-items: center; gap: 6px; }
+.wst-preview > div.flr-tools { background: none; cursor: default; }
+.flr-tools input[type='range'] { width: 110px; }

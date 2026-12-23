@@ -5,6 +5,7 @@ import './styles.css';
 
 const views: Record<string, React.LazyExoticComponent<React.ComponentType>> = {
   widgets: React.lazy(() => import('./widgets/WidgetStudio')),
+  floor: React.lazy(() => import('./floor/FloorPlanner')),
   scenarios: React.lazy(() => import('./scenarios/ScenarioLab')),
 };
 const View = views[new URLSearchParams(window.location.search).get('view') ?? ''];
