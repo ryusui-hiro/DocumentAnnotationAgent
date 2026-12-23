@@ -43,6 +43,15 @@ export const paperBlockColors: Record<PaperBlockType, string> = {
   region: '#248d81', title: '#d85d48', heading: '#825b39', text: '#557fbd', figure: '#8868b5', table: '#248d81', equation: '#bf811f', caption: '#74826d',
 };
 
+export const kindNames: Record<PaperBlockType, Record<'ja' | 'en' | 'zh-CN', string>> = {
+  region: { ja: '領域', en: 'Region', 'zh-CN': '区域' }, title: { ja: 'タイトル', en: 'Title', 'zh-CN': '标题' },
+  heading: { ja: '見出し', en: 'Heading', 'zh-CN': '小标题' }, text: { ja: '本文', en: 'Text', 'zh-CN': '正文' },
+  figure: { ja: '図', en: 'Figure', 'zh-CN': '插图' }, table: { ja: '表', en: 'Table', 'zh-CN': '表格' },
+  equation: { ja: '数式', en: 'Equation', 'zh-CN': '公式' }, caption: { ja: 'キャプション', en: 'Caption', 'zh-CN': '图注' },
+};
+
+export const needsReview = (block: Pick<PaperBlock, 'uncertain' | 'provisional'>) => Boolean(block.uncertain || block.provisional);
+
 /** Keep source transcription exact; classification labels are stable language-independent keys. */
 export function paperOcrMarkdown(demo: PaperOcrDemo) {
   const fence = (text: string, language = '') => {

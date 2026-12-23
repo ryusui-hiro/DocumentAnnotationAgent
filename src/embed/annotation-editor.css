@@ -1,0 +1,31 @@
+.astra-editor { --astra-line: #dcdbd5; --astra-accent: #1f6f66; --astra-warn: #8a5a12; container-type: inline-size; display: grid; box-sizing: border-box; height: 100%; min-height: 320px; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) 280px; overflow: hidden; border: 1px solid var(--astra-line); border-radius: 10px; background: #fff; color: #2f2f2c; font: 13px/1.5 system-ui, sans-serif; }
+.astra-editor *, .astra-editor *::before { box-sizing: border-box; }
+.astra-editor :is(button, input, textarea) { font: inherit; color: inherit; }
+.astra-editor button { cursor: pointer; }
+.astra-editor button:disabled { cursor: not-allowed; opacity: .45; }
+.astra-editor :is(button, input, textarea):focus-visible { outline: 2px solid var(--astra-accent); outline-offset: 2px; }
+.astra-editor-bar { display: flex; grid-column: 1 / -1; align-items: center; gap: 4px; padding: 8px; border-bottom: 1px solid var(--astra-line); }
+.astra-editor-bar button { display: inline-grid; min-width: 32px; height: 32px; place-items: center; border: 0; border-radius: 6px; background: transparent; }
+.astra-editor-bar button[aria-pressed="true"] { background: #e7f1ee; color: var(--astra-accent); }
+.astra-editor-bar button.is-primary { display: inline-flex; align-items: center; gap: 7px; padding: 0 14px; background: #1f1f1d; color: #fff; }
+.astra-editor-bar button.is-primary b { font-weight: 600; opacity: .75; }
+.astra-editor-status { display: inline-flex; min-width: 0; flex: 1; align-items: center; gap: 6px; padding: 0 8px; color: #a8432f; }
+.astra-editor-page { overflow: auto; padding: 24px 20px; background: #ecebe7; container-type: size; }
+.astra-editor-list { overflow: auto; padding: 8px; border-left: 1px solid var(--astra-line); }
+.astra-editor-list article { margin-bottom: 6px; padding: 6px 8px; border: 1px solid transparent; border-left: 3px solid; border-radius: 4px; }
+.astra-editor-list article.is-open { background: #f7f7f4; }
+.astra-editor-list article.needs-review { background: #fdf8ec; }
+.astra-editor-title { display: flex; width: 100%; align-items: baseline; gap: 8px; padding: 2px 0; border: 0; background: transparent; text-align: left; }
+.astra-editor-title span { min-width: 0; flex: 1; overflow-wrap: anywhere; font-weight: 600; }
+.astra-editor-title em { flex-shrink: 0; color: var(--astra-warn); font-style: normal; }
+.astra-editor-list p, .astra-editor-list blockquote { margin: 4px 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.astra-editor-list blockquote { padding-left: 8px; border-left: 2px solid var(--astra-line); color: #63635d; }
+.astra-editor-list label { display: grid; gap: 2px; margin: 6px 0; color: #63635d; }
+.astra-editor-list :is(input, textarea) { width: 100%; padding: 5px 7px; border: 1px solid var(--astra-line); border-radius: 6px; background: #fff; color: #1f1f1d; resize: vertical; }
+.astra-editor-actions, .astra-editor-conflict { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.astra-editor-conflict p { width: 100%; margin: 0; color: #a8432f; }
+.astra-editor-actions button, .astra-editor-conflict button { display: inline-flex; min-height: 28px; align-items: center; gap: 5px; padding: 2px 9px; border: 1px solid var(--astra-line); border-radius: 6px; background: #fff; }
+@media (max-width: 640px) {
+  .astra-editor { grid-template: auto minmax(220px, 1.4fr) minmax(120px, 1fr) / minmax(0, 1fr); }
+  .astra-editor-list { border-top: 1px solid var(--astra-line); border-left: 0; }
+}

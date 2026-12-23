@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width">
+  <title>Annotation editor in another app</title>
+  <link rel="stylesheet" href="../../dist-annotator/astra-annotator.css">
+  <style>body{max-width:1100px;margin:24px auto;padding:0 16px;font:14px/1.5 system-ui,sans-serif}.editor{height:440px;margin:8px 0 28px}header{display:flex;gap:8px;align-items:center}h1{font-size:18px}h2{margin:0 auto 0 0;font-size:15px}</style>
+</head>
+<body>
+  <h1>Document records</h1>
+  <header><h2>Pump A</h2><button id="suggest">Suggestion arrives</button><button id="other">Someone else edits “Inlet”</button><button id="relayout">Reopen with another layout</button></header>
+  <div class="editor" id="a"></div>
+  <header><h2>Pump B, review only</h2><button id="close">Close</button></header>
+  <div class="editor" id="b"></div>
+  <script type="module">
+    import { mergeSuggestions, mountAnnotationEditor } from '../../dist-annotator/astra-annotator.js';
+    import { SampleStore, sampleSession } from './host.js';
+
+    const open = (id, options) => {
+      const store = new SampleStore(sampleSession(`pump-${id}`, options));
+      const editor = mountAnnotationEditor(document.getElementById(id), { session: store.session, language: 'en', onSave: async (request) => store.save(request) });
+      return { store, editor, push(session) { store.set(session); editor.update({ session }); } };
+    };
+    let a = open('a'); const b = open('b', { capabilities: { review: true } });
+    window.hosts = { get a() { return a; }, b };
+
+    document.getElementById('suggest').onclick = () => a.push(mergeSuggestions(a.store.session, [
+      { id: 'inlet', type: 'text', bbox: { x: 0, y: 0, width: .1, height: .1 }, label: 'Wrong', note: '' },
+      { id: 'inspector', type: 'text', bbox: { x: .42, y: .58, width: .16, height: .06 }, label: 'Inspector', note: '', extractedText: 'M. Sato' },
+    ], a.store.session.page.layoutHash));
+    document.getElementById('other').onclick = () => { const s = a.store.session; a.push({ ...s, revision: s.revision + 1, annotations: s.annotations.map((item) => item.id === 'inlet' ? { ...item, note: 'Checked by the night shift' } : item) }); };
+    document.getElementById('relayout').onclick = () => { const saved = a.store.session.annotations; a.editor.destroy(); a = open('a', { shift: 60 }); a.push({ ...a.store.session, annotations: saved }); };
+    document.getElementById('close').onclick = () => b.editor.destroy();
+  </script>
+</body>
+</html>
