@@ -5,6 +5,7 @@ import './styles.css';
 
 const views: Record<string, React.LazyExoticComponent<React.ComponentType>> = {
   assets: React.lazy(() => import('./assets/AssetStudio')),
+  'partial-edit': React.lazy(() => import('./assets/PatchStudio')),
   widgets: React.lazy(() => import('./widgets/WidgetStudio')),
   floor: React.lazy(() => import('./floor/FloorPlanner')),
   sketch: React.lazy(() => import('./sketch/RobotSketchStudio')),
