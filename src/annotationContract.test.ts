@@ -5,9 +5,11 @@ import test from 'node:test';
 import { convertDocumentBuffer } from '../server/documentConversion';
 import { humanReviewed, parseAnnotationFile, placeAnnotations, toRecord, toWebAnnotation } from './annotationContract';
 import { recordEdit } from './editHistory';
-import { elementName, flagUngrounded, groundBlock, readPageElements, type PageElements } from './pageElements';
+import { elementName, flagUngrounded, groundBlock, markText, readPageElements, type PageElements } from './pageElements';
 import type { PaperBlock, PaperOcrDemo, PaperPageResult } from './paperOcrTypes';
-import { parseShape, shapeBox, withBox } from './shapes';
+import { reconcileIntentPage } from './documentWorkspaceState';
+import { canRelate, settleRelations } from './relations';
+import { parseShape, shapeBox, simplifyPath, withBox } from './shapes';
 
 const block = (id: string, patch: Partial<PaperBlock> = {}): PaperBlock => ({ id, type: 'region', bbox: { x: 0.1, y: 0.2, width: 0.3, height: 0.1 }, extractedText: '', latex: null, uncertain: false, uncertaintyReason: '', source: 'ai', ...patch });
 const fresh = (pageNumber: number): PaperPageResult => ({ pageNumber, sourcePageNumber: pageNumber, blocks: [], warnings: [], model: '', provider: '', generatedAt: '', status: 'unprocessed' });
@@ -22,19 +24,21 @@ const every: PaperBlock[] = [
   block('manual', { source: 'manual', editedByHuman: true, label: 'Pump', note: 'check', bbox: { x: 1 / 3, y: 1 / 7, width: 2 / 3, height: 0.11 } }),
   block('auto', { label: 'Auto', extractedText: '12 °C' }), block('doubt', { uncertain: true, uncertaintyReason: 'blurred' }), block('fixed', { editedByHuman: true, latex: 'x^2', type: 'equation' }),
   block('rule', { source: 'recipe', recipe: { id: 'r', revision: 3 } }), block('agent', { agent: true }), block('open', { provisional: true }),
+  block('pen', { source: 'manual', editedByHuman: true, shape: { kind: 'freehand', points: [{ x: 0.1, y: 0.2 }, { x: 0.4, y: 0.25 }, { x: 0.2, y: 0.3 }] } }), block('marked', { source: 'manual', editedByHuman: true, extractedText: 'two lines', shape: { kind: 'highlight', points: [{ x: 0.1, y: 0.2 }, { x: 0.4, y: 0.22 }, { x: 0.1, y: 0.25 }, { x: 0.3, y: 0.3 }] } }),
   block('area', { source: 'manual', editedByHuman: true, shape: { kind: 'polygon', points: [{ x: 0.1, y: 0.2 }, { x: 0.4, y: 0.2 }, { x: 0.25, y: 0.3 }] } }),
 ];
 
 test('every kind of annotation survives the shared record', () => {
   const source = session(every); const page = source.pages[0]!; const records = page.blocks.map((item) => toRecord(source, page, item));
   const back = placeAnnotations(session([]), parseAnnotationFile(records.map((item) => JSON.stringify(item)).join('\n')), new Map(), reasons, fresh)!;
-  assert.deepEqual([back.added, back.review, back.kept, back.missing], [8, 0, 0, 0]);
+  assert.deepEqual([back.added, back.review, back.kept, back.missing], [10, 0, 0, 0]);
   back.session.pages[0]!.blocks.forEach((item, index) => {
     const before = every[index]!;
     for (const name of ['id', 'type', 'extractedText', 'latex', 'uncertain', 'uncertaintyReason', 'source', 'recipe'] as const) assert.deepEqual(item[name], before[name], `${before.id} ${name}`);
     for (const name of ['provisional', 'editedByHuman', 'agent'] as const) assert.equal(Boolean(item[name]), Boolean(before[name]), `${before.id} ${name}`);
     for (const side of ['x', 'y', 'width', 'height'] as const) assert.ok(Math.abs(item.bbox[side] - before.bbox[side]) < 1e-12);
-    assert.equal(item.shape?.points.length, before.shape?.points.length);
+    assert.equal(item.shape?.kind, before.shape?.kind); assert.equal(item.shape?.points.length, before.shape?.points.length);
+    item.shape?.points.forEach((point, at) => assert.ok(Math.hypot(point.x - before.shape!.points[at]!.x, point.y - before.shape!.points[at]!.y) < 1e-12));
     assert.equal(humanReviewed(item), humanReviewed(before));
   });
   assert.deepEqual(back.session.pages[0]!.blocks.map((item, index) => toRecord(back.session, back.session.pages[0]!, item).review.status === records[index]!.review.status), every.map(() => true));
@@ -108,9 +112,9 @@ test('shapes keep their box, move with it and refuse damaged points', () => {
 });
 
 test('the W3C form names the page, the place and the quote', () => {
-  const source = session([every[1]!, every[7]!]); const [first, area] = source.pages[0]!.blocks.map((item) => toWebAnnotation(toRecord(source, source.pages[0]!, item)));
-  assert.equal(first!.target.source, `urn:sha256:${'a'.repeat(64)}#page=1`);
-  assert.deepEqual(first!.target.selector, [{ type: 'FragmentSelector', conformsTo: 'http://www.w3.org/TR/media-frags/', value: 'xywh=percent:10,20,30,10' }, { type: 'TextQuoteSelector', exact: '12 °C' }]);
+  const source = session([every[1]!, every[9]!]); const [first, area] = source.pages[0]!.blocks.map((item) => toWebAnnotation(toRecord(source, source.pages[0]!, item)));
+  assert.equal((first!.target as any).source, `urn:sha256:${'a'.repeat(64)}#page=1`);
+  assert.deepEqual((first!.target as any).selector, [{ type: 'FragmentSelector', conformsTo: 'http://www.w3.org/TR/media-frags/', value: 'xywh=percent:10,20,30,10' }, { type: 'TextQuoteSelector', exact: '12 °C' }]);
   assert.match(JSON.stringify(area), /<polygon/u);
 });
 
@@ -166,4 +170,22 @@ test('a record keeps every revision and tells agreeing from correcting', () => {
     [3, '2026-01-01T00:00:00Z', '2026-01-03T00:00:00.000Z', 'corrected', [{ status: 'needs_review', by: 'ai', at: '2026-01-01T00:00:00Z' }, { status: 'accepted', by: 'person', at: '2026-01-02T00:00:00.000Z' }, { status: 'corrected', by: 'person', at: '2026-01-03T00:00:00.000Z' }]]]);
   const back = placeAnnotations(session([]), parseAnnotationFile(records.map((item) => JSON.stringify(item)).join('\n')), new Map(), reasons, fresh)!;
   assert.deepEqual(back.session.pages[0]!.blocks.map((item) => toRecord(back.session, back.session.pages[0]!, item)), records);
+});
+
+test('a hand-drawn line stays within the size that can be saved, and a highlight marks characters', () => {
+  const spiral = Array.from({ length: 6000 }, (_, index) => ({ x: 0.5 + Math.cos(index / 9) * index / 14_000, y: 0.5 + Math.sin(index / 9) * index / 14_000 })); const path = simplifyPath(spiral);
+  assert.ok(path.length > 100 && path.length <= 500); assert.deepEqual([path[0], path.at(-1)], [spiral[0], spiral.at(-1)]); assert.equal(simplifyPath([{ x: 0, y: 0 }, { x: 0.5, y: 0.5 }, { x: 1, y: 1 }]).length, 2);
+  const page = readPageElements(svg([['a', 'Outlet temperature', 100], ['b', 'Limit 80', 130]])); const [first] = page; const half = first!.boundingBox;
+  const marked = markText({ x: 0, y: half.y, width: half.x + half.width / 3, height: 0.05 }, page)!; assert.match(marked.text, /^Outle?t?\nLimit/u); assert.equal(marked.boxes.length, 2); assert.ok(marked.boxes[0]!.width < half.width / 2);
+  assert.equal(markText({ x: 0.1, y: 0.8, width: 0.2, height: 0.1 }, page), null);
+});
+
+test('a relation follows its ends, survives a rerun and goes with a deleted end', () => {
+  const [a, b] = [block('a', { bbox: { x: 0.1, y: 0.1, width: 0.2, height: 0.1 } }), block('b', { source: 'manual', bbox: { x: 0.6, y: 0.1, width: 0.2, height: 0.1 } })]; const link = block('l', { source: 'manual', editedByHuman: true, link: { from: 'a', to: 'b' }, shape: { kind: 'arrow', points: [{ x: 0, y: 0 }, { x: 1, y: 1 }] } });
+  const settled = settleRelations([a, b, link]); const near = (value: number) => Number(value.toFixed(6)); assert.deepEqual(settled[2]!.shape!.points.map((point) => [near(point.x), near(point.y)]), [[0.3, 0.15], [0.6, 0.15]]); assert.equal(settleRelations(settled), settled);
+  assert.deepEqual([canRelate(settled, 'b', 'a'), canRelate(settled, 'a', 'a'), canRelate(settled, 'a', 'l'), canRelate([a, b], 'a', 'b')], [false, false, false, true]);
+  assert.deepEqual(settleRelations([b, settled[2]!], new Set(['a'])).map((item) => item.id), ['b']); assert.deepEqual(settleRelations([b, settled[2]!], undefined, 'GONE')[1]!.uncertaintyReason, 'GONE');
+  const before = { ...session(settled).pages[0]!, blocks: [...settled, block('stale')] }; const after = reconcileIntentPage(before, { ...before, blocks: [block('new')] }); assert.deepEqual(after.blocks.map((item) => item.id), ['a', 'b', 'l', 'new']);
+  const source = session(settled); const record = toRecord(source, source.pages[0]!, settled[2]!); assert.deepEqual([record.body.kind, record.body.relation, record.target.selectors.map((item) => item.type)], ['relation', { from: 'a', to: 'b' }, ['PolylineSelector', 'RectSelector']]);
+  assert.deepEqual(parseAnnotationFile(JSON.stringify(record))[0]!.block.link, { from: 'a', to: 'b' }); const web = toWebAnnotation(record); assert.deepEqual([web.motivation, web.target, (web.body[0] as any).id], ['linking', 'urn:astra:annotation:a', 'urn:astra:annotation:b']);
 });

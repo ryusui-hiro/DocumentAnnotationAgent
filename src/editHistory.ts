@@ -19,7 +19,8 @@ const before = (block: PaperBlock, { was }: Pick<Revision, 'was'>): PaperBlock =
 
 /** Adds a revision for what differs. Quick changes to the same fields, such as typing, stay one revision. */
 export function recordEdit(from: PaperBlock, to: PaperBlock, at: string, by: Editor = 'person', join = true): PaperBlock {
-  const changed = (a: PaperBlock) => revised.filter((name) => !equal(a[name], to[name]));
+  // The arrow of a relation follows its ends, so its place is nobody's edit.
+  const changed = (a: PaperBlock) => revised.filter((name) => !equal(a[name], to[name]) && !(to.link && (name === 'bbox' || name === 'shape')));
   const names = changed(from); const past = from.revisions ?? [];
   if (!names.length) return { ...to, ...(past.length ? { revisions: past } : {}) };
   const last = past.at(-1); const quick = join && last && last.by === by && Date.parse(at) - Date.parse(last.at) < historyLimits.mergeMs && names.every((name) => name in last.was);

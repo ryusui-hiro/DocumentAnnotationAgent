@@ -32,10 +32,18 @@
 .ocr-shapes :is(circle, polygon, polyline) { fill: none; stroke: var(--block-color, #1f6f66); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
 .ocr-shapes circle { fill: var(--block-color, #1f6f66); stroke: #fff; }
 .ocr-shapes polygon { fill: color-mix(in srgb, var(--block-color, #1f6f66) 10%, transparent); }
+.ocr-shapes .is-highlight rect { fill: #ffd60066; stroke: none; }
+.ocr-shapes .is-highlight.is-selected rect { fill: #ffc400a0; }
+.ocr-shapes .is-highlight.is-uncertain rect { stroke: #8a6100; stroke-width: 1.5; stroke-dasharray: 5 4; vector-effect: non-scaling-stroke; }
+.ocr-shapes .is-relation polyline { stroke-width: 1.5; }
 .ocr-shapes .is-selected :is(polygon, polyline) { stroke-width: 3.5; }
 .ocr-shapes .is-uncertain :is(polygon, polyline) { stroke-dasharray: 6 4; }
 .ocr-region.has-shape:not(.is-selected, .is-hovered, :hover, :focus-visible) { border-color: transparent; background: none; }
 .ocr-region.has-shape:is(.is-selected, .is-hovered, :hover) { border-width: 1px; background: none; }
+.ocr-page.is-relating .ocr-region:not(.is-link) { cursor: pointer; pointer-events: auto; }
+/* A relation is picked at its number in the middle of the line, so it never covers what lies between its ends. */
+.ocr-region.is-link { z-index: 3; width: 20px !important; height: 18px !important; border: 0; background: none; box-shadow: none; transform: translate(-50%, -50%); }
+.ocr-region.is-link > span { inset: 0 auto auto 0; min-height: 17px; border-radius: 9px; padding-inline: 3px; }
 .ocr-shape-done { position: absolute; z-index: 9; min-height: 30px; margin: 10px; padding: 4px 12px; border: 0; border-radius: 15px; background: #1f1f1d; color: #fff; font-size: 12px; cursor: pointer; white-space: nowrap; }
 .ocr-element { position: absolute; z-index: 5; padding: 0; border: 1px solid #1f6f6666; border-radius: 2px; background: transparent; cursor: pointer; }
 .ocr-element:is(:hover, :focus-visible) { border-color: #1f6f66; background: #1f6f6622; outline: none; }

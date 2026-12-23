@@ -30,6 +30,8 @@ export interface PaperBlock {
   agent?: boolean;
   /** Came from another tool that names no person, model or rule. */
   imported?: boolean;
+  /** A relation between two annotations of the same page. `shape` holds its arrow, so a reader that doesn't know relations still shows a line. */
+  link?: { from: string; to: string };
   /** When a person drew it. */
   createdAt?: string;
   /** Earlier values, the oldest first. Absent when nothing was changed since it was made. */
@@ -82,8 +84,9 @@ export function paperOcrMarkdown(demo: PaperOcrDemo) {
     ...demo.pages.flatMap((page) => [
       `## Source page ${page.sourcePageNumber}`, '', ...(page.model ? [`Model: ${page.model} · ${page.generatedAt}`, ''] : []), ...(page.status === 'incomplete' || page.status === 'running' ? ['Status: INCOMPLETE — provisional results require review.', ''] : []),
       ...page.blocks.flatMap((block, index) => [
-        `### ${index + 1}. ${block.type}${block.uncertain || block.provisional ? ' — NEEDS REVIEW' : ''}${block.editedByHuman ? ' — EDITED' : ''}`, '',
+        `### ${index + 1}. ${block.link ? 'relation' : block.type}${block.uncertain || block.provisional ? ' — NEEDS REVIEW' : ''}${block.editedByHuman ? ' — EDITED' : ''}`, '',
         `Annotation source: ${block.source ?? (demo.document.demo ? 'demo' : 'unknown')} · Review status: ${block.uncertain || block.provisional ? 'needs_review' : block.editedByHuman ? 'corrected' : block.source === 'manual' ? 'approved' : 'auto'}`, '',
+        ...(block.link ? [`Relation: ${[block.link.from, block.link.to].map((id) => page.blocks.findIndex((item) => item.id === id) + 1 || 'missing').join(' → ')}`, ''] : block.shape ? [`Shape: ${block.shape.kind}`, ''] : []),
         ...(block.label ? ['Label:', fence(block.label), ''] : []), ...(block.note ? ['Note:', fence(block.note), ''] : []),
         fence(block.extractedText), '', ...(block.latex ? [fence(block.latex, 'latex'), ''] : []),
       ]),

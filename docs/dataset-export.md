@@ -18,7 +18,7 @@ The split depends on the documents' SHA-256, so the same documents always land i
 | `images/{split}/…png` | Each page that has annotations, on white |
 | `annotations.jsonl` | One [annotation record](annotation-contract.md) per line, with origin and review state |
 | `annotations.w3c.jsonl` | The same in the W3C model |
-| `coco/{split}.json` | Boxes in pixels, polygons as segmentation, and origin, model and review state under `attributes` |
+| `coco/{split}.json` | Boxes in pixels, polygons and highlights as segmentation, and origin, model and review state under `attributes` |
 | `labels/{split}/…txt`, `data.yaml` | YOLO boxes, from 0 to 1 |
 | `dataset.json` | The choices, the documents with their SHA-256 and split, page and picture sizes, and the warnings |
 
@@ -28,7 +28,8 @@ A pixel position is `points × picture width ÷ page width`. Both sizes are in `
 
 They show before the export and are repeated in `dataset.json`.
 
-- Points, arrows and lines do not fit COCO or YOLO and are left out there. Polygons become boxes in YOLO. JSON Lines keeps them all.
+- Points, arrows, lines, freehand and relations do not fit COCO or YOLO and are left out there. Polygons and highlights of several lines become boxes in YOLO. JSON Lines and W3C keep them all.
+- A relation is left out everywhere when one of the two annotations it joins is not exported.
 - A page that still holds unreviewed annotations: a detector would learn those places as background.
 - Pages with conversion warnings, demo documents, and a single document, which can't be split.
 

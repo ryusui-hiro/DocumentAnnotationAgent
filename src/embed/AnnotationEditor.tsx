@@ -114,7 +114,7 @@ export default function AnnotationEditor({ session: hostSession, language = 'en'
     if ((event.target as HTMLElement).closest('input, textarea') || event.metaKey || event.ctrlKey || event.altKey) return;
     const nudge = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
     if (event.key === 'Escape') { if (tool !== 'select') setTool('select'); else select(null); }
-    else if (selected && editable(selected) && event.shiftKey && nudge) update(withBox(selected, moveBox(selected.bbox, nudge[0]! * .005, nudge[1]! * .005)), {});
+    else if (selected && !selected.link && editable(selected) && event.shiftKey && nudge) update(withBox(selected, moveBox(selected.bbox, nudge[0]! * .005, nudge[1]! * .005)), {});
     else if (selected && editable(selected) && (event.key === 'Delete' || event.key === 'Backspace')) remove(selected);
     else if (event.key.toLowerCase() === 'j' || event.key.toLowerCase() === 'k') {
       if (!annotations.length) return;

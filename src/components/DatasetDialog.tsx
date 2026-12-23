@@ -31,7 +31,9 @@ export default function DatasetDialog({ sessions, drawPage, loadElements, onSave
     const name = format ? formatNames[format] : '';
     switch (code) {
       case 'shape_left_out': return tr({ ja: '{name}に入らない点・線・矢印 {count}件', en: 'Points, lines and arrows left out of {name}: {count}', 'zh-CN': '{name} 不支持的点、线、箭头 {count} 个' }, { name, count });
-      case 'shape_as_box': return tr({ ja: '{name}では外枠になる多角形 {count}件', en: 'Polygons written as boxes in {name}: {count}', 'zh-CN': '{name} 中变为外框的多边形 {count} 个' }, { name, count });
+      case 'shape_as_box': return tr({ ja: '{name}では外枠になる多角形・ハイライト {count}件', en: 'Polygons and highlights written as boxes in {name}: {count}', 'zh-CN': '{name} 中变为外框的多边形和高亮 {count} 个' }, { name, count });
+      case 'relation_left_out': return tr({ ja: '{name}に入らない関連 {count}件', en: 'Relations left out of {name}: {count}', 'zh-CN': '{name} 不支持的关联 {count} 个' }, { name, count });
+      case 'relation_without_end': return tr({ ja: '片方が対象外のため省く関連 {count}件', en: 'Relations left out because one end is: {count}', 'zh-CN': '因一端不在范围内而省略的关联 {count} 个' }, { count });
       case 'unreviewed_on_page': return tr({ ja: '未確認の注釈が残るページ {count}', en: 'Pages with unreviewed annotations: {count}', 'zh-CN': '仍有未审核注释的页面 {count}' }, { count });
       case 'page_warning': return tr({ ja: '変換の警告があるページ {count}', en: 'Pages with conversion warnings: {count}', 'zh-CN': '有转换警告的页面 {count}' }, { count });
       case 'single_document': return tr({ ja: '文書が1つのため、分割できません', en: 'One document can’t be split', 'zh-CN': '只有一个文档，无法划分' });

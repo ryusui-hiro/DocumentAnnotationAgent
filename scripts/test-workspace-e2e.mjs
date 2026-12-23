@@ -71,8 +71,12 @@ try {
   await page.keyboard.press('Escape'); await page.locator('.ocr-pager button').first().click();
 
   // Shapes and text elements drawn by hand.
-  const tool = (name) => page.locator('.ocr-manual-toolbar').getByRole('button', { name, exact: true }); const shape = async (name) => { await tool('Shapes').click(); await page.getByRole('menuitemradio', { name }).click(); };
-  const clickAt = async (x, y) => page.mouse.click(...await spotOn(page, x, y)); const dragTo = async (from, to) => { await page.mouse.move(...await spotOn(page, ...from)); await page.mouse.down(); await page.mouse.move(...await spotOn(page, ...to), { steps: 4 }); await page.mouse.up(); };
+  const hands = (view) => ({
+    shape: async (name) => { await view.locator('.ocr-manual-toolbar').getByRole('button', { name: 'Shapes', exact: true }).click(); await view.getByRole('menuitemradio', { name }).click(); },
+    clickAt: async (x, y) => view.mouse.click(...await spotOn(view, x, y)),
+    dragTo: async (from, ...path) => { await view.mouse.move(...await spotOn(view, ...from)); await view.mouse.down(); for (const to of path) await view.mouse.move(...await spotOn(view, ...to), { steps: 4 }); await view.mouse.up(); },
+  });
+  const { shape, clickAt, dragTo } = hands(page);
   await shape('Polygon'); for (const [x, y] of [[0.1, 0.45], [0.42, 0.45], [0.42, 0.6]]) await clickAt(x, y); await page.waitForTimeout(400); await shot(page, 'polygon-drawing-1440'); await page.keyboard.press('Enter');
   await shape('Arrow'); await dragTo([0.6, 0.6], [0.45, 0.52]); await shape('Line'); for (const [x, y] of [[0.55, 0.7], [0.7, 0.75], [0.8, 0.7]]) await clickAt(x, y); await page.getByRole('button', { name: 'Done', exact: true }).click();
   await shape('Point'); await clickAt(0.75, 0.4);
@@ -109,6 +113,18 @@ try {
   const openInto = async (source, name) => { await again.getByTestId('document-file-input').setInputFiles(source); await again.locator('.ocr-breadcrumb, .ocr-documents h1').filter({ hasText: name }).first().waitFor(); await again.getByPlaceholder('Search annotations and text').waitFor(); await again.getByTestId('annotation-file-input').setInputFiles(path); };
   await openInto(files[1], 'pump-b.pdf'); await again.getByText(/^Loaded \d+/u).waitFor(); const revised = blocks(await exportJson(again)); assert.equal(revised.length, all.length); assert.ok(revised.every((item) => item.uncertain)); results.changedDocument = `${revised.length}/${all.length} kept for review`; await shot(again, 'changed-document-1440');
   await openInto(join(root, 'public/demos/customer-feedback-demo.xlsx'), 'customer-feedback-demo.xlsx'); await again.getByText('These annotations belong to another document.').waitFor(); await again.close({ runBeforeUnload: false });
+
+  // Freehand, highlight and relations, on a page of their own.
+  const draw = await newPage(); await draw.getByTestId('document-file-input').setInputFiles(files[0]); await draw.getByPlaceholder('Search annotations and text').waitFor(); const pen = hands(draw);
+  await pen.shape('Freehand'); await pen.dragTo([0.5, 0.4], [0.55, 0.36], [0.6, 0.42], [0.65, 0.36], [0.7, 0.4]); await pen.shape('Highlight'); await pen.dragTo([0.05, 0.185], [0.33, 0.25]);
+  await pen.shape('Relation'); await draw.locator('.ocr-region:not(.is-link)').nth(1).click(); await draw.locator('.ocr-region:not(.is-link)').nth(0).click(); await draw.locator('.ocr-label-input').fill('explains'); await shot(draw, 'relation-1440');
+  const [line, mark, link] = blocks(await exportJson(draw)); assert.equal(line.shape.kind, 'freehand'); assert.ok(line.shape.points.length > 3); assert.deepEqual([mark.shape.kind, mark.shape.points.length], ['highlight', 4]); assert.match(mark.extractedText, /^Outlet temp\S*\nLimit 80 C$/u); assert.deepEqual(link.link, { from: mark.id, to: line.id });
+  // The arrow follows a moved end and goes with a deleted one; one undo brings both back.
+  await draw.locator('.ocr-region.has-shape').first().click({ position: { x: 5, y: 5 } }); await draw.keyboard.press('Shift+ArrowDown'); const followed = blocks(await exportJson(draw)); assert.ok(followed[0].bbox.y > line.bbox.y); assert.notDeepEqual(followed[2].shape.points, link.shape.points); assert.equal(followed[2].revisions.length, 1);
+  await draw.keyboard.press('Delete'); assert.deepEqual(blocks(await exportJson(draw)).map((item) => item.id), [mark.id]); await draw.keyboard.press(`${command}+z`); assert.deepEqual(blocks(await exportJson(draw)), followed);
+  await saved(draw, async () => { await draw.getByRole('button', { name: 'Export', exact: true }).click(); await draw.getByRole('menuitem', { name: 'Annotated PDF' }).click(); }); await draw.getByText('2 shapes were written as boxes. Relations left out: 1.').waitFor();
+  const drawFile = join(temporary, 'drawn.json'); await writeFile(drawFile, await exportJson(draw)); await draw.close({ runBeforeUnload: false }); const drawAgain = await newPage(); await drawAgain.getByTestId('document-file-input').setInputFiles(files[0]); await drawAgain.getByPlaceholder('Search annotations and text').waitFor(); await drawAgain.getByTestId('annotation-file-input').setInputFiles(drawFile); await drawAgain.getByText(/^Loaded 3/u).waitFor();
+  assert.deepEqual(blocks(await exportJson(drawAgain)).map(({ id, shape: kept, link: ends }) => [id, kept, ends]), followed.map(({ id, shape: kept, link: ends }) => [id, kept, ends])); results.shapesReopened = '3/3'; await drawAgain.close({ runBeforeUnload: false });
 
   // Training data from two documents.
   await page.getByTestId('document-file-input').setInputFiles(files[1]); await page.getByText('pump-b.pdf').first().waitFor(); await search.waitFor(); await ask();

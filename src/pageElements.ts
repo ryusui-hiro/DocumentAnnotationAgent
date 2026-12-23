@@ -59,6 +59,17 @@ export function flagUngrounded(blocks: PaperBlock[], page: PageElements, reasons
   });
 }
 
+/** The characters inside a dragged box, one line per element, so half a line can be marked. Null where the page has no text. */
+export function markText(box: NormalizedTextBox, page: PageElements): { boxes: NormalizedTextBox[]; text: string } | null {
+  const lines = page.filter((element) => touches(element, box)).flatMap((element) => {
+    const characters = Array.from(element.text); const marked = characters.flatMap((character, index) => { const at = element.characterBoxes?.[index] ?? (characters.length === 1 ? element.boundingBox : undefined); const middle = at && at.x + at.width / 2; return at && middle! >= box.x && middle! <= box.x + box.width ? [{ character, at }] : []; });
+    const text = marked.map((item) => item.character).join('').trim(); if (!text) return [];
+    const left = Math.min(...marked.map((item) => item.at.x)); const right = Math.max(...marked.map((item) => item.at.x + item.at.width));
+    return [{ text, box: { x: left, y: element.boundingBox.y, width: right - left, height: element.boundingBox.height } }];
+  });
+  return lines.length ? { boxes: lines.map((line) => line.box), text: lines.map((line) => line.text).join('\n') } : null;
+}
+
 /** Where a quote stands on a page now. Null when it is missing or stands in more than one place. */
 export function findQuote(quote: string, page: PageElements): NormalizedTextBox | null {
   const [first, second] = quote.trim() ? findPositionedTextTargets(page, quote, 2) : [];

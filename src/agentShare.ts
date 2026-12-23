@@ -9,7 +9,7 @@ const unit = (value: number) => Math.min(1, Math.max(0, value));
 
 /** The app's annotations as the agent sees them. Streaming results that are not final yet are marked for review. */
 export function annotationsForAgent(session: PaperOcrDemo) {
-  return session.pages.flatMap((page) => page.blocks.map((block) => ({
+  return session.pages.flatMap((page) => page.blocks.filter((block) => !block.link).map((block) => ({
     id: block.id,
     pageNumber: page.pageNumber,
     bbox: { x: unit(block.bbox.x), y: unit(block.bbox.y), width: unit(block.bbox.width), height: unit(block.bbox.height) },

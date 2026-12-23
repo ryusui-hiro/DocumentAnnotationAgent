@@ -53,3 +53,14 @@ test('COCO and YOLO boxes match the picture, and lost shapes are reported', () =
   assert.equal(parseAnnotationFile(read(files, 'annotations.jsonl')).length, 3);
   assert.equal(read(files, 'annotations.w3c.jsonl').trim().split('\n').length, 3);
 });
+
+test('highlights become areas, relations stay with both ends, and what is left out is said', () => {
+  const highlight = { kind: 'highlight' as const, points: [{ x: 0.25, y: 0.5 }, { x: 0.75, y: 0.55 }, { x: 0.25, y: 0.6 }, { x: 0.5, y: 0.75 }] }; const line = { kind: 'arrow' as const, points: [{ x: 0.1, y: 0.1 }, { x: 0.2, y: 0.2 }] };
+  const joins = (id: string, from: string, to: string) => block(id, { ...human, source: 'manual', label: '', shape: line, link: { from, to } });
+  const blocks = [block('a', human), block('b', { ...human, shape: highlight }), block('auto'), block('pen', { ...human, shape: { kind: 'freehand', points: line.points } }), joins('ab', 'a', 'b'), joins('a-auto', 'a', 'auto')];
+  const all = options({ ratio: { train: 1, validation: 0, test: 0 } }); const plan = planDataset([session('a', [blocks]), session('copy', [blocks], 'a'.padEnd(64, '0'))], all); const files = datasetFiles(plan, all, drawn(plan));
+  assert.deepEqual(plan.labels, ['Pump']); assert.deepEqual(plan.warnings.filter((item) => item.format !== 'coco').map((item) => [item.code, item.count]), [['shape_left_out', 2], ['shape_as_box', 2], ['relation_left_out', 2], ['relation_without_end', 2], ['unreviewed_on_page', 2]]);
+  const coco = JSON.parse(read(files, 'coco/train.json')); assert.equal(coco.annotations.length, 4); assert.deepEqual([coco.annotations[1].area, coco.annotations[1].segmentation], [125_000, [[250, 1000, 750, 1000, 750, 1100, 250, 1100], [250, 1200, 500, 1200, 500, 1500, 250, 1500]]]);
+  // The second copy renames repeated ids, and its relation follows.
+  assert.deepEqual(parseAnnotationFile(read(files, 'annotations.jsonl')).flatMap((item) => item.block.link ? [[item.block.id, item.block.link]] : []), [['ab', { from: 'a', to: 'b' }], ['ab#2', { from: 'a#2', to: 'b#2' }]]);
+});
