@@ -1,0 +1,19 @@
+body { margin: 0; background: #f7f7f4; color: #3a3a36; font: 13px/1.5 system-ui, sans-serif; }
+main { display: grid; max-width: 720px; gap: 16px; margin: 0 auto; padding: 24px 16px; }
+h1 { margin: 0; font-size: 15px; overflow-wrap: anywhere; }
+h2 { margin: 0 0 4px; font-size: 13px; }
+p { margin: 0; }
+img { display: block; width: 100%; max-height: 50vh; box-sizing: border-box; padding: 16px; border: 1px solid #e6e5e0; background: #fff; object-fit: contain; }
+dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 16px; margin: 0; }
+dt { color: #63635d; }
+dd { margin: 0; overflow-wrap: anywhere; }
+.note { padding: 8px 12px; border-radius: 6px; background: #fdf4e2; color: #8a5a12; overflow-wrap: anywhere; }
+.note ul { margin: 0; padding-left: 18px; }
+.ok { background: #e7f1ee; color: #1f6f66; }
+label { display: grid; gap: 3px; }
+input { min-height: 36px; box-sizing: border-box; padding: 5px 8px; border: 1px solid #d6d5cf; border-radius: 6px; font: inherit; }
+input:focus-visible, button:focus-visible { outline: 2px solid #1f6f66; outline-offset: 2px; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }
+button { min-height: 36px; padding: 6px 14px; border: 1px solid #d6d5cf; border-radius: 7px; background: #fff; color: inherit; cursor: pointer; font: inherit; }
+button.primary { border-color: #1f1f1d; background: #1f1f1d; color: #fff; }
+button:disabled { cursor: not-allowed; opacity: .45; }

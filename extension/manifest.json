@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Astra SVG picker",
+  "version": "0.1.0",
+  "description": "Sends one SVG you choose on a page to your Astra asset studio.",
+  "minimum_chrome_version": "120",
+  "permissions": ["activeTab", "scripting"],
+  "action": { "default_title": "Astra SVG picker" },
+  "background": { "service_worker": "background.js" },
+  "content_security_policy": { "extension_pages": "default-src 'none'; script-src 'self'; style-src 'self'; img-src blob:" }
+}

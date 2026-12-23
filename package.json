@@ -36,6 +36,8 @@
     "build:pages": "tsc --noEmit && vite build --mode pages",
     "build:embed": "tsc --noEmit && vite build --config vite.embed.config.ts",
     "build:annotator": "vite build --config vite.annotator.config.ts && vite build --config vite.annotator.config.ts --mode mcp-view && tsc -p tsconfig.annotator.json",
+    "build:extension": "tsc --noEmit && node scripts/build-extension.mjs",
+    "test:extension": "node scripts/test-extension.mjs",
     "test:static-pages": "node scripts/test-static-pages.mjs",
     "test:annotator-embed": "node scripts/test-annotator-embed.mjs",
     "create:launch-assets": "node scripts/create-launch-assets.mjs",

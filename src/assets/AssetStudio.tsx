@@ -9,7 +9,7 @@ import SourceView, { type Picked } from './SourceView';
 import { blobToDataUrl, exportProject, projectPng } from './output';
 import { addLayer, placeLike, commit, emptyProject, maxOutputWidth, outputReport, parseProject, patchLayer, redo, reorder, startHistory, textAsset, undo, type AssetLayer, type AssetProject } from './project';
 import { applyProposals, proposalLimits, requestProposals, type Proposal } from './proposals';
-import { openSource, providerAdapter, serverAvailable, type Converter, type OpenSource } from './sources';
+import { openSource, providerAdapter, receivePackage, serverAvailable, type Converter, type OpenSource } from './sources';
 import { assetLimits, browserDom, describeAsset, recolour, replaceText, type AssetContent, type Box } from './svgAsset';
 import './asset-studio.css';
 
@@ -58,6 +58,7 @@ export default function AssetStudio() {
     const check = () => { const next = loadSettings(); setSettings(next); void serverAvailable(next).then((ready) => { setServer((before) => { if (ready !== before) setConverter(ready ? 'server' : 'browser'); return ready; }); }); };
     check(); window.addEventListener('focus', check); return () => window.removeEventListener('focus', check);
   }, []);
+  useEffect(() => receivePackage((next) => { setSources((current) => [...current, next]); setOpen(next.id); setPage(0); }, fail), []);
   useEffect(() => {
     if (project === saved) return;
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
@@ -196,6 +197,8 @@ export default function AssetStudio() {
         <h2>{source.name}</h2>
         {source.pageCount > 1 && <label className="ast-field">{tr({ ja: 'ページ', en: 'Page', 'zh-CN': '页' })}<select value={page} onChange={(event) => setPage(Number(event.target.value))}>{Array.from({ length: source.pageCount }, (_, index) => <option key={index} value={index}>{index + 1} / {source.pageCount}</option>)}</select></label>}
         <dl><dt>{tr({ ja: '変換', en: 'Conversion', 'zh-CN': '转换' })}</dt><dd data-testid="asset-converted-by">{converterName(source.converter)}</dd>{picked && <><dt>{tr({ ja: '選択', en: 'Selected', 'zh-CN': '已选' })}</dt><dd>{picked.name}</dd></>}</dl>
+        {source.url && <dl><dt>{tr({ ja: 'ページ', en: 'Page', 'zh-CN': '页面' })}</dt><dd>{source.url}</dd><dt>{tr({ ja: '取得', en: 'Taken', 'zh-CN': '获取时间' })}</dt><dd>{new Date(source.capturedAt!).toLocaleString(language)}</dd></dl>}
+        {source.missing && source.missing.length > 0 && <p className="ast-note" data-testid="asset-missing">{tr({ ja: '足りないもの', en: 'Missing', 'zh-CN': '缺少的内容' })}: {source.missing.join(', ')}</p>}
         {limits && <p className="ast-note" data-testid="asset-limits">{limits}</p>}
         {removed.length > 0 && <p className="ast-note">{tr({ ja: '外した要素', en: 'Removed', 'zh-CN': '已移除' })}: {removed.join(', ')}</p>}
         {source.notes.length > 0 && <details><summary>{tr({ ja: '変換の注意', en: 'Conversion notes', 'zh-CN': '转换说明' })} {source.notes.length}</summary>{source.notes.slice(0, 20).map((note) => <p key={note}>{t(note)}</p>)}</details>}
