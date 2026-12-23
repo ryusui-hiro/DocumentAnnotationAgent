@@ -1,4 +1,5 @@
 import { needsReview, paperBlockColors, type PaperBlock, type PaperBlockType } from '../paperOcrTypes';
+import { parseShape } from '../shapes';
 import type { NormalizedTextBox } from '../types';
 
 /**
@@ -69,6 +70,7 @@ export function parseAnnotation(value: unknown): SessionAnnotation {
     extractedText: optionalText(value.extractedText, sessionLimits.text, 'extractedText') ?? '', latex: optionalText(value.latex, sessionLimits.note, 'latex') ?? null,
     uncertain: value.uncertain === true, uncertaintyReason: optionalText(value.uncertaintyReason, sessionLimits.note, 'uncertaintyReason') ?? '',
     provisional: value.provisional === true, editedByHuman: value.editedByHuman === true,
+    ...(value.shape === undefined ? {} : { shape: parseShape(value.shape) }),
     ...(value.locked === true ? { locked: true } : {}), ...(value.agent === true ? { agent: true } : {}),
     ...(isRecord(value.recipe) && Number.isInteger(value.recipe.revision) ? { recipe: { id: text(value.recipe.id, 300, 'recipe'), revision: Number(value.recipe.revision) } } : {}),
     ...(value.source === 'manual' || value.source === 'ai' || value.source === 'recipe' ? { source: value.source } : {}),

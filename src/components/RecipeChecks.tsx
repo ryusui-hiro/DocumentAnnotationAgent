@@ -9,6 +9,7 @@ import { canApply, checkLimits, dryRun, plannedAnnotations, stepFromAnnotation, 
 import { groundProposals, stepKey, proposalLimits, stepProposalInput, type ProposalRecord, type StepProposal, type StepProposalInput } from '../stepProposals';
 import { extractPositionedTextBlocks } from '../textTarget';
 import './recipe-checks.css';
+import { placeholderLabels } from '../annotationContract';
 
 const statusNames: Record<StepStatus, { ja: string; en: string; 'zh-CN': string }> = {
   pass: { ja: '適合', en: 'Pass', 'zh-CN': '符合' }, fail: { ja: '不適合', en: 'Fail', 'zh-CN': '不符合' },
@@ -22,7 +23,6 @@ const typeNames = { number: { ja: '数値', en: 'Number', 'zh-CN': '数值' }, d
 const missingNames = { report: { ja: '確認する', en: 'Report', 'zh-CN': '提示' }, skip: { ja: '飛ばす', en: 'Skip', 'zh-CN': '跳过' } };
 const opNames = { lte: '≤', gte: '≥', between: '〜', eq: '=' };
 
-const placeholderLabels = new Set(['新しい注釈', 'New annotation', '新注释', 'メモ', 'Note', '备注']);
 
 const emptyStep = (): RecipeStep => ({ id: crypto.randomUUID(), label: '', note: '', anchor: '', relation: 'right', valueType: 'number', unit: '', required: true });
 const newChecks = (): Checks => ({ id: crypto.randomUUID(), revision: 1, requires: [], steps: [] });

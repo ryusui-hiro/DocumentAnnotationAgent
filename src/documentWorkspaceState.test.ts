@@ -38,3 +38,10 @@ test('later runs retain a human-edited first result and a different newly-genera
     { id: 'run-2:intent-p1-b1', label: 'A different new finding' },
   ]);
 });
+
+test('a kept answer says which run it came from, the first time and after later runs', () => {
+  const first = { ...page([block('kept', { source: 'ai', editedByHuman: true })]), model: 'model-a' };
+  const second = reconcileIntentPage(first, { ...page([]), model: 'model-b', generatedAt: '2026-09-15T00:00:00Z' });
+  assert.deepEqual(second.blocks[0]!.run, { provider: 'codex-app-server', model: 'model-a', generatedAt: '2026-09-14T00:00:00Z' });
+  assert.equal(reconcileIntentPage(second, { ...page([]), model: 'model-c' }).blocks[0]!.run!.model, 'model-a');
+});
