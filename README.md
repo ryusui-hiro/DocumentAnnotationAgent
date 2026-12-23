@@ -93,6 +93,8 @@ Open the app with `?view=scenarios` to place sensor faults on a drawing, run the
 
 Open `?view=observations` to see equipment observations on a drawing, check the picture behind each value and ask for a new one from a simulated robot. See [docs/observations.md](docs/observations.md).
 
+Open `?view=performance` to compare the time, output error and predicted cycles of two saved reports on the drawing they were made from. See [docs/performance-view.md](docs/performance-view.md).
+
 ## Asset studio
 
 Open the app with `?view=assets` to take figures, text and images out of SVGs and documents, arrange them on a canvas and export SVG, PNG or PDF in several sizes. See [docs/asset-studio.md](docs/asset-studio.md). A small browser extension can send it one SVG from a web page: [docs/svg-extension.md](docs/svg-extension.md).

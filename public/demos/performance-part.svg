@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 380">
+  <rect id="sheet" width="600" height="380" fill="#fbfbf9"/>
+  <g fill="none" stroke="#5d6f7a" stroke-width="2.5">
+    <rect id="outline" x="30" y="30" width="540" height="320" rx="16"/>
+    <path id="dense-curve" d="M60 120 C80 60 100 60 120 120 S160 180 180 120 S220 60 240 120 S280 180 300 120 S340 60 360 120"/>
+    <path id="wave" d="M60 220 C110 170 160 270 210 220 S310 170 360 220"/>
+    <circle id="bore" cx="465" cy="115" r="46"/>
+    <ellipse id="slot" cx="465" cy="225" rx="62" ry="28"/>
+    <path id="bracket" d="M420 310 V280 H510 V310"/>
+    <g id="hatch"><path id="hatch-1" d="M60 320 L90 270"/><path id="hatch-2" d="M90 320 L120 270"/><path id="hatch-3" d="M120 320 L150 270"/><path id="hatch-4" d="M150 320 L180 270"/><path id="hatch-5" d="M180 320 L210 270"/><path id="hatch-6" d="M210 320 L240 270"/></g>
+    <path id="label-line" d="M270 300 H360"/>
+  </g>
+</svg>
