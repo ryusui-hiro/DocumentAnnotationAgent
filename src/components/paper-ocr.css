@@ -288,6 +288,13 @@
 .ocr-result-detail .ocr-latex { min-height: 80px; font-family: 'SFMono-Regular', Consolas, monospace; color: #6f5524; }
 .ocr-result-detail :is(input, textarea, select):focus { border-color: #8fb7ad; }
 .ocr-result-detail .ocr-review-reason { padding: 8px 10px; border-radius: 6px; background: var(--ocr-warn-soft); }
+.ocr-bulk { display: grid; gap: 8px; margin: 0 10px 8px; padding: 10px 12px; border: 1px solid #9cc4bb; border-radius: 8px; background: var(--ocr-surface); }
+.ocr-bulk header { display: flex; align-items: center; justify-content: space-between; font-size: 13px; }
+.ocr-bulk header .ocr-icon-button { width: 28px; height: 28px; margin: -4px -6px -4px 0; }
+.ocr-bulk form { display: flex; gap: 6px; }
+.ocr-bulk input { flex: 1; min-width: 0; min-height: 34px; padding: 5px 9px; border: 1px solid var(--ocr-line-strong); border-radius: 6px; background: #fff; color: var(--ocr-ink); font: inherit; font-size: 13px; }
+.ocr-result.is-picked { border-color: #9cc4bb; background: var(--ocr-accent-soft); }
+.ocr-result.is-picked .ocr-result-title > svg:first-of-type { flex: 0 0 auto; margin: 0; color: var(--ocr-accent); }
 .ocr-history summary { min-height: 24px; color: var(--ocr-muted); font-size: 12px; cursor: pointer; }
 .ocr-history summary b { margin-left: 6px; color: var(--ocr-text); font-weight: 600; }
 .ocr-revisions { display: grid; gap: 8px; margin: 6px 0 0; padding: 0; list-style: none; font-size: 12px; line-height: 1.55; }

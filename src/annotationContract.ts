@@ -2,10 +2,12 @@ import { tr } from './i18n';
 import { parseAnnotation } from './embed/session';
 import { changedContent, recordEdit, versions, type Revision } from './editHistory';
 import { elementName, findQuote, groundBlock, sourceName, type PageElements } from './pageElements';
-import { annotationRoutes, paperBlockColors, type AnnotationRoute, type PaperBlock, type PaperBlockType, type PaperOcrDemo, type PaperPageResult } from './paperOcrTypes';
+import { annotationRoutes, humanReviewed, paperBlockColors, placeholderLabels, type AnnotationRoute, type PaperBlock, type PaperBlockType, type PaperOcrDemo, type PaperPageResult } from './paperOcrTypes';
 import { settleRelations } from './relations';
 import { highlightBoxes, highlightShape, parseShape, shapeBox, unionBox, withBox, type AnnotationShape } from './shapes';
 import type { NormalizedTextBox } from './types';
+
+export { humanReviewed, placeholderLabels };
 
 /**
  * One annotation as it is written to files (Issue #40). Manual work, rules, models and imports share this record.
@@ -74,11 +76,6 @@ export function toRecord(session: PaperOcrDemo, page: PaperPageResult, block: Pa
 }
 /** Who made it, in one word. */
 export const originName = ({ origin }: AnnotationRecord) => origin.agent ? 'agent' : origin.demo ? 'demo' : origin.type;
-/** Only a person's own work or decision counts. A model that reports no doubt has not been reviewed. */
-export const humanReviewed = (block: PaperBlock) => !block.uncertain && !block.provisional && Boolean(block.source === 'manual' || block.editedByHuman);
-
-/** Names the app gives a new annotation until a person writes one. */
-export const placeholderLabels = new Set(['新しい注釈', 'New annotation', '新注释', 'メモ', 'Note', '备注']);
 export const fileLimits = { characters: 60_000_000, records: 20_000 } as const;
 /** `selectors` is set when the place can only be worked out on the open document: the file gives no page size, or no position at all. */
 export type Saved = { block: PaperBlock; pageNumber: number; fileName: string; sourceSha256?: string; layoutHash?: string; run: NonNullable<PaperBlock['run']>; selectors?: unknown[] };

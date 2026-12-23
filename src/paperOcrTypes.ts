@@ -71,6 +71,12 @@ export const kindNames: Record<PaperBlockType, Record<'ja' | 'en' | 'zh-CN', str
 
 export const needsReview = (block: Pick<PaperBlock, 'uncertain' | 'provisional'>) => Boolean(block.uncertain || block.provisional);
 
+/** Only a person's own work or decision counts. A model that reports no doubt has not been reviewed. */
+export const humanReviewed = (block: PaperBlock) => !block.uncertain && !block.provisional && Boolean(block.source === 'manual' || block.editedByHuman);
+
+/** Names the app gives a new annotation until a person writes one. */
+export const placeholderLabels = new Set(['新しい注釈', 'New annotation', '新注释', 'メモ', 'Note', '备注']);
+
 /** Keep source transcription exact; classification labels are stable language-independent keys. */
 export function paperOcrMarkdown(demo: PaperOcrDemo) {
   const fence = (text: string, language = '') => {

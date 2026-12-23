@@ -29,6 +29,25 @@ What a file can't hold is said next to the export:
 
 An agent connected through MCP and the check steps don't see relations.
 
+## Selecting
+
+| To choose | Do this |
+|---|---|
+| Several annotations | Shift+click them on the page or in the list, or drag a frame from an empty spot with the *Select* tool. Shift adds to the selection. Ctrl/Cmd+A takes all that the list shows |
+| The same with the keyboard | Shift+Enter on a title in the list, or Shift+J and Shift+K |
+| Several source texts as one annotation | With the *Text* tool drag a frame, or Shift+click, then *Done* or Enter |
+| One of several things under the pointer | Click, then choose from the small menu (arrow keys and Enter work) |
+
+The menu of the *Text* tool also offers the whole cell or shape when the source file names one that holds several texts, for example `Feedback!D2 (2)`. PDF and Word pages carry no such names, so nothing is offered there. With a finger, dragging scrolls the page instead of selecting.
+
+While two or more annotations are selected, a small form gives them all one label or none, confirms, merges, relates (exactly two) or deletes them. Each of these is one undo step.
+
+### Duplicates
+
+Two annotations are called duplicates when their boxes share at least 60% of their joint area, and neither their excerpts nor their labels disagree. Drawn shapes, relations and two decisions of a person are never called so. They carry a mark in the list, and *More actions → Merge duplicates* joins those of the page. Nothing is merged without being asked.
+
+A merge keeps what a person decided, then an answer without doubt, then the longer excerpt; it fills empty fields and joins the notes. It does not confirm anything. Relations move to the annotation that is left. The annotation that went away is no longer in exports; undo brings it back.
+
 ## Undo, redo and history
 
 Drawing, moving, typing, confirming and deleting can be undone with Ctrl/Cmd+Z and redone with Shift added, or from the *More actions* menu next to *Annotations*. Typing in one field within three seconds is one step. Up to 100 steps are kept per open document, in memory only. AI runs, check steps, agents and loaded files are not steps: undoing never removes what they added.
