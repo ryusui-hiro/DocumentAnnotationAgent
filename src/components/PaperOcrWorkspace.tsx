@@ -320,7 +320,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
       }, (number) => freshPage(target, number));
       if (!placed) throw new Error(tr({ ja: 'この文書の注釈ではありません。', en: 'These annotations belong to another document.', 'zh-CN': '这些注释属于其他文档。' }));
       updateSession(target.document.documentId, () => placed.session); setFilter('all'); setShowBoxes(true);
-      setNotice([tr({ ja: '{count}件を読み込みました', en: 'Loaded {count}', 'zh-CN': '已载入 {count} 条' }, { count: placed.added }), placed.review ? tr({ ja: '位置の確認 {count}件', en: '{count} to check', 'zh-CN': '待检查位置 {count} 条' }, { count: placed.review }) : '', placed.kept ? tr({ ja: '今の注釈を優先 {count}件', en: '{count} kept as they are now', 'zh-CN': '保留现有 {count} 条' }, { count: placed.kept }) : '', placed.missing ? tr({ ja: 'ページなし {count}件', en: '{count} without a page', 'zh-CN': '无对应页面 {count} 条' }, { count: placed.missing }) : ''].filter(Boolean).join(' · '));
+      setNotice([tr({ ja: '{count}件を読み込みました', en: 'Loaded {count}', 'zh-CN': '已载入 {count} 条' }, { count: placed.added }), placed.review ? tr({ ja: '位置の確認 {count}件', en: '{count} to check', 'zh-CN': '待检查位置 {count} 条' }, { count: placed.review }) : '', placed.kept ? tr({ ja: '今の注釈を優先 {count}件', en: '{count} kept as they are now', 'zh-CN': '保留现有 {count} 条' }, { count: placed.kept }) : '', placed.missing ? tr({ ja: '置けない注釈 {count}件', en: '{count} could not be placed', 'zh-CN': '无法放置 {count} 条' }, { count: placed.missing }) : ''].filter(Boolean).join(' · '));
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
     finally { setLoading(false); }
   };

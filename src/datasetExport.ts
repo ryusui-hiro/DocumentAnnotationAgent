@@ -1,4 +1,4 @@
-import { humanReviewed, toRecord, toWebAnnotation, type AnnotationRecord, placeholderLabels } from './annotationContract';
+import { humanReviewed, originName, toRecord, toWebAnnotation, type AnnotationRecord, placeholderLabels } from './annotationContract';
 import type { PageElements } from './pageElements';
 import type { PaperBlock, PaperOcrDemo } from './paperOcrTypes';
 import { polygonArea } from './shapes';
@@ -85,7 +85,7 @@ export function datasetFiles(plan: DatasetPlan, options: DatasetOptions, images:
       return {
         id: index + 1, image_id: ids.get(item.image), category_id: category.get(item.label)! + 1, iscrowd: 0, bbox: [round(x * width), round(y * height), round(w * width), round(h * height)],
         area: round((shape ? polygonArea(shape.points) : w * h) * width * height), segmentation: shape ? [shape.points.flatMap((point) => [round(point.x * width), round(point.y * height)])] : [],
-        attributes: { annotation: item.record.id, origin: item.record.origin.type, human_reviewed: item.record.review.human, ...(item.record.origin.model ? { model: item.record.origin.model } : {}) },
+        attributes: { annotation: item.record.id, origin: originName(item.record), human_reviewed: item.record.review.human, ...(item.record.origin.model ? { model: item.record.origin.model } : {}) },
       };
     });
     files.push({ path: `coco/${split}.json`, text: JSON.stringify({
@@ -103,7 +103,7 @@ export function datasetFiles(plan: DatasetPlan, options: DatasetOptions, images:
     schemaVersion: '1.0', scope: options.scope, labels: plan.labels, formats: options.formats,
     documents: splits.flatMap((split) => plan.documents[split].map((key) => { const item = plan.items.find((entry) => entry.documentKey === key)!; return { split, fileName: item.record.target.fileName, sourceSha256: item.record.target.sourceSha256 ?? null, converter: item.session.document.converter ?? null }; })),
     images: [...new Map(plan.items.map((item) => [item.image, item] as const)).values()].map((item) => ({ file: item.image, split: item.split, page: item.pageNumber, ...size(item), pageWidth: item.record.target.page.width, pageHeight: item.record.target.page.height, crop: null })),
-    counts: { annotations: plan.items.length, humanReviewed: plan.items.filter((item) => item.record.review.human).length, byOrigin: Object.fromEntries([...new Set(plan.items.map((item) => item.record.origin.type))].map((type) => [type, plan.items.filter((item) => item.record.origin.type === type).length])) },
+    counts: { annotations: plan.items.length, humanReviewed: plan.items.filter((item) => item.record.review.human).length, byOrigin: Object.fromEntries([...new Set(plan.items.map((item) => originName(item.record)))].map((type) => [type, plan.items.filter((item) => originName(item.record) === type).length])) },
     warnings: plan.warnings,
   }, null, 2) });
   return files;

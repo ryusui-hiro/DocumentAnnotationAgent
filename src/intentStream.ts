@@ -1,6 +1,6 @@
 import { readResponseJson } from './responseJson';
 import { tr } from './i18n';
-import type { PaperBlock, PaperPageResult } from './paperOcrTypes';
+import { annotationRoutes, type PaperBlock, type PaperPageResult } from './paperOcrTypes';
 import { enforceHumanLabel, type HumanLabelRule } from './documentLabelRules';
 
 const blockTypes = new Set(['region', 'title', 'heading', 'text', 'figure', 'table', 'equation', 'caption']);
@@ -34,7 +34,8 @@ function validatedResult(value: unknown, expectedPage: number, labelRules: reado
     || !text(value.provider, 200) || !text(value.generatedAt, 100)) throw new Error('The AI returned an invalid final page result.');
   const blocks = value.blocks.map((block) => enforceHumanLabel(validatedIntentBlock(block), labelRules));
   if (new Set(blocks.map((block) => block.id)).size !== blocks.length) throw new Error('The final result contains duplicate annotation IDs.');
-  return { ...value, blocks, status: 'complete' } as unknown as PaperPageResult;
+  const { route, ...rest } = value; const known = annotationRoutes.find((item) => item === route);
+  return { ...rest, ...(known ? { route: known } : {}), blocks, status: 'complete' } as unknown as PaperPageResult;
 }
 
 export type IntentActivity = { phase: string; message: string; pageNumber: number };

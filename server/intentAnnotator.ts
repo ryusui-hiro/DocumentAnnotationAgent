@@ -72,7 +72,7 @@ export async function runIntentAnnotationWithCodex(
     const scanner = (finalItem?.id ? scanners.get(finalItem.id) : undefined) ?? (scanners.size === 1 ? [...scanners.values()][0] : undefined) ?? new IntentBlockStream(args.pageNumber, onBlock, args.labelRules);
     const result = scanner!.finish(finalText);
     args.onActivity?.({ phase: 'complete', message: 'Final annotations are ready.' });
-    return { pageNumber: args.pageNumber, sourcePageNumber: args.sourcePageNumber ?? args.pageNumber, ...result, model, provider: 'codex-app-server', generatedAt: new Date().toISOString(), usage };
+    return { pageNumber: args.pageNumber, sourcePageNumber: args.sourcePageNumber ?? args.pageNumber, ...result, model, provider: 'codex-app-server', route: 'picture', generatedAt: new Date().toISOString(), usage };
   } catch (error) { args.signal?.throwIfAborted(); throw streamError ?? error; }
   finally { args.signal?.removeEventListener('abort', abort); client.close(); await rm(directory, { recursive: true, force: true }); }
 }

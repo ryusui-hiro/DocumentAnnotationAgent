@@ -9,8 +9,8 @@ export function scopeIntentResult(result: PaperPageResult, runId: string): Paper
 
 /** A successful final model response replaces provisional/old AI output, while human work and annotations added by check steps or a connected agent are kept. */
 export function reconcileIntentPage(previous: PaperPageResult | undefined, result: PaperPageResult): PaperPageResult {
-  const keptBlocks = (previous?.blocks ?? []).filter((block) => block.source === 'manual' || block.source === 'recipe' || block.editedByHuman || block.agent)
-    .map((block) => block.source === 'ai' && !block.agent && !block.run && previous?.model ? { ...block, run: { provider: previous.provider, model: previous.model, generatedAt: previous.generatedAt } } : block);
+  const keptBlocks = (previous?.blocks ?? []).filter((block) => block.source === 'manual' || block.source === 'recipe' || block.editedByHuman || block.agent || block.imported)
+    .map((block) => block.source === 'ai' && !block.agent && !block.imported && !block.run && previous?.model ? { ...block, run: { provider: previous.provider, model: previous.model, generatedAt: previous.generatedAt, ...(previous.route ? { route: previous.route } : {}) } } : block);
   const keptIds = new Set(keptBlocks.map((block) => block.id));
   return { ...result, status: 'complete', blocks: [...keptBlocks, ...result.blocks.filter((block) => !keptIds.has(block.id)).map((block) => ({ ...block, source: 'ai' as const, provisional: false }))] };
 }

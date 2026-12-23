@@ -22,6 +22,11 @@ export function shapeBox(points: readonly ShapePoint[]): NormalizedTextBox {
   return { x: x.start, y: y.start, width: x.size, height: y.size };
 }
 
+export function unionBox(boxes: readonly NormalizedTextBox[]): NormalizedTextBox {
+  const x = Math.min(...boxes.map((box) => box.x)); const y = Math.min(...boxes.map((box) => box.y));
+  return { x, y, width: Math.max(...boxes.map((box) => box.x + box.width)) - x, height: Math.max(...boxes.map((box) => box.y + box.height)) - y };
+}
+
 /** Carries the points along when the box around them is moved or resized. */
 export function withBox<T extends { bbox: NormalizedTextBox; shape?: AnnotationShape }>(item: T, bbox: NormalizedTextBox): T {
   if (!item.shape) return { ...item, bbox };

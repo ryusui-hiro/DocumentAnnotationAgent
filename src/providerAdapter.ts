@@ -236,7 +236,7 @@ export async function runIntentAnnotationWithChat(args: ChatArgs): Promise<Inten
     result = scanner.finish(cleanModelJson(typeof repairedText === 'string' ? repairedText : ''));
   }
   args.onActivity?.({ phase: 'complete', message: 'Final annotations are ready.' });
-  return { pageNumber: args.pageNumber, sourcePageNumber: args.sourcePageNumber ?? args.pageNumber, ...result, model: args.model || model, provider: args.provider, generatedAt: new Date().toISOString(), usage };
+  return { pageNumber: args.pageNumber, sourcePageNumber: args.sourcePageNumber ?? args.pageNumber, ...result, model: args.model || model, provider: args.provider, route: 'picture', generatedAt: new Date().toISOString(), usage };
 }
 
 export type AdapterArgs = IntentAnnotationInput & { client: ProviderClient; baseURL?: string; deployment?: string; provider: ApiProviderId; transport?: ProviderTransport };

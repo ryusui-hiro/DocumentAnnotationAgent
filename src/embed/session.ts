@@ -71,7 +71,7 @@ export function parseAnnotation(value: unknown): SessionAnnotation {
     uncertain: value.uncertain === true, uncertaintyReason: optionalText(value.uncertaintyReason, sessionLimits.note, 'uncertaintyReason') ?? '',
     provisional: value.provisional === true, editedByHuman: value.editedByHuman === true,
     ...(value.shape === undefined ? {} : { shape: parseShape(value.shape) }),
-    ...(value.locked === true ? { locked: true } : {}), ...(value.agent === true ? { agent: true } : {}),
+    ...(value.locked === true ? { locked: true } : {}), ...(value.agent === true ? { agent: true } : {}), ...(value.imported === true ? { imported: true } : {}),
     ...(isRecord(value.recipe) && Number.isInteger(value.recipe.revision) ? { recipe: { id: text(value.recipe.id, 300, 'recipe'), revision: Number(value.recipe.revision) } } : {}),
     ...(value.source === 'manual' || value.source === 'ai' || value.source === 'recipe' ? { source: value.source } : {}),
     ...(label === undefined ? {} : { label }), ...(note === undefined ? {} : { note }), ...(layoutHash === undefined ? {} : { layoutHash }),
