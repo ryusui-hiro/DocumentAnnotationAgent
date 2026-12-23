@@ -1,0 +1,30 @@
+{
+  "equipment": [
+    { "id": "PI-101", "name": { "ja": "ポンプ出口圧力", "en": "Pump outlet pressure", "zh-CN": "泵出口压力" }, "kind": "pressure", "unit": "kPa", "min": 200, "max": 600, "staleAfterSeconds": 3600, "elementId": "gauge-pi-101" },
+    { "id": "PI-102", "name": { "ja": "ポンプ出口圧力", "en": "Pump outlet pressure", "zh-CN": "泵出口压力" }, "kind": "pressure", "unit": "kPa", "min": 200, "max": 600, "staleAfterSeconds": 3600, "elementId": "gauge-pi-102" },
+    { "id": "TI-301", "name": { "ja": "軸受温度", "en": "Bearing temperature", "zh-CN": "轴承温度" }, "kind": "digital", "unit": "°C", "min": 10, "max": 80, "staleAfterSeconds": 3600, "elementId": "display-ti-301" },
+    { "id": "LG-201", "name": { "ja": "タンク液面", "en": "Tank level", "zh-CN": "储罐液位" }, "kind": "level", "unit": "%", "min": 20, "max": 90, "staleAfterSeconds": 3600, "elementId": "tank-lg-201" },
+    { "id": "LG-202", "name": { "ja": "タンク液面", "en": "Tank level", "zh-CN": "储罐液位" }, "kind": "level", "unit": "%", "min": 20, "max": 90, "staleAfterSeconds": 3600, "elementId": "tank-lg-202" },
+    { "id": "FI-401", "name": { "ja": "戻り流量", "en": "Return flow", "zh-CN": "回流流量" }, "kind": "digital", "unit": "L/min", "min": 5, "max": 40, "staleAfterSeconds": 3600, "elementId": "sensor-fi-401" },
+    { "id": "PI-103", "name": { "ja": "排水圧力", "en": "Drain pressure", "zh-CN": "排水压力" }, "kind": "pressure", "unit": "kPa", "min": 50, "max": 300, "staleAfterSeconds": 3600, "elementId": "gauge-pi-103" },
+    { "id": "TI-302", "name": { "ja": "軸受温度", "en": "Bearing temperature", "zh-CN": "轴承温度" }, "kind": "digital", "unit": "°C", "min": 10, "max": 80, "staleAfterSeconds": 3600, "elementId": "display-ti-302", "candidate": true }
+  ],
+  "observations": [
+    { "id": "obs-101-2", "equipmentId": "PI-101", "value": 412, "unit": "kPa", "ageSeconds": 300 },
+    { "id": "obs-101-1", "equipmentId": "PI-101", "value": 405, "unit": "kPa", "ageSeconds": 1500 },
+    { "id": "obs-101-2", "equipmentId": "PI-101", "value": 412, "unit": "kPa", "ageSeconds": 300 },
+    { "id": "obs-101-0", "equipmentId": "PI-101", "value": 88, "unit": "kPa", "ageSeconds": 60, "binding": "0" },
+    { "id": "obs-102-1", "equipmentId": "PI-102", "value": 398, "unit": "kPa", "ageSeconds": 2700 },
+    { "id": "obs-102-2", "equipmentId": "PI-102", "value": null, "unit": "kPa", "ageSeconds": 480, "unreadable": true },
+    { "id": "obs-301-1", "equipmentId": "TI-301", "value": 61, "unit": "°C", "ageSeconds": 3000 },
+    { "id": "obs-301-2", "equipmentId": "TI-301", "value": 149, "unit": "°F", "ageSeconds": 420 },
+    { "id": "obs-201-1", "equipmentId": "LG-201", "value": 64, "unit": "%", "ageSeconds": 93600 },
+    { "id": "obs-202-1", "equipmentId": "LG-202", "value": 88, "unit": "%", "ageSeconds": 2400 },
+    { "id": "obs-202-2", "equipmentId": "LG-202", "value": 94, "unit": "%", "ageSeconds": 360 },
+    { "id": "obs-401-1", "equipmentId": "FI-401", "value": 22, "unit": "L/min", "ageSeconds": 900, "source": "sensor" },
+    { "id": "obs-401-2", "equipmentId": "FI-401", "value": null, "unit": "L/min", "ageSeconds": 240, "source": "sensor" },
+    { "id": "obs-103-1", "equipmentId": "PI-103", "value": 140, "unit": "kPa", "ageSeconds": 540, "clock": "unknown" },
+    { "id": "obs-302-1", "equipmentId": "TI-302", "value": 48, "unit": "°C", "ageSeconds": 540 },
+    { "id": "obs-101-3", "equipmentId": "PI-101", "value": 420, "unit": "kPa", "ageSeconds": 0, "afterSeconds": 8 }
+  ]
+}

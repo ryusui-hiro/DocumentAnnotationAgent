@@ -52,6 +52,22 @@ test('a lost connection is an unknown result, and reconnecting continues the sam
   assert.equal(other.get('lost')!.status, 'disconnected', 'a runner that never saw the run does not start it');
 });
 
+test('sending again keeps the id: a runner that has the run reattaches, and one that never got it starts it', async () => {
+  const fake = runner(); const book = new RunBook(fake);
+  await book.start({ steps: 4, faults: { loseAfter: 1 } }, {}, 'again');
+  await until(() => book.get('again')?.status === 'disconnected');
+  book.resend('again'); book.resend('again');
+  await until(() => book.get('again')?.status === 'passed');
+  book.resend('again');
+  assert.deepEqual([fake.started, values(book.get('again')), book.records.length], [['again'], [0, 1, 2, 3], 1]);
+  const fresh = runner(); const other = new RunBook(fresh);
+  other.restore([{ ...book.get('again')!, status: 'sent', samples: [], nextSeq: 0 }]);
+  other.resend('again');
+  await until(() => fresh.started.length > 0);
+  assert.deepEqual(fresh.started, ['again']);
+  other.dispose();
+});
+
 test('silence, stopping and the queue: only the runner confirms a stop, and finished runs stay', async () => {
   const silent = new RunBook(runner(), { silenceMs: 30 });
   await silent.start({ steps: 1, faults: { silent: true } }, {}, 'quiet');

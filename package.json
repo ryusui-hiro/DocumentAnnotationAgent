@@ -34,7 +34,7 @@
     "tauri:build": "tauri build",
     "prepare:desktop-runtime": "npm run build:annotator && node scripts/prepare-tauri-runtime.mjs",
     "build:pages": "tsc --noEmit && vite build --mode pages",
-    "build:embed": "tsc --noEmit && vite build --config vite.embed.config.ts",
+    "build:embed": "tsc --noEmit && vite build --config vite.embed.config.ts && vite build --config vite.embed.config.ts --mode observations",
     "build:annotator": "vite build --config vite.annotator.config.ts && vite build --config vite.annotator.config.ts --mode mcp-view && tsc -p tsconfig.annotator.json",
     "build:extension": "tsc --noEmit && node scripts/build-extension.mjs",
     "test:extension": "node scripts/test-extension.mjs",

@@ -1,0 +1,31 @@
+.obs-main { align-content: start; gap: 16px; }
+.wst-preview > .obs-stage { position: relative; max-width: 680px; cursor: default; }
+.obs-tag { position: absolute; transform: translateY(5px); }
+.wst-shell .obs-tag { display: grid; min-height: 0; justify-items: start; gap: 0; max-width: 32%; padding: 3px 7px; border-color: #d6d5cf; border-radius: 6px; line-height: 1.35; text-align: left; }
+.wst-shell .obs-tag[aria-pressed='true'] { border-color: #1f6f66; box-shadow: 0 0 0 1px #1f6f66; }
+.obs-tag b { font-variant-numeric: tabular-nums; }
+.obs-tag[data-tone='ok'] .obs-state { color: #1f6f66; }
+.obs-tag[data-tone='limit'] { background: #fbe9e7; } .obs-tag[data-tone='limit'] .obs-state { color: #a33a2c; }
+.obs-tag[data-tone='doubt'] { background: #fdf4e2; } .obs-tag[data-tone='doubt'] .obs-state { color: #8a5a12; }
+.obs-evidence { width: 100%; max-width: 680px; box-sizing: border-box; padding: 12px 16px; background: #fff; }
+.wst-preview > .obs-evidence { max-width: 680px; cursor: default; }
+.obs-evidence table { width: 100%; margin-top: 8px; border-collapse: collapse; table-layout: fixed; }
+.obs-evidence :is(th, td) { padding: 5px 8px; border-top: 1px solid #eeede8; overflow-wrap: anywhere; text-align: left; vertical-align: top; font-variant-numeric: tabular-nums; }
+.obs-evidence tr > th:first-child { width: 88px; color: #63635d; font-weight: 400; }
+.obs-evidence img { display: block; width: 100%; max-width: 240px; }
+.obs-badges { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.obs-list .wst-row { grid-template-columns: minmax(0, 1fr) auto; }
+.obs-list .wst-row > span:first-child { display: grid; width: 100%; }
+.obs-fields { display: grid; gap: 8px; padding: 4px 12px 12px; }
+.obs-fields label { display: grid; gap: 2px; }
+.obs-fields :is(input, select) { width: 100%; box-sizing: border-box; min-height: 32px; padding: 4px 8px; border: 1px solid #d6d5cf; border-radius: 6px; background: #fff; }
+.obs-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.obs-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+.wst-shell li.obs-line { padding: 3px 4px; }
+.obs-time { color: #63635d; font-variant-numeric: tabular-nums; }
+@media (max-width: 760px) {
+  .wst-preview.obs-main { padding: 12px; }
+  .wst-shell .obs-tag { padding: 1px 4px; }
+  .wst-shell[data-testid='observation-board'] h1 { flex-basis: 70%; }
+  .obs-tag .obs-extra { display: none; }
+}
