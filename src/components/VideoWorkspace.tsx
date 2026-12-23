@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, Download, Eye, Film, LoaderCircle, Pause, Pencil, PersonStanding, Play, Sparkles, StopCircle, Upload, X } from 'lucide-react';
 import { apiFetch } from '../api';
 import { readResponseJson } from '../responseJson';
-import { usesBrowserRuntime } from '../runtime';
+import { missingApiKey, requestModel } from '../settings';
 import { useI18n } from '../i18n';
 import { escapeCsvCell } from '../csv';
 import { safeExtractionName } from '../extraction';
@@ -111,9 +111,10 @@ export default function VideoWorkspace({ session, settings, apiKey, headerSlot, 
   const selected = segments.find((segment) => segment.id === selectedId) ?? null;
   const current = segments.find((segment) => time >= segment.timeRange.start && time < segment.timeRange.end && !segment.rejected);
   // The capability table decides whether the clip can be sent; frames, skeleton and measurements are always sent.
-  const clipUnavailable = videoUnavailableReason(settings.model, settings.provider);
+  const model = requestModel(settings);
+  const clipUnavailable = videoUnavailableReason(model, settings.provider);
   const videoCapable = clipUnavailable === null;
-  const modelLabel = modelCapabilities(settings.model)?.label ?? settings.model;
+  const modelLabel = modelCapabilities(model)?.label ?? model;
   const exportReady = segments.length > 0 && pending.length === 0 && !busy;
   const primary: 'pose' | 'run' | 'review' | 'export' = !session.track ? 'pose' : !segments.length ? 'run' : pending.length ? 'review' : 'export';
   const providerName = settings.provider === 'codex-app-server' ? 'Codex App Server' : settings.provider === 'azure-openai' ? 'Azure OpenAI' : settings.provider === 'openai-compatible' ? 'Compatible API' : 'OpenAI API';
@@ -228,7 +229,7 @@ export default function VideoWorkspace({ session, settings, apiKey, headerSlot, 
 
   const run = async () => {
     if (busy || !session.track || instruction.trim().length < 2) return;
-    if (!measureOnly && usesBrowserRuntime(settings.apiServerUrl) && !apiKey.trim()) { onOpenSettings?.(); setError(tr({ ja: '設定にAPIエンドポイントとキーを入力してください。', en: 'Enter your API endpoint and key in Settings to run AI.', 'zh-CN': '请在设置中输入 API 端点和密钥以运行 AI。' })); return; }
+    if (!measureOnly && missingApiKey(settings, apiKey)) { onOpenSettings?.(); setError(tr({ ja: '設定にAPIエンドポイントとキーを入力してください。', en: 'Enter your API endpoint and key in Settings to run AI.', 'zh-CN': '请在设置中输入 API 端点和密钥以运行 AI。' })); return; }
     const abort = new AbortController(); abortRef.current = abort; setError(''); setNotice('');
     const actionLabels = [...new Set(labelsText.split(/\n|,|、/u).map((label) => label.trim()).filter(Boolean))].slice(0, 24);
     try {
@@ -248,7 +249,7 @@ export default function VideoWorkspace({ session, settings, apiKey, headerSlot, 
         body: JSON.stringify({
           videoId: session.id, instruction, track: session.track, frames, ...(clip ? { clip } : {}),
           ...(session.reference ? { reference: { track: session.reference.track, label: session.reference.label } } : {}),
-          ...(actionLabels.length ? { actionLabels } : {}), model: settings.model, measureOnly, settings: { ...settings, apiKey },
+          ...(actionLabels.length ? { actionLabels } : {}), model, measureOnly, settings: { ...settings, apiKey },
         }),
       }, settings.apiServerUrl);
       const result = await readResponseJson<VideoAnalysisResult & { error?: string }>(response);

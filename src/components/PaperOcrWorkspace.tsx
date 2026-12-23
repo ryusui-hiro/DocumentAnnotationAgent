@@ -7,7 +7,7 @@ import { runDocumentPagePool, type PagePoolProgress } from '../documentPagePool'
 import { humanLabelRuleLimits, prepareHumanLabelRules, type HumanLabelRule } from '../documentLabelRules';
 import { createRecipe, nextRevision, parseRecipe, recipeFileName, type InspectionRecipe } from '../inspectionRecipe';
 import { applyPlanned, layoutKey, type PlannedAnnotation } from '../recipeChecks';
-import { modelCatalog } from '../settings';
+import { missingApiKey, modelCatalog, requestModel } from '../settings';
 import { assetUrl, usesBrowserRuntime } from '../runtime';
 import { REPOSITORY_URL } from '../product';
 import { languages, useI18n } from '../i18n';
@@ -54,7 +54,8 @@ const blockLabel = (block: PaperBlock) => block.label?.trim() || block.type;
 /** The same document surface is used for uploads, manual annotation, intent runs, and the optional paper demo. */
 export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, apiKey, onUsage }: WorkspaceProps) {
   const { language, setLanguage, tr } = useI18n();
-  const modelLabel = modelCatalog.find((item) => item.id === settings.model)?.label ?? settings.model;
+  const model = requestModel(settings);
+  const modelLabel = modelCatalog.find((item) => item.id === model)?.label ?? model;
   const [sessions, setSessions] = useState<PaperOcrDemo[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [pageNumber, setPageNumber] = useState(1);
@@ -312,7 +313,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
 
   const runIntent = async () => {
     if (!session || locked || !instruction.trim() || preparedLabelRules.issue) return;
-    if (usesBrowserRuntime(settings.apiServerUrl) && !apiKey.trim()) { onOpenSettings?.(); setError(tr({ ja: '設定にAPIエンドポイントとキーを入力してください。', en: 'Enter your API endpoint and key in Settings to run AI.', 'zh-CN': '请在设置中输入 API 端点和密钥以运行 AI。' })); return; }
+    if (missingApiKey(settings, apiKey)) { onOpenSettings?.(); setError(tr({ ja: '設定にAPIエンドポイントとキーを入力してください。', en: 'Enter your API endpoint and key in Settings to run AI.', 'zh-CN': '请在设置中输入 API 端点和密钥以运行 AI。' })); return; }
     const source = session; const abort = new AbortController(); abortRef.current = abort; stopRef.current = false;
     const runId = crypto.randomUUID();
     const labelRules = structuredClone(preparedLabelRules.rules);
@@ -334,7 +335,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
           const pageRunId = `${runId}:p${target}`;
           const response = await apiFetch('/api/ai/intent-stream', {
             method: 'POST', signal, headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-            body: JSON.stringify({ documentId: source.document.documentId, pageNumber: target, sourcePageNumber: sourceNumber(source, target), instruction, labelRules, model: settings.model, settings: { ...settings, apiKey } }),
+            body: JSON.stringify({ documentId: source.document.documentId, pageNumber: target, sourcePageNumber: sourceNumber(source, target), instruction, labelRules, model, settings: { ...settings, apiKey } }),
           }, settings.apiServerUrl);
           const result = await consumeIntentStream(response, {
             pageNumber: target, labelRules,

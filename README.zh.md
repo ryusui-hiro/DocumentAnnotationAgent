@@ -20,7 +20,7 @@
 - 导出带注释的 PDF、PNG 区域与备注（ZIP）、Markdown、JSON 和 CSV。
 - 通过内置的 MCP 服务器，让 Codex CLI 或 Claude Code 打开、注释并导出文档。
 
-在 GitHub Pages 在线应用中，输入 API 端点与密钥即可直接从浏览器运行 AI。PDF 和图像在浏览器中渲染，Office 文档使用重新排版的文本预览。密钥仅保留在当前标签页内。Codex 和原生 Office 导出需要文档 API 服务器。详见[英文 README](README.md)。
+在 GitHub Pages 在线应用中，输入 API 端点与密钥即可直接从浏览器运行 AI。选择“兼容 OpenAI 的 API”时，可使用任何支持 Chat Completions 或 Responses API 的服务器和任意模型名称；服务器不需要密钥时可留空。模型须支持图像输入，服务器须允许浏览器跨域访问（CORS）。Ollama 等本机服务器可通过 `http://localhost` 连接（Ollama 需将 `OLLAMA_ORIGINS` 设为在线应用的地址）。PDF 和图像在浏览器中渲染，Office 文档使用重新排版的文本预览。密钥仅保留在当前标签页内。Codex 和原生 Office 导出需要文档 API 服务器。详见[英文 README](README.md)。
 
 Astra Annotator（原名 Annotation Studio）是一个基于 React 和 Node.js 的文档注释应用。它逐页读取 PDF、Word、Excel 和 PowerPoint 文档，也可将 PNG、JPEG、WebP 和 TIFF 图片作为单页文档处理，并依据自然语言指令和注释指南标记相关区域。证据清晰且未请求审核的结果会自动添加；有歧义的结果会进入人工审核队列。
 

@@ -126,3 +126,38 @@ test('connection check is read-only and CORS/authentication failures are actiona
     return true;
   });
 });
+
+test('an OpenAI-compatible server works with Chat Completions only, a free model name and no key', { timeout: 5000 }, async () => {
+  assert.equal(normalizeStaticEndpoint('http://localhost:11434/v1', 'openai-compatible'), 'http://localhost:11434/v1/');
+  assert.equal(normalizeStaticEndpoint('https://chat.example.test/api/v1/chat/completions', 'openai-compatible'), 'https://chat.example.test/api/v1/');
+  assert.throws(() => normalizeStaticEndpoint('http://192.168.1.5:11434/v1', 'openai-compatible'), /HTTPS/);
+  assert.throws(() => normalizeStaticEndpoint('http://localhost:11434/v1', 'openai-api'), /HTTPS/);
+  const local: StaticProviderSettings = { ...settings, provider: 'openai-compatible', endpoint: 'http://localhost:11434/v1', apiKey: '', customModel: 'qwen2.5vl:7b' };
+  const requests: Array<{ path: string; headers: Headers; body: Record<string, any> }> = [];
+  const answer = JSON.stringify({ blocks: [block], warnings: [] });
+  const transport = { fetch: (async (url: string | URL | Request, init?: RequestInit) => {
+    const path = new URL(String(url)).pathname;
+    requests.push({ path, headers: new Headers(init?.headers), body: JSON.parse(String(init?.body ?? '{}')) });
+    if (path !== '/v1/chat/completions') throw new TypeError('Failed to fetch');
+    return new Response(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: answer }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`, { headers: { 'Content-Type': 'text/event-stream' } });
+  }) as typeof fetch };
+  const result = await runStaticIntent({ ...input, settings: local }, transport);
+  assert.equal(result.blocks[0]?.label, 'Exact Label');
+  assert.deepEqual(requests.map((request) => request.path), ['/v1/responses', '/v1/chat/completions']);
+  assert.equal(requests[1]!.body.model, 'qwen2.5vl:7b');
+  for (const { headers } of requests) assert.deepEqual([...headers.keys()].filter((name) => name === 'authorization' || name.startsWith('x-stainless-')), []);
+  requests.length = 0;
+  await runStaticIntent({ ...input, settings: { ...local, apiKey: 'user-session-fixture-key' } }, transport);
+  assert.deepEqual(requests.map((request) => [request.path, request.headers.get('authorization')]), [['/v1/chat/completions', 'Bearer user-session-fixture-key']]);
+  await assert.rejects(runStaticIntent({ ...input, settings: { ...local, customModel: ' ' } }, transport), /model name/);
+});
+
+test('the connection check names the models a compatible server has when the chosen one is missing', async () => {
+  const transport = { fetch: (async (url: string | URL | Request) => String(url).endsWith('/models')
+    ? Response.json({ object: 'list', data: [{ id: 'llava:7b' }] })
+    : Response.json({ error: { message: "model 'typo' not found" } }, { status: 404 })) as typeof fetch };
+  const outcome = await staticTestConnection({ ...settings, provider: 'openai-compatible', endpoint: 'https://chat.example.test/v1', customModel: 'typo' }, 'typo', undefined, transport);
+  assert.equal(outcome.ok, false);
+  assert.deepEqual(outcome.models, ['llava:7b']);
+  assert.match(outcome.message, /has this model/);
+});

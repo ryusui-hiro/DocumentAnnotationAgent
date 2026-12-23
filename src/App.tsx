@@ -70,6 +70,7 @@ import {
   loadSettings,
   loadUsageTotals,
   modelCatalog,
+  requestModel,
   persistSettings,
   persistUsageTotals,
 } from './settings';
@@ -602,6 +603,7 @@ function App() {
   const [codexModelsLoading, setCodexModelsLoading] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [providerModels, setProviderModels] = useState<string[]>([]);
   const [connectionTest, setConnectionTest] = useState<{ status: 'idle' | 'testing' | 'success' | 'error'; message: string }>({ status: 'idle', message: '' });
   const [candidateCorrections, setCandidateCorrections] = useState<Record<string, { label: string; note: string }>>({});
   const [candidateCorrectionScopes, setCandidateCorrectionScopes] = useState<Record<string, HumanDecisionScope>>({});
@@ -1579,10 +1581,15 @@ function App() {
       const response = await apiFetch('/api/ai/test', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: settings.model, settings: { ...settings, apiKey } }),
+        body: JSON.stringify({ model: requestModel(settings), settings: { ...settings, apiKey } }),
       }, settings.apiServerUrl);
       const result = await readResponseJson(response);
       if (!response.ok) throw new Error(result.error ?? t("API接続を確認できませんでした。"));
+      if (Array.isArray(result.models)) {
+        setProviderModels(result.models as string[]);
+        setConnectionTest({ status: result.ok ? 'success' : 'error', message: String(result.message) });
+        return;
+      }
       recordUsage(result.provider as ProviderId, result.model as string, result.usage as TokenUsage | undefined);
       setConnectionTest({ status: 'success', message: t("{value1} に接続できました。", { value1: String(result.model) }) });
     } catch (error) {
@@ -4092,6 +4099,7 @@ function App() {
         codexModels={codexModels}
         codexModelsLoading={codexModelsLoading}
         connectionTest={connectionTest}
+        providerModels={providerModels}
         onChange={changeSettings}
         onApiKeyChange={changeApiKey}
         onSave={saveConnectionSettings}

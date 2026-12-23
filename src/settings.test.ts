@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { AppSettings } from './types';
-import { API_KEY_STORAGE_KEY, SETTINGS_STORAGE_KEY, LANGUAGE_STORAGE_KEY, applySettingsPatch, defaultSettings, loadApiKey, loadLanguage, loadSettings, persistLanguage, persistSettings } from './settings';
+import { API_KEY_STORAGE_KEY, SETTINGS_STORAGE_KEY, LANGUAGE_STORAGE_KEY, applySettingsPatch, defaultSettings, loadApiKey, loadLanguage, loadSettings, persistLanguage, persistSettings, requestModel } from './settings';
 
 function memoryStorage() {
   const values = new Map<string, string>();
@@ -79,4 +79,14 @@ test('changing model or provider keeps the reasoning effort valid for the new se
   assert.equal(applySettingsPatch({ ...current, provider: 'codex-app-server', reasoningEffort: 'ultra' }, { provider: 'openai-api' }).reasoningEffort, 'medium');
   // Unrelated edits never touch the effort.
   assert.equal(applySettingsPatch(current, { endpoint: 'https://example.test/v1' }).reasoningEffort, 'none');
+});
+
+test('a custom model name is kept, but a document server still gets a catalog model', () => {
+  const storage = memoryStorage();
+  persistSettings({ ...defaultSettings, provider: 'openai-compatible', customModel: 'qwen2.5vl:7b' }, storage);
+  const saved = loadSettings(storage);
+  assert.equal(saved.customModel, 'qwen2.5vl:7b');
+  assert.equal(saved.model, defaultSettings.model);
+  // Tests run as the server build, where the free name must not be sent.
+  assert.equal(requestModel(saved), defaultSettings.model);
 });
