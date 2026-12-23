@@ -186,6 +186,13 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
     return () => { abort.abort(); urls.forEach(revokeSvgPreviewUrl); };
   }, [session?.document.documentId, settings.apiServerUrl]);
 
+  // Keep the selected box in view when it was chosen from the list, a search result or Next to review.
+  const pageReady = Boolean(previewUrls[pageNumber]);
+  useEffect(() => {
+    if (!selectedId || !pageReady) return;
+    const frame = requestAnimationFrame(() => pageRef.current?.querySelector(`[data-region-id="${CSS.escape(selectedId)}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' }));
+    return () => cancelAnimationFrame(frame);
+  }, [selectedId, pageNumber, pageReady]);
   const movePage = (value: number) => { if (!session) return; setPageNumber(Math.max(1, Math.min(session.document.pageCount, value))); setSelectedId(null); setDraft(null); setZoom(1); };
   const selectBlock = (block: PaperBlock) => {
     setSelectedId(block.id);
@@ -638,7 +645,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
             {showBoxes && visibleBlocks.map((block, index) => {
               const bbox = boxEdit?.id === block.id ? boxEdit.bbox : block.bbox;
               const editable = block.id === selectedId && activeTool === 'select' && !locked;
-              return <button key={block.id} className={`ocr-region${block.id === selectedId ? ' is-selected' : ''}${block.id === hoveredId ? ' is-hovered' : ''}${needsReview(block) ? ' is-uncertain' : ''}${editable ? ' is-editable' : ''}${boxEdit?.id === block.id ? ' is-editing' : ''}`} aria-label={`${block.label || tr(kindNames[block.type])} ${index + 1}`} title={editable ? tr({ ja: 'ドラッグで移動、角でサイズ変更（Shift+矢印で微調整）', en: 'Drag to move, drag a corner to resize (Shift+arrows to nudge)', 'zh-CN': '拖动以移动，拖动角以调整大小（Shift+方向键微调）' }) : undefined} style={{ left: `${bbox.x * 100}%`, top: `${bbox.y * 100}%`, width: `${bbox.width * 100}%`, height: `${bbox.height * 100}%`, '--block-color': paperBlockColors[block.type] } as CSSProperties} onClick={() => selectBlock(block)} onMouseEnter={() => setHoveredId(block.id)} onMouseLeave={() => setHoveredId(null)} onPointerDown={(event) => beginBoxEdit(event, block, 'move')} onPointerMove={moveBoxEdit} onPointerUp={finishBoxEdit} onPointerCancel={cancelBoxEdit}><span><b>{index + 1}</b><em>{block.label || tr(kindNames[block.type])}</em></span>{editable && resizeHandles.map((handle) => <i key={handle} className={`ocr-handle is-${handle}`} aria-hidden="true" onPointerDown={(event) => beginBoxEdit(event, block, handle)} />)}</button>;
+              return <button key={block.id} data-region-id={block.id} className={`ocr-region${block.id === selectedId ? ' is-selected' : ''}${block.id === hoveredId ? ' is-hovered' : ''}${needsReview(block) ? ' is-uncertain' : ''}${editable ? ' is-editable' : ''}${boxEdit?.id === block.id ? ' is-editing' : ''}`} aria-label={`${block.label || tr(kindNames[block.type])} ${index + 1}`} title={editable ? tr({ ja: 'ドラッグで移動、角でサイズ変更（Shift+矢印で微調整）', en: 'Drag to move, drag a corner to resize (Shift+arrows to nudge)', 'zh-CN': '拖动以移动，拖动角以调整大小（Shift+方向键微调）' }) : undefined} style={{ left: `${bbox.x * 100}%`, top: `${bbox.y * 100}%`, width: `${bbox.width * 100}%`, height: `${bbox.height * 100}%`, '--block-color': paperBlockColors[block.type] } as CSSProperties} onClick={() => selectBlock(block)} onMouseEnter={() => setHoveredId(block.id)} onMouseLeave={() => setHoveredId(null)} onPointerDown={(event) => beginBoxEdit(event, block, 'move')} onPointerMove={moveBoxEdit} onPointerUp={finishBoxEdit} onPointerCancel={cancelBoxEdit}><span><b>{index + 1}</b><em>{block.label || tr(kindNames[block.type])}</em></span>{editable && resizeHandles.map((handle) => <i key={handle} className={`ocr-handle is-${handle}`} aria-hidden="true" onPointerDown={(event) => beginBoxEdit(event, block, handle)} />)}</button>;
             })}
             {draft && <div className="ocr-draft-region" style={{ left: `${draft.x * 100}%`, top: `${draft.y * 100}%`, width: `${draft.width * 100}%`, height: `${draft.height * 100}%` }} />}
           </div> : <div className="ocr-loading">{previewErrors[pageNumber] ? <><FileText size={25} /><span>{previewErrors[pageNumber]}</span></> : <><LoaderCircle className="spin" size={25} /><span>{tr({ ja: 'ページを準備しています', en: 'Preparing page', 'zh-CN': '正在准备页面' })}</span></>}</div>}
