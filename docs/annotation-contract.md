@@ -4,15 +4,15 @@ One record describes every annotation, whether a person drew it, a model or a ru
 
 ## Record
 
-`schemaVersion` is `1.0`. One record is one JSON object, and `annotations.jsonl` in a [training data export](dataset-export.md) holds one per line.
+`schemaVersion` is `1.1`. One record is one JSON object, and `annotations.jsonl` in a [training data export](dataset-export.md) holds one per line. Files written as 1.0 still open.
 
 | Part | Holds |
 |---|---|
-| `target` | Document ID, file name, SHA-256 of the file, page number, page size in points, `layoutHash` of this rendering, and the selectors |
-| `target.selectors` | `RectSelector` (always), `ShapeSelector` (point, arrow, polyline, polygon), `ElementSelector` (the converter's element ID, and the cell or shape in the original when known), `TextQuoteSelector` |
+| `target` | Document ID, file name, SHA-256 of the file, page ID and number, page size in points, `layoutHash` of this rendering, and the selectors |
+| `target.selectors` | Alternatives for one place, the most exact first: `PolygonSelector`, `PolylineSelector` or `PointSelector` when a shape was drawn, `RectSelector` (always), `ElementSelector` (the converter's element ID, and the cell or shape in the original when known), `TextQuoteSelector` |
 | `body` | Label, comment, category, LaTeX |
-| `origin` | `manual`, `ai`, `rule`, `agent` or `demo`, with provider, model and time of the run, or the recipe and its revision |
-| `review` | `proposed`, `needs_review`, `auto`, `approved` or `corrected`. `human` is true only when a person drew, changed or confirmed it |
+| `origin` | `manual`, `ai`, `rule` or `imported`, with provider and model, or the recipe and its revision. `agent` marks an answer sent through MCP, `demo` a recorded one |
+| `review` | `proposed`, `needs_review`, `accepted` or `corrected`. `human` is true only when a person drew, changed or confirmed it |
 
 Coordinates in a record are page points from the top-left corner. Inside the app they run from 0 to 1.
 
@@ -20,8 +20,26 @@ Coordinates in a record are page points from the top-left corner. Inside the app
 
 - **The rectangle is always there.** Shapes, elements and quotes add to it, so a reader that knows only rectangles can still place every annotation.
 - **Element links are worked out, not stored in the workspace.** They follow from the box and the elements of the page when a record is made. An ID that the converter did not write is never made up; such an annotation says *Position only*.
-- **`auto` is not `approved`.** A model that reports no doubt has not been checked by a person. Training data can be limited to `human: true`.
-- **document-svg converts, Astra annotates.** Page geometry, element IDs and `data-source-id` come from document-svg 2.3.0. Astra reads them and does not recalculate them. The layer list proposed in document-svg #120 is not in that release, so this contract has not been agreed with that project. If it changes the names, `schemaVersion` goes up.
+- **`proposed` is not `accepted`.** A model that reports no doubt has not been checked by a person. Training data can be limited to `human: true`.
+- **document-svg converts, Astra annotates.** Page geometry, element IDs and `data-source-id` come from document-svg 2.3.0. Astra reads them and does not recalculate them.
+
+## The same words as document-svg
+
+document-svg closed issue #120 and publishes an annotation schema 1.0. It came after release 2.3.0, which Astra uses, so Astra reads and writes the format itself and calls none of the SDK's functions. Compared with commit `f2edacd`:
+
+| | document-svg 1.0 | Astra 1.1 |
+|---|---|---|
+| File | A sidecar with one `annotations` list per document | One record per line, each a valid `annotation` of that schema. Astra also opens a sidecar |
+| Position | `page-pt`, `normalized`, `svg-user`, `pixel`, `source` | Writes `page-pt`. Reads `page-pt`, `normalized` and `pixel`. The others need a matrix that is not in the file, so those annotations are counted as not placed |
+| Target without a position | An element ID or a quote is enough | Placed at a quote that is printed once. With an element ID alone it is placed and waits for review, because another release may number elements differently |
+| Several elements | `MultiRegionSelector` | The same |
+| Origin | `manual`, `ai`, `imported`, `rule` | The same, with `agent` and `demo` as extra fields |
+| Review | `proposed`, `needs_review`, `accepted`, `corrected`, `rejected` | The same. Rejected annotations are not loaded |
+| Rendering | `renditionId` | `target.page.layoutHash`. The two are calculated differently and are not compared |
+| Only there | `taxonomy`, `confidence`, `evidence`, `runId`, `promptVersion`, quote `prefix` and `suffix`, `conflictsWith`, time and layer selectors | Dropped on opening |
+| Only here | | File name, page number and size, category, LaTeX, `review.human`, `review.reason`, `review.partial` |
+
+`src/annotationContract.fixture.json` is `report-v1` from that project's own anchor fixtures (synthetic; MIT or Apache-2.0). A test opens it, writes it and opens the result again.
 
 ## Is a model's box right?
 
@@ -37,7 +55,7 @@ Coordinates outside the page, answers for another page, repeated IDs and streams
 
 ## Opening saved annotations
 
-The folder button next to *Annotations* reads a `.json` or `.jsonl` file onto the open document; dropping the file on the page does the same. It accepts this record, the app's JSON export from before the record existed, and the JSON export of the advanced workspace (page annotations only, not cell ranges).
+The folder button next to *Annotations* reads a `.json` or `.jsonl` file onto the open document; dropping the file on the page does the same. It accepts this record, a document-svg sidecar, the app's JSON export from before the record existed, and the JSON export of the advanced workspace (page annotations only, not cell ranges).
 
 | The open document | What happens |
 |---|---|

@@ -1,84 +1,124 @@
 import { tr } from './i18n';
 import { parseAnnotation } from './embed/session';
 import { elementName, findQuote, groundBlock, sourceName, type PageElements } from './pageElements';
-import { type PaperBlock, type PaperBlockType, type PaperOcrDemo, type PaperPageResult } from './paperOcrTypes';
-import { parseShape, withBox, type AnnotationShape } from './shapes';
+import { paperBlockColors, type PaperBlock, type PaperBlockType, type PaperOcrDemo, type PaperPageResult } from './paperOcrTypes';
+import { parseShape, shapeBox, unionBox, withBox, type AnnotationShape } from './shapes';
 import type { NormalizedTextBox } from './types';
 
 /**
  * One annotation as it is written to files (Issue #40). Manual work, rules, models and imports share this record.
- * Boxes are in the page's own units from the top-left corner. See docs/annotation-contract.md.
+ * It uses the words of document-svg's annotation schema 1.0 and adds fields that its readers ignore. See docs/annotation-contract.md.
  */
-export const RECORD_VERSION = '1.0';
-export type Selector =
-  | { type: 'RectSelector'; space: 'page-pt'; x: number; y: number; width: number; height: number }
-  | { type: 'ShapeSelector'; space: 'page-pt'; kind: AnnotationShape['kind']; points: Array<{ x: number; y: number }> }
-  | { type: 'ElementSelector'; id?: string; source?: string }
-  | { type: 'TextQuoteSelector'; exact: string };
+export const RECORD_VERSION = '1.1';
+type Space = { space: 'page-pt' };
+type RegionSelector =
+  | ({ type: 'RectSelector'; x: number; y: number; width: number; height: number } & Space)
+  | ({ type: 'PolygonSelector' | 'PolylineSelector'; points: Array<[number, number]>; kind: AnnotationShape['kind'] } & Space)
+  | ({ type: 'PointSelector'; x: number; y: number } & Space)
+  | { type: 'ElementSelector'; id: string; source?: string }
+  | { type: 'SourceSelector'; sourceId: string };
+export type Selector = RegionSelector | { type: 'MultiRegionSelector'; selectors: RegionSelector[] } | { type: 'TextQuoteSelector'; exact: string };
 export type AnnotationRecord = {
-  schemaVersion: typeof RECORD_VERSION; id: string;
+  schemaVersion: typeof RECORD_VERSION; id: string; revision: number; created?: string;
   target: { documentId: string; fileName: string; sourceSha256?: string; pageId: string; pageNumber: number; page: { width: number; height: number; layoutHash?: string }; selectors: Selector[] };
-  body: { label: string; comment: string; category: PaperBlockType; latex?: string };
-  origin: { type: 'manual' | 'ai' | 'rule' | 'agent' | 'demo'; provider?: string; model?: string; generatedAt?: string; recipe?: { id: string; revision: number } };
-  review: { status: 'proposed' | 'needs_review' | 'auto' | 'approved' | 'corrected'; requiresReview: boolean; human: boolean; reason?: string };
+  body: { kind: 'label' | 'comment'; label: string; comment: string; category: PaperBlockType; latex?: string };
+  origin: { type: 'manual' | 'ai' | 'rule' | 'imported'; agent?: true; demo?: true; provider?: string; model?: string; recipe?: { id: string; revision: number } };
+  /** `partial` marks what a run had written when it stopped. */
+  review: { status: 'proposed' | 'needs_review' | 'accepted' | 'corrected'; requiresReview: boolean; human: boolean; partial?: true; reason?: string };
 };
 export const pageId = (pageNumber: number) => `page-${String(pageNumber).padStart(4, '0')}`;
 
+function elementSelectors(elements: PageElements): Selector[] {
+  const named = elements.filter(elementName).slice(0, 100).map((element): RegionSelector => element.elementId ? { type: 'ElementSelector', id: element.elementId, ...(sourceName(element) ? { source: sourceName(element) } : {}) } : { type: 'SourceSelector', sourceId: sourceName(element) });
+  return named.length > 1 ? [{ type: 'MultiRegionSelector', selectors: named }] : named;
+}
+
+/** Selectors are alternatives for one place, the most exact first. */
 export function toRecord(session: PaperOcrDemo, page: PaperPageResult, block: PaperBlock, elements: PageElements = []): AnnotationRecord {
   const { document } = session; const size = document.pages.find((item) => item.pageNumber === page.pageNumber) ?? { width: 1, height: 1 };
-  const grounded = groundBlock(block, elements); const at = (x: number, y: number) => ({ x: x * size.width, y: y * size.height });
-  const run = block.run ?? page; const machine = block.source !== 'manual' && block.source !== 'recipe' && !block.agent;
+  const grounded = groundBlock(block, elements); const { shape, bbox } = block; const space = 'page-pt' as const;
+  const run = block.run ?? page; const machine = block.source !== 'manual' && block.source !== 'recipe' && !block.agent && !block.imported;
+  const points = shape?.points.map((point): [number, number] => [point.x * size.width, point.y * size.height]) ?? [];
   return {
-    schemaVersion: RECORD_VERSION, id: block.id,
+    schemaVersion: RECORD_VERSION, id: block.id, revision: 1, ...(machine && run.generatedAt ? { created: run.generatedAt } : {}),
     target: {
       documentId: document.documentId, fileName: document.fileName, ...(document.sourceHash ? { sourceSha256: document.sourceHash } : {}),
       pageId: pageId(page.pageNumber), pageNumber: page.pageNumber, page: { width: size.width, height: size.height, ...('layoutHash' in size && size.layoutHash ? { layoutHash: size.layoutHash } : {}) },
       selectors: [
-        { type: 'RectSelector', space: 'page-pt', ...at(block.bbox.x, block.bbox.y), width: block.bbox.width * size.width, height: block.bbox.height * size.height },
-        ...(block.shape ? [{ type: 'ShapeSelector' as const, space: 'page-pt' as const, kind: block.shape.kind, points: block.shape.points.map((point) => at(point.x, point.y)) }] : []),
-        ...grounded.elements.filter(elementName).slice(0, 100).map((element) => ({ type: 'ElementSelector' as const, ...(element.elementId ? { id: element.elementId } : {}), ...(sourceName(element) ? { source: sourceName(element) } : {}) })),
+        ...(!shape ? [] : shape.kind === 'point' ? [{ type: 'PointSelector' as const, space, x: points[0]![0], y: points[0]![1] }] : [{ type: shape.kind === 'polygon' ? 'PolygonSelector' as const : 'PolylineSelector' as const, space, kind: shape.kind, points }]),
+        { type: 'RectSelector', space, x: bbox.x * size.width, y: bbox.y * size.height, width: bbox.width * size.width, height: bbox.height * size.height },
+        ...elementSelectors(grounded.elements),
         ...(block.extractedText ? [{ type: 'TextQuoteSelector' as const, exact: block.extractedText }] : []),
       ],
     },
-    body: { label: block.label ?? '', comment: block.note ?? '', category: block.type, ...(block.latex ? { latex: block.latex } : {}) },
+    body: { kind: block.label ? 'label' : 'comment', label: block.label ?? '', comment: block.note ?? '', category: block.type, ...(block.latex ? { latex: block.latex } : {}) },
     origin: {
-      type: block.source === 'manual' ? 'manual' : block.source === 'recipe' ? 'rule' : block.agent ? 'agent' : block.source === 'ai' && !document.demo ? 'ai' : 'demo',
-      ...(machine ? Object.fromEntries((['provider', 'model', 'generatedAt'] as const).flatMap((name) => run[name] ? [[name, run[name]]] : [])) : {}), ...(block.recipe ? { recipe: block.recipe } : {}),
+      type: block.imported ? 'imported' : block.source === 'manual' ? 'manual' : block.source === 'recipe' ? 'rule' : 'ai', ...(block.agent ? { agent: true as const } : {}), ...(machine && (block.source !== 'ai' || document.demo) ? { demo: true as const } : {}),
+      ...(machine ? Object.fromEntries((['provider', 'model'] as const).flatMap((name) => run[name] ? [[name, run[name]]] : [])) : {}), ...(block.recipe ? { recipe: block.recipe } : {}),
     },
     review: {
-      status: block.provisional ? 'proposed' : block.uncertain ? 'needs_review' : block.source === 'manual' ? 'approved' : block.editedByHuman ? 'corrected' : 'auto',
-      requiresReview: Boolean(block.uncertain || block.provisional), human: humanReviewed(block), ...(block.uncertaintyReason ? { reason: block.uncertaintyReason } : {}),
+      status: block.provisional ? 'proposed' : block.uncertain ? 'needs_review' : block.source === 'manual' ? 'accepted' : block.editedByHuman ? 'corrected' : 'proposed',
+      requiresReview: Boolean(block.uncertain || block.provisional), human: humanReviewed(block), ...(block.provisional ? { partial: true as const } : {}), ...(block.uncertaintyReason ? { reason: block.uncertaintyReason } : {}),
     },
   };
 }
+/** Who made it, in one word. */
+export const originName = ({ origin }: AnnotationRecord) => origin.agent ? 'agent' : origin.demo ? 'demo' : origin.type;
 /** Only a person's own work or decision counts. A model that reports no doubt has not been reviewed. */
 export const humanReviewed = (block: PaperBlock) => !block.uncertain && !block.provisional && Boolean(block.source === 'manual' || block.editedByHuman);
 
 /** Names the app gives a new annotation until a person writes one. */
 export const placeholderLabels = new Set(['新しい注釈', 'New annotation', '新注释', 'メモ', 'Note', '备注']);
 export const fileLimits = { characters: 60_000_000, records: 20_000 } as const;
-export type Saved = { block: PaperBlock; pageNumber: number; fileName: string; sourceSha256?: string; layoutHash?: string; run: NonNullable<PaperBlock['run']> };
+/** `selectors` is set when the place can only be worked out on the open document: the file gives no page size, or no position at all. */
+export type Saved = { block: PaperBlock; pageNumber: number; fileName: string; sourceSha256?: string; layoutHash?: string; run: NonNullable<PaperBlock['run']>; selectors?: unknown[] };
 const isObject = (value: unknown): value is Record<string, any> => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 const words = (value: unknown, limit = 300) => typeof value === 'string' ? value.slice(0, limit) : '';
 const pageOf = (value: unknown) => { if (!Number.isInteger(value) || Number(value) < 1) throw new Error(tr({ ja: 'ページ番号が正しくありません。', en: 'Invalid page number.', 'zh-CN': '页码无效。' })); return Number(value); };
+type Place = { bbox: NormalizedTextBox; shape?: AnnotationShape };
 
-function fromRecord(value: Record<string, any>): Saved {
-  const { target, body, origin, review } = value;
-  if (value.schemaVersion !== RECORD_VERSION) throw new Error(tr({ ja: '注釈形式 {version} には対応していません。', en: 'Annotation format {version} is not supported.', 'zh-CN': '不支持注释格式 {version}。' }, { version: words(String(value.schemaVersion), 20) }));
-  if (![target, body, origin, review, target?.page].every(isObject) || !Array.isArray(target.selectors)) throw new Error(tr({ ja: '注釈の形式が正しくありません。', en: 'Invalid annotation.', 'zh-CN': '注释格式无效。' }));
-  const { width, height, layoutHash } = target.page; const pick = (type: string) => target.selectors.find((item: unknown) => isObject(item) && item.type === type && (item.space === undefined || item.space === 'page-pt'));
-  const rect = pick('RectSelector'); const drawn = pick('ShapeSelector');
-  if (!(width > 0 && height > 0) || !rect) throw new Error(tr({ ja: 'ページ上の位置がありません。', en: 'An annotation has no position on its page.', 'zh-CN': '注释缺少页面位置。' }));
+/** Shares of the page from the first selector of each sort that states them. Coordinates of the original file, whose matrix isn't in the record, are left alone. */
+function readPlace(selectors: unknown[], size: { width: number; height: number } | null): Place | null {
+  const scale = (item: Record<string, any>) => {
+    if (item.space === 'normalized') return { width: 1, height: 1 };
+    if (item.space === 'pixel') { const { width, height, devicePixelRatio = 1 } = isObject(item.viewport) ? item.viewport : {} as Record<string, any>; return width > 0 && height > 0 && devicePixelRatio > 0 ? { width: width * devicePixelRatio, height: height * devicePixelRatio } : null; }
+    return item.space === undefined || item.space === 'page-pt' ? size : null;
+  };
   // Dividing by the page size can end a hair outside the page.
   const share = (part: number, whole: number) => { const result = part / whole; return result > 1 && result < 1.0001 ? 1 : result; };
-  const shape = drawn && parseShape({ kind: drawn.kind, points: Array.isArray(drawn.points) ? drawn.points.map((point: any) => ({ x: share(point?.x, width), y: share(point?.y, height) })) : [] });
-  const source = ({ manual: 'manual', rule: 'recipe', ai: 'ai', agent: 'ai', demo: 'ai' } as Record<string, PaperBlock['source']>)[origin.type];
+  let bbox: NormalizedTextBox | undefined; let shape: AnnotationShape | undefined;
+  for (const item of selectors) {
+    if (!isObject(item)) continue;
+    const whole = scale(item); if (!whole) continue;
+    if (item.type === 'RectSelector') bbox ??= { x: share(item.x, whole.width), y: share(item.y, whole.height), width: share(item.width, whole.width), height: share(item.height, whole.height) };
+    const closed = item.type === 'PolygonSelector' || item.type === 'QuadSelector';
+    if (closed || item.type === 'PolylineSelector' || item.type === 'PointSelector' || item.type === 'ShapeSelector') {
+      const points = item.type === 'PointSelector' ? [item] : Array.isArray(item.points) ? item.points : [];
+      shape ??= parseShape({ kind: item.kind ?? (closed ? 'polygon' : item.type === 'PointSelector' ? 'point' : 'polyline'), points: points.map((point: any) => { const [x, y] = Array.isArray(point) ? point : [point?.x, point?.y]; return { x: share(x, whole.width), y: share(y, whole.height) }; }) });
+    }
+  }
+  return bbox || shape ? { bbox: bbox ?? shapeBox(shape!.points), ...(shape ? { shape } : {}) } : null;
+}
+
+/** A record of this app (1.0 and 1.1) or an annotation in document-svg's schema. Null for one that a person rejected. */
+function fromRecord(value: Record<string, any>, common: Record<string, any> = {}): Saved | null {
+  const { target, origin, review } = value; const body = isObject(value.body) ? value.body : {};
+  if (!/^1\.\d+$/u.test(String(value.schemaVersion))) throw new Error(tr({ ja: '注釈形式 {version} には対応していません。', en: 'Annotation format {version} is not supported.', 'zh-CN': '不支持注释格式 {version}。' }, { version: words(String(value.schemaVersion), 20) }));
+  if (![target, origin, review].every(isObject) || !Array.isArray(target.selectors)) throw new Error(tr({ ja: '注釈の形式が正しくありません。', en: 'Invalid annotation.', 'zh-CN': '注释格式无效。' }));
+  if (review.status === 'rejected') return null;
+  const own = isObject(target.page); const size = own && target.page.width > 0 && target.page.height > 0 ? { width: target.page.width, height: target.page.height } : null;
+  const place = readPlace(target.selectors, size); const loose = !place && !own;
+  if (!place && !loose) throw new Error(tr({ ja: 'ページ上の位置がありません。', en: 'An annotation has no position on its page.', 'zh-CN': '注释缺少页面位置。' }));
+  const source = ({ manual: 'manual', rule: 'recipe', ai: 'ai', agent: 'ai', demo: 'ai', imported: 'ai' } as Record<string, PaperBlock['source']>)[origin.type];
+  const human = typeof review.human === 'boolean' ? review.human : review.status === 'accepted' || review.status === 'corrected';
+  // 1.0 of this app called an unfinished answer `proposed`; in the shared schema that is any suggestion nobody has decided on.
+  const partial = value.schemaVersion === '1.0' && own ? review.status === 'proposed' : review.partial === true;
   const block = parseAnnotation({
-    id: value.id, type: body.category, bbox: { x: share(rect.x, width), y: share(rect.y, height), width: share(rect.width, width), height: share(rect.height, height) }, ...(shape ? { shape } : {}),
-    label: body.label, note: body.comment, latex: body.latex, extractedText: pick('TextQuoteSelector')?.exact, source, agent: origin.type === 'agent', recipe: origin.recipe,
-    uncertain: review.requiresReview === true && review.status !== 'proposed', provisional: review.status === 'proposed', uncertaintyReason: review.reason, editedByHuman: review.human === true || review.status === 'corrected',
+    id: value.id, type: Object.hasOwn(paperBlockColors, String(body.category)) || own ? body.category : 'region', bbox: place?.bbox ?? { x: 0, y: 0, width: 1, height: 1 }, ...(place?.shape ? { shape: place.shape } : {}),
+    label: body.label, note: body.comment, latex: body.latex, extractedText: target.selectors.find((item: unknown) => isObject(item) && item.type === 'TextQuoteSelector')?.exact, source, agent: origin.type === 'agent' || origin.agent === true, imported: origin.type === 'imported', recipe: origin.recipe,
+    uncertain: !partial && (review.requiresReview === true || review.status === 'needs_review' || !own && source === 'manual' && !human), provisional: partial, uncertaintyReason: review.reason, editedByHuman: human || review.status === 'corrected',
   });
-  return { block, pageNumber: pageOf(target.pageNumber), fileName: words(target.fileName), sourceSha256: words(target.sourceSha256) || undefined, layoutHash: words(layoutHash) || undefined, run: { provider: words(origin.provider), model: words(origin.model), generatedAt: words(origin.generatedAt) } };
+  return { block, pageNumber: pageOf(target.pageNumber ?? Number(/^page-(\d{1,6})$/u.exec(String(target.pageId))?.[1])), fileName: words(target.fileName), sourceSha256: words(target.sourceSha256 ?? common.sourceSha256) || undefined, layoutHash: words(target.page?.layoutHash) || undefined, run: { provider: words(origin.provider), model: words(origin.model), generatedAt: words(value.created ?? origin.generatedAt) }, ...(loose ? { selectors: target.selectors } : {}) };
 }
 
 /** The app's own JSON export, in every shape it has had: pages of blocks from this workspace, or flat records from the advanced one. */
@@ -95,17 +135,21 @@ function fromExport(value: Record<string, any>): Saved[] {
   });
 }
 
-/** Reads an annotation file: JSON Lines of records, or an earlier JSON export. Nothing is accepted when one line is wrong. */
+/** Reads an annotation file: JSON Lines of records, a document-svg sidecar, or an earlier JSON export. Nothing is accepted when one entry is wrong. */
 export function parseAnnotationFile(text: string): Saved[] {
   if (text.length > fileLimits.characters) throw new Error(tr({ ja: '注釈ファイルが大きすぎます。', en: 'The annotation file is too large.', 'zh-CN': '注释文件过大。' }));
   let whole: unknown; try { whole = JSON.parse(text); } catch { whole = undefined; }
   let saved: Saved[];
-  if (isObject(whole)) saved = whole.target ? [fromRecord(whole)] : fromExport(whole);
+  const read = (value: unknown, index: number, common?: Record<string, any>) => {
+    try { if (!isObject(value)) throw new Error(tr({ ja: '注釈の形式が正しくありません。', en: 'Invalid annotation.', 'zh-CN': '注释格式无效。' })); return fromRecord(value, common) ?? []; }
+    catch (cause) { throw new Error(tr(common ? { ja: '{line}件目: {reason}', en: 'Annotation {line}: {reason}', 'zh-CN': '第 {line} 条：{reason}' } : { ja: '{line}行目: {reason}', en: 'Line {line}: {reason}', 'zh-CN': '第 {line} 行：{reason}' }, { line: index + 1, reason: cause instanceof Error ? cause.message : String(cause) })); }
+  };
+  if (isObject(whole)) { const file = whole; saved = file.target ? [fromRecord(file) ?? []].flat() : typeof file.documentId === 'string' && Array.isArray(file.annotations) ? file.annotations.flatMap((item: unknown, index: number) => read(item, index, file)) : fromExport(file); }
   else {
     const lines = text.split('\n').filter((line) => line.trim());
-    saved = lines.map((line, index) => {
+    saved = lines.flatMap((line, index) => {
       let value: unknown; try { value = JSON.parse(line); } catch { throw new Error(tr({ ja: '注釈ファイルではありません。', en: 'This is not an annotation file.', 'zh-CN': '这不是注释文件。' })); }
-      try { if (!isObject(value)) throw new Error(tr({ ja: '注釈の形式が正しくありません。', en: 'Invalid annotation.', 'zh-CN': '注释格式无效。' })); return fromRecord(value); } catch (cause) { throw new Error(tr({ ja: '{line}行目: {reason}', en: 'Line {line}: {reason}', 'zh-CN': '第 {line} 行：{reason}' }, { line: index + 1, reason: cause instanceof Error ? cause.message : String(cause) })); }
+      return read(value, index);
     });
   }
   if (!saved.length || saved.length > fileLimits.records) throw new Error(tr({ ja: '配置できる注釈がありません。', en: 'The annotation file holds no annotations that can be placed.', 'zh-CN': '文件中没有可放置的注释。' }));
@@ -126,10 +170,12 @@ export function placeAnnotations(session: PaperOcrDemo, file: Saved[], elements:
   const other = own.length ? [] : file.filter((item) => item.fileName === document.fileName || !item.sourceSha256 || file.every((entry) => entry.sourceSha256 === file[0]!.sourceSha256));
   const known = new Set(session.pages.flatMap((page) => page.blocks.map((block) => block.id))); const pages = new Map(session.pages.map((page) => [page.pageNumber, page]));
   let recognised = own.length > 0;
-  for (const saved of own.length ? own : other) {
-    if (known.has(saved.block.id)) { result.kept += 1; recognised = true; continue; }
+  for (const entry of own.length ? own : other) {
+    if (known.has(entry.block.id)) { result.kept += 1; recognised = true; continue; }
+    const saved = entry.selectors ? resolveSaved(entry, entry.selectors, document.pages.find((item) => item.pageNumber === entry.pageNumber), elements.get(entry.pageNumber) ?? []) : entry;
+    if (!saved) { result.missing += 1; continue; }
     const page = document.pages.find((item) => item.pageNumber === saved.pageNumber);
-    const settled = own.length > 0 && page && (!saved.layoutHash || !page.layoutHash || saved.layoutHash === page.layoutHash);
+    const settled = own.length > 0 && page && !saved.selectors && (!saved.layoutHash || !page.layoutHash || saved.layoutHash === page.layoutHash);
     let number = saved.pageNumber; let block: PaperBlock = saved.run.model ? { ...saved.block, run: saved.run } : saved.block;
     if (!settled) {
       const order = [saved.pageNumber, ...document.pages.map((item) => item.pageNumber).filter((item) => item !== saved.pageNumber)];
@@ -145,6 +191,19 @@ export function placeAnnotations(session: PaperOcrDemo, file: Saved[], elements:
   }
   return recognised ? { ...result, session: { ...session, pages: [...pages.values()].sort((a, b) => a.pageNumber - b.pageNumber) } } : null;
 }
+/**
+ * Places an annotation that names an element or a quote instead of a position, or gives points without a page size. A stated position and
+ * a quote printed once are certain. An element ID alone is not, because another release of the converter may number elements differently.
+ */
+function resolveSaved(saved: Saved, selectors: unknown[], page: { width: number; height: number } | undefined, elements: PageElements): Saved | null {
+  if (!page) return null;
+  const settle = (place: Place): Saved => { const { selectors: _done, ...rest } = saved; return { ...rest, block: { ...saved.block, ...place } }; };
+  try { const place = readPlace(selectors, page); if (place) { parseAnnotation({ ...saved.block, ...place }); return settle(place); } } catch { return null; }
+  const quoted = findQuote(saved.block.extractedText, elements); if (quoted) return settle({ bbox: quoted });
+  const wanted = selectors.flatMap((item) => isObject(item) && item.type === 'MultiRegionSelector' && Array.isArray(item.selectors) ? item.selectors : [item]).filter(isObject);
+  const found = elements.filter((element) => wanted.some((item) => item.type === 'ElementSelector' && element.elementId === item.id || item.type === 'SourceSelector' && Boolean(element.sourceId) && element.sourceId === item.sourceId));
+  return found.length ? { ...saved, block: { ...saved.block, bbox: unionBox(found.map((element) => element.boundingBox)) } } : null;
+}
 /** The quote still stands inside the saved box, so the box a person drew is kept. */
 const near = (quote: NormalizedTextBox, box: NormalizedTextBox) => { const x = quote.x + quote.width / 2; const y = quote.y + quote.height / 2; return x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height; };
 
@@ -159,7 +218,7 @@ export function toWebAnnotation(record: AnnotationRecord) {
       source: `${target.sourceSha256 ? `urn:sha256:${target.sourceSha256}` : `urn:astra:document:${encodeURIComponent(target.documentId)}`}#page=${target.pageNumber}`,
       selector: target.selectors.flatMap((selector): object[] => selector.type === 'RectSelector' ? [{ type: 'FragmentSelector', conformsTo: 'http://www.w3.org/TR/media-frags/', value: `xywh=percent:${[percent(selector.x, width), percent(selector.y, height), percent(selector.width, width), percent(selector.height, height)].join(',')}` }]
         : selector.type === 'TextQuoteSelector' ? [selector]
-          : selector.type === 'ShapeSelector' ? [{ type: 'SvgSelector', value: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}"><${selector.kind === 'polygon' ? 'polygon' : 'polyline'} fill="none" stroke="black" points="${selector.points.map((point) => `${point.x},${point.y}`).join(' ')}"/></svg>` }] : []),
+          : selector.type === 'PolygonSelector' || selector.type === 'PolylineSelector' || selector.type === 'PointSelector' ? [{ type: 'SvgSelector', value: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}">${selector.type === 'PointSelector' ? `<circle cx="${selector.x}" cy="${selector.y}" r="1"/>` : `<${selector.type === 'PolygonSelector' ? 'polygon' : 'polyline'} fill="none" stroke="black" points="${selector.points.map((point) => point.join(',')).join(' ')}"/>`}</svg>` }] : []),
     },
   };
 }

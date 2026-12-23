@@ -112,3 +112,39 @@ test('the W3C form names the page, the place and the quote', () => {
   assert.deepEqual(first!.target.selector, [{ type: 'FragmentSelector', conformsTo: 'http://www.w3.org/TR/media-frags/', value: 'xywh=percent:10,20,30,10' }, { type: 'TextQuoteSelector', exact: '12 °C' }]);
   assert.match(JSON.stringify(area), /<polygon/u);
 });
+
+test('annotations in document-svg’s own schema keep their meaning through this app', async () => {
+  const fixture = JSON.parse(await readFile('src/annotationContract.fixture.json', 'utf8')); const open = session([], { sourceHash: fixture.sourceSha256 });
+  // The fixture names its parts by position, element ID and quote. The page below gives them somewhere to stand.
+  const page = readPageElements(svg([['pdf-text-1-4', 'Pump P-101: worn', 200], ['q1', 'Site: North plant', 90], ['q2', 'Valve V-101: leaking', 240], ['q3', 'Total findings: 2', 400]]));
+  const placed = placeAnnotations(open, parseAnnotationFile(JSON.stringify(fixture)), new Map([[1, page]]), reasons, fresh)!;
+  assert.deepEqual([placed.added, placed.missing, placed.review], [5, 0, 1]); // Only the bare element ID waits for a person.
+  const blocks = placed.session.pages[0]!.blocks; const records = blocks.map((item) => toRecord(placed.session, placed.session.pages[0]!, item, page));
+  fixture.annotations.forEach((before: any, index: number) => {
+    const after = records[index]!; const [selector] = before.target.selectors; const flat = after.target.selectors.flatMap((item): object[] => item.type === 'MultiRegionSelector' ? item.selectors : [item]);
+    assert.deepEqual([after.id, after.body.label, after.origin.type, after.origin.model, after.target.pageId, after.target.sourceSha256], [before.id, before.body.label, before.origin.type, before.origin.model, before.target.pageId, before.target.sourceSha256]);
+    assert.equal(after.review.status, before.id === 'pump' ? 'needs_review' : before.review.status === 'accepted' ? 'accepted' : before.review.status);
+    for (const [name, value] of Object.entries(selector)) if (typeof value !== 'number') assert.ok(flat.some((item: any) => item.type === selector.type && item[name] === value), `${before.id} ${name}`);
+    else assert.ok(flat.some((item: any) => item.type === selector.type && Math.abs(item[name] - value) < 1e-9), `${before.id} ${name}`);
+  });
+  const again = placeAnnotations(open, parseAnnotationFile(records.map((item) => JSON.stringify(item)).join('\n')), new Map([[1, page]]), reasons, fresh)!;
+  assert.deepEqual(again.session.pages[0]!.blocks.map((item) => toRecord(again.session, again.session.pages[0]!, item, page).review), records.map((item) => item.review));
+});
+
+test('other spaces of that schema are converted, and one that can’t be is counted instead of guessed', () => {
+  const entry = (id: string, selector: object, patch: object = {}) => ({ schemaVersion: '1.0', id, revision: 1, target: { documentId: 'd', pageId: 'page-0001', selectors: [selector] }, body: { label: id }, origin: { type: 'manual' }, review: { status: 'accepted' }, ...patch });
+  const file = { schemaVersion: '1.0', documentId: 'd', sourceSha256: 'a'.repeat(64), annotations: [
+    entry('share', { type: 'RectSelector', space: 'normalized', x: 0.5, y: 0.25, width: 0.1, height: 0.1 }), entry('tap', { type: 'PointSelector', space: 'pixel', viewport: { width: 612, height: 792, devicePixelRatio: 2 }, x: 612, y: 792 }),
+    entry('area', { type: 'PolygonSelector', points: [[0, 0], [306, 0], [306, 396]] }), entry('source', { type: 'RectSelector', space: 'source', x: 1, y: 1, width: 1, height: 1 }), entry('outside', { type: 'RectSelector', x: 700, y: 1, width: 10, height: 10 }),
+    entry('refused', { type: 'RectSelector', x: 1, y: 1, width: 10, height: 10 }, { review: { status: 'rejected' } }), entry('tool', { type: 'RectSelector', x: 61.2, y: 79.2, width: 61.2, height: 79.2 }, { origin: { type: 'imported' }, review: { status: 'proposed' } })] };
+  const placed = placeAnnotations(session([]), parseAnnotationFile(JSON.stringify(file)), new Map(), reasons, fresh)!; const blocks = placed.session.pages[0]!.blocks;
+  assert.deepEqual([placed.missing, blocks.map((item) => item.id)], [2, ['share', 'tap', 'area', 'tool']]);
+  assert.deepEqual([blocks[0]!.bbox.x, blocks[1]!.shape!.points, blocks[2]!.shape!.points[2]], [0.5, [{ x: 0.5, y: 0.5 }], { x: 0.5, y: 0.5 }]);
+  assert.deepEqual([humanReviewed(blocks[3]!), toRecord(placed.session, placed.session.pages[0]!, blocks[3]!).origin.type], [false, 'imported']);
+});
+
+test('records written as version 1.0 still open', () => {
+  const old = { schemaVersion: '1.0', id: 'old', target: { documentId: 'd', fileName: 'sheet.pdf', sourceSha256: 'a'.repeat(64), pageId: 'page-0001', pageNumber: 1, page: { width: 100, height: 100, layoutHash: 'layout-1' }, selectors: [{ type: 'RectSelector', space: 'page-pt', x: 10, y: 10, width: 20, height: 20 }, { type: 'ShapeSelector', space: 'page-pt', kind: 'arrow', points: [{ x: 10, y: 10 }, { x: 30, y: 30 }] }, { type: 'ElementSelector', source: 'S!A1' }] },
+    body: { label: 'L', comment: '', category: 'region' }, origin: { type: 'agent' }, review: { status: 'proposed', requiresReview: true, human: false } };
+  const [saved] = parseAnnotationFile(JSON.stringify(old)); assert.deepEqual([saved!.block.shape, saved!.block.agent, saved!.block.provisional], [{ kind: 'arrow', points: [{ x: 0.1, y: 0.1 }, { x: 0.3, y: 0.3 }] }, true, true]);
+});

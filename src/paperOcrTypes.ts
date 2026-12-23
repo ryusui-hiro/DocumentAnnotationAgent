@@ -24,6 +24,8 @@ export interface PaperBlock {
   run?: { provider: string; model: string; generatedAt: string };
   /** Added by an agent through MCP while the document was shared, not by a run in the app. */
   agent?: boolean;
+  /** Came from another tool that names no person, model or rule. */
+  imported?: boolean;
 }
 export interface PaperPageResult {
   pageNumber: number;
