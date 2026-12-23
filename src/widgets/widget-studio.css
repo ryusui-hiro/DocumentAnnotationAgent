@@ -1,0 +1,31 @@
+.wst-shell { display: flex; height: 100dvh; flex-direction: column; background: #f7f7f4; color: #3a3a36; font-size: 13px; line-height: 1.5; }
+.wst-shell :is(button, input, select, textarea) { font: inherit; color: inherit; }
+.wst-shell :is(button, input, select, textarea):focus-visible { outline: 2px solid #1f6f66; outline-offset: 2px; }
+.wst-shell button { display: inline-flex; min-height: 34px; align-items: center; justify-content: center; gap: 7px; padding: 6px 12px; border: 1px solid #d6d5cf; border-radius: 7px; background: #fff; cursor: pointer; }
+.wst-shell button:disabled { cursor: not-allowed; opacity: .45; }
+.wst-shell button.wst-primary { border-color: #1f1f1d; background: #1f1f1d; color: #fff; }
+.wst-shell > header { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-bottom: 1px solid #e6e5e0; background: #fff; }
+.wst-shell h1 { flex: 1; min-width: 0; margin: 0; overflow: hidden; font-size: 15px; text-overflow: ellipsis; white-space: nowrap; }
+.wst-shell h2 { margin: 0; font-size: 13px; }
+.wst-shell h2 span { color: #63635d; font-weight: 400; }
+.wst-shell > main { display: grid; min-height: 0; flex: 1; grid-template-columns: minmax(0, 1fr) 340px; }
+.wst-shell > main.wst-empty { display: flex; align-items: center; justify-content: center; gap: 10px; }
+.wst-preview { display: grid; min-width: 0; min-height: 0; place-items: center; overflow: auto; padding: 24px; background: #ecebe7; }
+.wst-preview > div { width: 100%; max-width: 900px; background: #fff; cursor: pointer; }
+.wst-shell aside { display: flex; min-height: 0; flex-direction: column; gap: 10px; overflow: auto; padding: 16px; border-left: 1px solid #e6e5e0; background: #fff; }
+.wst-shell aside p { margin: 0; }
+.wst-shell ul { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.wst-shell li { border: 1px solid transparent; border-radius: 7px; }
+.wst-shell li.is-selected { border-color: #d6d5cf; }
+.wst-shell .wst-row { display: grid; width: 100%; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; justify-items: start; border: 0; text-align: left; }
+.wst-row :is(b, span) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wst-row i { padding: 1px 8px; border-radius: 9px; background: #fdf4e2; color: #8a5a12; font-style: normal; }
+.wst-row i[data-status='ok'] { background: #e7f1ee; color: #1f6f66; }
+.wst-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 4px 12px 12px; }
+.wst-fields label { display: grid; gap: 2px; }
+.wst-fields :is(input, select), .wst-data textarea { width: 100%; box-sizing: border-box; min-height: 32px; padding: 4px 8px; border: 1px solid #d6d5cf; border-radius: 6px; background: #fff; }
+.wst-fields > button { align-self: end; }
+.wst-data { display: grid; flex: 1; min-height: 200px; grid-template-rows: auto 1fr; gap: 6px; margin-top: 6px; }
+.wst-data textarea { resize: vertical; font-family: ui-monospace, Menlo, monospace; }
+.wst-shell .wst-error { margin: 0; padding: 8px 16px; background: #fdf4e2; color: #8a5a12; overflow-wrap: anywhere; }
+@media (max-width: 760px) { .wst-shell { height: auto; min-height: 100dvh; } .wst-shell > main { grid-template-columns: 1fr; } .wst-shell > header { flex-wrap: wrap; } .wst-shell aside { border-left: 0; } }
