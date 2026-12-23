@@ -1,0 +1,29 @@
+.prf-main { align-content: start; gap: 16px; }
+.wst-preview.prf-main > div { max-width: 680px; box-sizing: border-box; cursor: default; }
+.prf-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px 16px; }
+.prf-choice { display: inline-flex; }
+.wst-shell .prf-choice button { margin-left: -1px; border-radius: 0; }
+.wst-shell .prf-choice button:first-child { border-radius: 7px 0 0 7px; } .wst-shell .prf-choice button:last-child { border-radius: 0 7px 7px 0; }
+.wst-shell .prf-choice button[aria-pressed='true'] { background: #efeeea; font-weight: 600; }
+.prf-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 0 16px 10px; font-variant-numeric: tabular-nums; }
+.prf-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.prf-legend i { width: 60px; height: 8px; border-radius: 4px; }
+.prf-legend i.is-gap { width: 22px; height: 0; border-top: 3px dashed #a5a49d; border-radius: 0; }
+.prf-legend i.is-over { width: 22px; background: #f0a79d; }
+.prf-detail { padding: 12px 16px; }
+.prf-detail table, .prf-conditions { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.prf-detail table { margin-top: 8px; }
+:is(.prf-detail, .prf-conditions) :is(th, td) { padding: 5px 8px; border-top: 1px solid #eeede8; overflow-wrap: anywhere; text-align: left; vertical-align: top; font-variant-numeric: tabular-nums; }
+:is(.prf-detail, .prf-conditions) tr > th:first-child { width: 88px; color: #63635d; font-weight: 400; }
+.prf-detail .run-badge, .prf-conditions .run-badge { display: inline-block; white-space: normal; }
+.prf-detail details, .prf-side details { margin-top: 8px; }
+.prf-side summary, .prf-detail summary { cursor: pointer; }
+.prf-detail pre { margin: 0; overflow: auto; font: inherit; font-family: ui-monospace, Menlo, monospace; }
+.prf-dots { display: block; width: 100%; height: 18px; }
+.prf-side label { display: grid; gap: 2px; }
+.prf-side select { width: 100%; min-height: 32px; padding: 4px 8px; border: 1px solid #d6d5cf; border-radius: 6px; background: #fff; }
+.prf-side .is-different td, .prf-conditions .is-different td { background: #fdf9ee; }
+.prf-badges { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.wst-shell .prf-units .wst-row { grid-template-columns: minmax(0, 1fr) auto; }
+.prf-units .prf-badges { overflow: visible; justify-content: flex-end; }
+@media (max-width: 760px) { .wst-preview.prf-main { padding: 12px; } .wst-shell[data-testid='performance-view'] h1 { flex-basis: 70%; } }
