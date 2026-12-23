@@ -42,6 +42,8 @@
     "test:annotator-embed": "node scripts/test-annotator-embed.mjs",
     "create:launch-assets": "node scripts/create-launch-assets.mjs",
     "create:readme-gif": "node scripts/create-readme-gif.mjs",
+    "test:workspace-e2e": "node scripts/test-workspace-e2e.mjs",
+    "measure:workspace": "tsx scripts/measure-workspace.ts",
     "measure:recipes": "tsx scripts/measure-recipes.ts"
   },
   "dependencies": {
