@@ -131,6 +131,14 @@ export class RunBook<Input, Sample> {
     this.emit();
   }
 
+  /** Sends the same run again under its own id, for one that may never have arrived. A runner that has it reattaches. */
+  resend(runId: string) {
+    const record = this.get(runId);
+    if (record?.status !== 'disconnected') return;
+    this.release(runId); this.set(runId, { ...record, status: 'queued', reason: '' });
+    this.pump(); this.emit();
+  }
+
   /** Shows runs from a file. They are history: nothing is started, and unfinished ones have an unknown result. */
   restore(records: Array<RunRecord<Input, Sample>>) {
     this.dispose();

@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 490">
+  <rect id="floor" width="600" height="490" fill="#fbfbf9"/>
+  <path id="pipe-supply" d="M20 62 H580" fill="none" stroke="#c4cfd6" stroke-width="8"/>
+  <path id="pipe-return" d="M20 212 H580" fill="none" stroke="#c4cfd6" stroke-width="8"/>
+  <path id="pipe-drain" d="M20 362 H400" fill="none" stroke="#c4cfd6" stroke-width="8"/>
+  <g id="gauge-pi-101"><circle cx="80" cy="62" r="26" fill="#fff" stroke="#5d6f7a" stroke-width="3"/><path d="M80 62 L94 48" stroke="#5d6f7a" stroke-width="3"/></g>
+  <g id="gauge-pi-102"><circle cx="280" cy="62" r="26" fill="#fff" stroke="#5d6f7a" stroke-width="3"/><path d="M280 62 L294 48" stroke="#5d6f7a" stroke-width="3"/></g>
+  <g id="display-ti-301"><rect x="448" y="42" width="64" height="40" rx="4" fill="#fff" stroke="#5d6f7a" stroke-width="3"/><path d="M460 62 H500" stroke="#5d6f7a" stroke-width="3"/></g>
+  <g id="tank-lg-201"><rect x="54" y="176" width="52" height="66" rx="8" fill="#fff" stroke="#5d6f7a" stroke-width="3"/><path d="M58 210 H102" stroke="#7fa6bd" stroke-width="3"/></g>
+  <g id="tank-lg-202"><rect x="254" y="176" width="52" height="66" rx="8" fill="#fff" stroke="#5d6f7a" stroke-width="3"/><path d="M258 188 H302" stroke="#7fa6bd" stroke-width="3"/></g>
+  <g id="sensor-fi-401"><rect x="454" y="186" width="52" height="52" fill="#fff" stroke="#5d6f7a" stroke-width="3" transform="rotate(45 480 212)"/></g>
+  <g id="gauge-pi-103"><circle cx="80" cy="362" r="26" fill="#fff" stroke="#5d6f7a" stroke-width="3"/><path d="M80 362 L94 348" stroke="#5d6f7a" stroke-width="3"/></g>
+  <g id="display-ti-302"><rect x="248" y="342" width="64" height="40" rx="4" fill="#fff" stroke="#5d6f7a" stroke-width="3"/><path d="M260 362 H300" stroke="#5d6f7a" stroke-width="3"/></g>
+</svg>
