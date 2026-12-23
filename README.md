@@ -97,6 +97,8 @@ Open `?view=performance` to compare the time, output error and predicted cycles 
 
 `?view=trace` follows a recorded run between the drawing, its operations, the sensors and the disassembly. See [docs/trace-debugger.md](docs/trace-debugger.md).
 
+`?view=plotter` plans the lines of an SVG, draws them on a fake pen plotter and compares the reports with the plan. See [docs/plotter.md](docs/plotter.md).
+
 ## Asset studio
 
 Open the app with `?view=assets` to take figures, text and images out of SVGs and documents, arrange them on a canvas and export SVG, PNG or PDF in several sizes. See [docs/asset-studio.md](docs/asset-studio.md). A small browser extension can send it one SVG from a web page: [docs/svg-extension.md](docs/svg-extension.md).

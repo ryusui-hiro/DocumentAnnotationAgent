@@ -97,3 +97,10 @@ test('a saved file reopens with the same runs, and a run changed after the fact 
   await assert.rejects(readRunFile(text, 'other', parse), /not a other file/);
   assert.equal(await digest({ a: 1, b: { c: 2, d: 3 } }), await digest({ b: { d: 3, c: 2 }, a: 1 }));
 });
+
+test('a runner that answers later can still fill the gaps of a finished run', async () => {
+  const log = [0, 1, 2].map((data) => ({ runId: 'gap', seq: data, type: 'sample' as const, data })); const end = { runId: 'gap', seq: 3, type: 'finished' as const, outcome: 'passed' as const }; let closed = 0;
+  const book = new RunBook<number, number>({ id: 'late', version: '1', kind: 'fake', cancel: () => undefined, start: (_, listener) => { for (const event of [log[0]!, log[2]!, end]) listener.event(event); return () => undefined; }, attach: (_, from, listener) => { let open = true; setTimeout(() => { if (open) for (const event of log.slice(from)) listener.event(event); }, 5); return () => { open = false; closed += 1; }; } });
+  await book.start(1, {}, 'gap'); assert.deepEqual([book.get('gap')!.status, book.get('gap')!.missing], ['passed', [1]]);
+  book.reconnect('gap'); await until(() => !book.get('gap')!.missing.length); assert.deepEqual([book.get('gap')!.samples.map(({ data }) => data), closed], [[0, 1, 2], 1]);
+});

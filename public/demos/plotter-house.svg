@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 160">
+  <rect id="paper" width="240" height="160" fill="#fff"/>
+  <g fill="none" stroke="#3a3a36" stroke-width="2" stroke-linejoin="round">
+    <path id="wall" d="M60 70 L60 130 L150 130 L150 70 Z"/>
+    <path id="roof" d="M50 70 L105 30 L160 70"/>
+    <path id="door" d="M95 130 L95 95 L115 95 L115 130"/>
+    <circle id="sun" cx="195" cy="40" r="16"/>
+    <path id="waves" d="M20 146 Q35 138 50 146 T80 146 M170 146 Q185 138 200 146 T230 146"/>
+  </g>
+</svg>
