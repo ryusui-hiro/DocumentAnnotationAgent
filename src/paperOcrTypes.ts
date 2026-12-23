@@ -15,6 +15,8 @@ export interface PaperBlock {
   /** Streamed findings remain provisional until a successful final result or explicit human confirmation. */
   provisional?: boolean;
   editedByHuman?: boolean;
+  /** Added by an agent through MCP while the document was shared, not by a run in the app. */
+  agent?: boolean;
 }
 export interface PaperPageResult {
   pageNumber: number;

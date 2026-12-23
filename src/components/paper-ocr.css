@@ -68,6 +68,12 @@
 .ocr-source { display: inline-flex; align-items: center; gap: 3px; color: var(--ocr-muted); text-decoration: underline; text-underline-offset: 2px; }
 .ocr-source:hover { color: var(--ocr-ink); }
 .ocr-open-file { width: 100%; }
+.ocr-agent-share { display: grid; gap: 8px; font-size: 12px; }
+.ocr-agent-share > label { display: flex; align-items: center; gap: 8px; min-height: 28px; cursor: pointer; }
+.ocr-agent-share input { accent-color: var(--ocr-accent); }
+.ocr-agent-share p { margin: 0; color: var(--ocr-warn); overflow-wrap: anywhere; }
+.ocr-agent-command { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0 4px; }
+.ocr-agent-command code { grid-column: 1 / -1; overflow: hidden; padding: 4px 6px; border-radius: 5px; background: #f2f2ef; font-size: 12px; text-overflow: ellipsis; user-select: all; white-space: nowrap; }
 .ocr-file-list { display: grid; gap: 2px; max-height: 148px; overflow: auto; margin: 0 -4px; padding: 2px; scrollbar-width: thin; }
 .ocr-file-list button { display: flex; min-width: 0; width: 100%; min-height: 32px; align-items: center; gap: 8px; padding: 6px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--ocr-text); font-size: 12px; text-align: left; }
 .ocr-file-list button > svg { flex-shrink: 0; color: var(--ocr-faint); }
