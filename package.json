@@ -39,7 +39,8 @@
     "test:static-pages": "node scripts/test-static-pages.mjs",
     "test:annotator-embed": "node scripts/test-annotator-embed.mjs",
     "create:launch-assets": "node scripts/create-launch-assets.mjs",
-    "create:readme-gif": "node scripts/create-readme-gif.mjs"
+    "create:readme-gif": "node scripts/create-readme-gif.mjs",
+    "measure:recipes": "tsx scripts/measure-recipes.ts"
   },
   "dependencies": {
     "@mediapipe/tasks-vision": "^1.4.0",

@@ -64,8 +64,8 @@ export type DryRun = {
   results: StepResult[];
 };
 
-const plain = (value: string) => value.normalize('NFKC').replace(/[−‐‑–]/gu, '-').replace(/\s+/gu, ' ').trim();
-const searchable = (value: string) => plain(value).toLocaleLowerCase();
+export const plain = (value: string) => value.normalize('NFKC').replace(/[−‐‑–]/gu, '-').replace(/\s+/gu, ' ').trim();
+export const searchable = (value: string) => plain(value).toLocaleLowerCase();
 const withoutColon = (value: string) => value.replace(/\s*:$/u, '');
 
 /** Factors to the base unit of each dimension. Units outside the table must match exactly. */
@@ -116,7 +116,7 @@ export function parseDate(text: string): string | null {
 
 const right = (box: NormalizedTextBox) => box.x + box.width;
 const bottom = (box: NormalizedTextBox) => box.y + box.height;
-const sameRow = (a: NormalizedTextBox, b: NormalizedTextBox) => Math.abs(a.y + a.height / 2 - b.y - b.height / 2) < Math.max(a.height, b.height) * 0.6;
+export const sameRow = (a: NormalizedTextBox, b: NormalizedTextBox) => Math.abs(a.y + a.height / 2 - b.y - b.height / 2) < Math.max(a.height, b.height) * 0.6;
 function union(a: NormalizedTextBox, b: NormalizedTextBox): NormalizedTextBox {
   const x = Math.min(a.x, b.x); const y = Math.min(a.y, b.y);
   return { x, y, width: Math.max(right(a), right(b)) - x, height: Math.max(bottom(a), bottom(b)) - y };
@@ -332,7 +332,7 @@ function field(record: Record<string, unknown>, name: string, limit: number): st
   return value;
 }
 
-/** Validates checks read from a file or from browser storage. */
+/** Validates checks read from a file. */
 export function parseChecks(value: unknown): RecipeChecks {
   if (!isRecord(value)) throw new Error('The recipe has no check steps.');
   const id = field(value, 'id', 100);

@@ -1,9 +1,10 @@
 import OpenAI, { type ClientOptions } from 'openai';
 import { runIntentAnnotationWithOpenAI, type IntentAnnotationInput } from './intentAnnotation';
-import { describeCapabilities, listModels, probeProviderCapabilities, runIntentAnnotation } from './providerAdapter';
+import { describeCapabilities, listModels, probeProviderCapabilities, runIntentAnnotation, runStructuredPrompt } from './providerAdapter';
 import { loadLanguage } from './settings';
+import { parseStepProposalInput, parseStepProposals, proposalLimits, stepProposalInstructions, stepProposalJsonSchema, stepProposalMessage, type StepProposal } from './stepProposals';
 import type { PaperBlock, PaperPageResult } from './paperOcrTypes';
-import type { AppSettings, ProviderId } from './types';
+import type { AppSettings, ProviderId, TokenUsage } from './types';
 import { createLocalMeasurementAdapter, createOpenAIVideoAdapter, parseVideoAnalysisRequest, runVideoAnalysis, type VideoAnalysisResult } from './videoAnalysis';
 
 /** Supplied by the user for this session; this module never persists credentials. */
@@ -110,6 +111,26 @@ export async function runStaticIntent(args: StaticIntentInput, transport: Static
       onBlock: block => args.onBlock?.({ ...block, source: 'ai', provisional: true }),
     });
     return { ...result, status: 'complete', blocks: result.blocks.map(block => ({ ...block, source: 'ai', provisional: false })) };
+  } catch (error) {
+    args.signal?.throwIfAborted();
+    throw publicProviderError(error, settings.apiKey);
+  }
+}
+
+/** Check-step candidates in the browser: the same prompt, schema and validation as the server. */
+export async function runStaticStepProposals(args: { input: unknown; settings: StaticProviderSettings; model?: string; signal?: AbortSignal }, transport: StaticProviderTransport = {}): Promise<{ steps: StepProposal[]; provider: ProviderId; model: string; usage: TokenUsage }> {
+  args.signal?.throwIfAborted();
+  const input = parseStepProposalInput(args.input);
+  const settings = { ...args.settings };
+  const options = staticClientOptions(settings, transport);
+  const model = staticModel(settings, args.model);
+  try {
+    const { text, usage } = await runStructuredPrompt({
+      client: new OpenAI(options), baseURL: options.baseURL ?? undefined, model: settings.provider === 'azure-openai' ? settings.azureDeployment.trim() : model,
+      provider: settings.provider as 'openai-api' | 'azure-openai' | 'openai-compatible', reasoningEffort: settings.reasoningEffort, name: 'check_step_proposals',
+      instructions: stepProposalInstructions, message: stepProposalMessage(input), schema: stepProposalJsonSchema, maxOutputTokens: proposalLimits.maxOutputTokens, signal: args.signal,
+    });
+    return { steps: parseStepProposals(text, input), provider: settings.provider, model, usage };
   } catch (error) {
     args.signal?.throwIfAborted();
     throw publicProviderError(error, settings.apiKey);

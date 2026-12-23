@@ -94,6 +94,11 @@ async function browserFlow(page) {
       if (path === '/models') return route.fulfill({ status: 200, headers: { ...cors, 'content-type': 'application/json' }, body: JSON.stringify({ object: 'list', data: [{ id: 'local-vision:7b', object: 'model' }] }) });
       const body = request.postDataJSON();
       compatible.push({ path, model: body.model, authorization: headers.authorization ?? null, stream: Boolean(body.stream) });
+      if (body.response_format?.json_schema?.name === 'check_step_proposals') {
+        const example = JSON.parse(body.messages[1].content.split('\n')[1]).examples[0];
+        const step = { example: example.id, label: 'Amount', anchor: 'B2', relation: 'same', valueType: 'number', unit: '', op: 'lte', value: '2000', max: '', compareWith: '', whenMissing: 'report' };
+        return route.fulfill({ status: 200, headers: { ...cors, 'content-type': 'application/json' }, body: JSON.stringify({ choices: [{ index: 0, message: { role: 'assistant', content: JSON.stringify({ steps: [step, { ...step, example: 'a99' }] }) }, finish_reason: 'stop' }] }) });
+      }
       if (!body.stream) return route.fulfill({ status: 200, headers: { ...cors, 'content-type': 'application/json' }, body: JSON.stringify({ choices: [{ index: 0, message: { role: 'assistant', content: '{"ready": true}' }, finish_reason: 'stop' }] }) });
       const answer = JSON.stringify({ blocks: [{ type: 'region', label: 'Local finding', note: 'From Chat Completions.', bbox: { x: .2, y: .2, width: .3, height: .1 }, extractedText: 'Evidence', latex: null, uncertain: false, uncertaintyReason: '' }], warnings: [] });
       return route.fulfill({ status: 200, headers: { ...cors, 'content-type': 'text/event-stream' }, body: `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: answer }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n` });
@@ -233,6 +238,30 @@ async function browserFlow(page) {
     await page.locator('.ocr-result').filter({ hasText: 'Local finding' }).waitFor();
     const chat = compatible.filter(item => item.path === '/chat/completions');
     check(chat.at(-1).stream && chat.every(item => item.model === 'local-vision:7b' && item.authorization === null), `the compatible server got an unexpected request: ${JSON.stringify(chat)}`);
+    // Check steps suggested in the browser: only a suggestion until the person adds it.
+    await open(config.office[2].path, config.office[2].name);
+    const cell = await page.evaluate(async () => {
+      const holder = document.createElement('div'); holder.style.cssText = 'position:absolute;top:0;width:1000px;visibility:hidden';
+      holder.innerHTML = await (await fetch(document.querySelector('.ocr-page > img').src)).text(); document.body.append(holder);
+      const area = holder.querySelector('svg').getBoundingClientRect(); const box = [...holder.querySelectorAll('text')].find(item => item.textContent.includes('1234')).getBoundingClientRect(); holder.remove();
+      return { x: (box.x - area.x) / area.width, y: (box.y - area.y) / area.height, width: box.width / area.width, height: box.height / area.height };
+    });
+    await page.getByRole('button', { name: 'Rectangle', exact: true }).click();
+    const sheet = await page.locator('.ocr-page').boundingBox();
+    await page.mouse.move(sheet.x + (cell.x - .005) * sheet.width, sheet.y + (cell.y - .002) * sheet.height); await page.mouse.down();
+    await page.mouse.move(sheet.x + (cell.x + cell.width + .005) * sheet.width, sheet.y + (cell.y + cell.height + .002) * sheet.height, { steps: 8 }); await page.mouse.up();
+    await page.getByRole('textbox', { name: 'Annotation note', exact: true }).fill('No more than 2,000');
+    await page.getByTestId('open-checks').click();
+    await page.getByTestId('recipe-propose').click();
+    await page.getByTestId('recipe-proposal').waitFor();
+    check(await page.getByTestId('recipe-step').count() === 0 && await page.getByTestId('recipe-proposal').count() === 1, 'a suggestion must wait for the person, and only for their annotation');
+    check((await page.getByTestId('recipe-proposal').innerText()).includes('2000'), 'the stated limit is missing from the suggestion');
+    await page.screenshot({ path: `${config.evidence}/step-suggestion-1440x900.png` });
+    await page.getByRole('button', { name: 'Add suggestion “Amount”', exact: true }).click();
+    await page.locator('[data-testid="recipe-step"] [data-status="pass"]').waitFor();
+    await page.getByTestId('recipe-apply').click();
+    check(await page.locator('.ocr-result').count() === 2, 'applying must add one annotation next to the manual one');
+    check(!JSON.stringify(await page.evaluate(() => Object.entries(localStorage))).includes('No more than'), 'recipe text must not reach browser storage');
     return { success: true, maxActive, providerRequests: providerRequests.length, models, downloads, geometry, browserErrors, unexpectedRequests };
   } finally { releaseResponses(); }
 }

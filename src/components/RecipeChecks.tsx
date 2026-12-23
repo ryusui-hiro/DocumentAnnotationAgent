@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { CircleAlert, CircleCheck, CircleX, Download, LoaderCircle, Minus, Plus, Trash2, Upload, X } from 'lucide-react';
+import { CircleAlert, CircleCheck, CircleX, Download, LoaderCircle, Minus, Plus, Sparkles, Trash2, Upload, X } from 'lucide-react';
 import { apiFetch } from '../api';
 import { useI18n } from '../i18n';
 import { createRecipe, nextRevision, parseRecipe, type InspectionRecipe } from '../inspectionRecipe';
 import type { HumanLabelRule } from '../documentLabelRules';
 import type { PaperOcrDemo } from '../paperOcrTypes';
 import { canApply, checkLimits, dryRun, plannedAnnotations, stepFromAnnotation, suggestRequirement, type CheckPage, type PlannedAnnotation, type RecipeChecks as Checks, type RecipeStep, type StepCheck, type StepResult, type StepStatus } from '../recipeChecks';
+import { groundProposals, stepKey, stepProposalInput, type StepProposal, type StepProposalInput } from '../stepProposals';
 import { extractPositionedTextBlocks } from '../textTarget';
 import './recipe-checks.css';
 
@@ -18,6 +19,7 @@ const statusNames: Record<StepStatus, { ja: string; en: string; 'zh-CN': string 
 };
 const relationNames = { right: { ja: '右', en: 'Right', 'zh-CN': '右侧' }, below: { ja: '下', en: 'Below', 'zh-CN': '下方' }, same: { ja: '同じ行の続き', en: 'Same text', 'zh-CN': '同一文本' } };
 const typeNames = { number: { ja: '数値', en: 'Number', 'zh-CN': '数值' }, date: { ja: '日付', en: 'Date', 'zh-CN': '日期' }, text: { ja: '文字', en: 'Text', 'zh-CN': '文本' } };
+const missingNames = { report: { ja: '確認する', en: 'Report', 'zh-CN': '提示' }, skip: { ja: '飛ばす', en: 'Skip', 'zh-CN': '跳过' } };
 const opNames = { lte: '≤', gte: '≥', between: '〜', eq: '=' };
 
 const placeholderLabels = new Set(['新しい注釈', 'New annotation', '新注释', 'メモ', 'Note', '备注']);
@@ -26,11 +28,12 @@ const emptyStep = (): RecipeStep => ({ id: crypto.randomUUID(), label: '', note:
 const newChecks = (): Checks => ({ id: crypto.randomUUID(), revision: 1, requires: [], steps: [] });
 
 /** Edits check steps while showing what each one finds in the open document. The preview changes nothing until it is applied. */
-export default function RecipeChecks({ session, opened, file, instruction, labels, apiServerUrl, locked, onLoad, onOpen, onApply, onSave, onShow, onClose }: {
+export default function RecipeChecks({ session, opened, file, instruction, labels, apiServerUrl, locked, onLoad, onOpen, onApply, onPropose, onSave, onShow, onClose }: {
   session: PaperOcrDemo; opened: InspectionRecipe | null; /** The recipe as it was last written to or read from a file. */ file: InspectionRecipe | null; instruction: string; labels: HumanLabelRule[]; apiServerUrl: string; locked: boolean;
   onLoad: (recipe: InspectionRecipe) => void;
   onOpen: (recipe: InspectionRecipe) => void;
   onApply: (documentId: string, layout: string, planned: PlannedAnnotation[]) => void;
+  onPropose: (input: StepProposalInput, signal: AbortSignal) => Promise<StepProposal[]>;
   onSave: (recipe: InspectionRecipe) => void;
   onShow: (pageNumber: number) => void;
   onClose: () => void;
@@ -40,11 +43,16 @@ export default function RecipeChecks({ session, opened, file, instruction, label
   const [checks, setChecks] = useState<Checks>(() => opened?.checks ?? newChecks());
   const [pages, setPages] = useState<CheckPage[] | null>(null);
   const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+  /** Steps a model proposed. They belong to this dialog only until the person adds them one by one. */
+  const [proposals, setProposals] = useState<RecipeStep[]>([]);
+  const [proposing, setProposing] = useState<AbortController | null>(null);
+  const proposingRef = useRef<AbortController | null>(null);
+  const latest = useRef<RecipeStep[]>([]); latest.current = [...checks.steps, ...proposals];
   const fileRef = useRef<HTMLInputElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const { document: source } = session;
 
-  useEffect(() => { closeRef.current?.focus(); }, []);
+  useEffect(() => { closeRef.current?.focus(); return () => proposingRef.current?.abort(); }, []);
   useEffect(() => {
     const abort = new AbortController(); setPages(null);
     void (async () => {
@@ -62,11 +70,18 @@ export default function RecipeChecks({ session, opened, file, instruction, label
   }, [source.documentId, apiServerUrl]);
 
   const run = useMemo(() => pages && dryRun(checks, source.documentId, pages), [checks, pages, source.documentId]);
+  const offered = useMemo(() => {
+    const added = new Map(checks.steps.map((step) => [stepKey(step), step.id]));
+    const ids = new Map(proposals.map((step) => [step.id, added.get(stepKey(step)) ?? step.id]));
+    // When the person already made the step a suggestion compares with, it uses that one.
+    return proposals.filter((step) => !added.has(stepKey(step))).map((step) => step.check?.step ? { ...step, check: { ...step.check, step: ids.get(step.check.step) ?? step.check.step } } : step);
+  }, [checks.steps, proposals]);
+  const offeredResults = useMemo(() => pages && dryRun({ ...checks, steps: [...checks.steps, ...offered] }, source.documentId, pages).results.slice(checks.steps.length), [checks, offered, pages, source.documentId]);
   const change = (update: (value: Checks) => Checks) => { setChecks(update); setMessage(null); };
   const changeStep = (id: string, patch: Partial<RecipeStep>) => change((value) => ({ ...value, steps: value.steps.map((step) => step.id === id ? { ...step, ...patch } : step) }));
   const condition = (step: RecipeStep) => {
     if (!step.check) return '';
-    const other = checks.steps.find((item) => item.id === step.check!.step);
+    const other = [...checks.steps, ...offered].find((item) => item.id === step.check!.step);
     const target = other ? other.label || other.anchor : step.check.value;
     return step.check.op === 'between' ? `${target}〜${step.check.max ?? ''}${step.unit ? ` ${step.unit}` : ''}` : `${opNames[step.check.op]} ${target}${!other && step.unit ? ` ${step.unit}` : ''}`;
   };
@@ -79,16 +94,36 @@ export default function RecipeChecks({ session, opened, file, instruction, label
   const annotations = session.pages.flatMap((page) => page.blocks.filter((block) => !block.provisional && !block.uncertain && block.source !== 'recipe').map((block) => ({ block, pageNumber: page.pageNumber })));
   const addFromAnnotations = () => {
     if (!pages) return;
-    const known = new Set(checks.steps.map((step) => `${step.relation}:${step.anchor}`));
+    const taken = new Set(checks.steps.map(stepKey));
     const steps = annotations.flatMap(({ block, pageNumber }) => {
-      const step = stepFromAnnotation(block, pageNumber, pages, crypto.randomUUID()); const key = step && `${step.relation}:${step.anchor}`;
-      if (!step || known.has(key!)) return [];
+      const step = stepFromAnnotation(block, pageNumber, pages, crypto.randomUUID());
+      if (!step || taken.has(stepKey(step))) return [];
       // An annotation nobody named takes the printed label instead of the placeholder.
-      known.add(key!); return [{ ...step, label: !step.label || placeholderLabels.has(step.label) ? step.anchor : step.label }];
+      taken.add(stepKey(step)); return [{ ...step, label: !step.label || placeholderLabels.has(step.label) ? step.anchor : step.label }];
     }).slice(0, checkLimits.steps - checks.steps.length);
     change((value) => ({ ...value, requires: value.requires.length || !steps.length ? value.requires : [suggestRequirement(pages)].filter(Boolean), steps: [...value.steps, ...steps] }));
     if (!steps.length) setMessage({ tone: 'error', text: tr({ ja: '注釈の近くに、目印にできる文字が見つかりませんでした。', en: 'No usable label text was found next to the annotations.', 'zh-CN': '在注释附近未找到可用作标记的文字。' }) });
   };
+  const stopProposing = () => { proposingRef.current?.abort(); proposingRef.current = null; setProposing(null); };
+  const propose = async () => {
+    if (!pages) return;
+    const abort = new AbortController(); proposingRef.current = abort; setProposing(abort); setMessage(null);
+    try {
+      const { input, sources } = stepProposalInput(annotations, pages);
+      const answer = input.examples.length ? await onPropose(input, abort.signal) : [];
+      // A stopped request, or one for a dialog that has closed, changes nothing.
+      if (abort.signal.aborted) return;
+      const found = groundProposals(answer, sources, pages, latest.current);
+      setProposals((value) => [...value, ...found]);
+      if (!found.length) setMessage({ tone: 'ok', text: tr({ ja: '追加できる案はありませんでした', en: 'No new steps to suggest', 'zh-CN': '没有可添加的建议' }) });
+    } catch (cause) { if (!abort.signal.aborted) setMessage({ tone: 'error', text: cause instanceof Error ? cause.message : String(cause) }); }
+    finally { if (proposingRef.current === abort) { proposingRef.current = null; setProposing(null); } }
+  };
+  const accept = (step: RecipeStep) => {
+    change((value) => ({ ...value, requires: value.requires.length || !pages ? value.requires : [suggestRequirement(pages)].filter(Boolean), steps: [...value.steps, step] }));
+    setProposals((value) => value.filter((item) => item.id !== step.id));
+  };
+  const dismiss = (id: string) => setProposals((value) => value.filter((item) => item.id !== id).map((item) => item.check?.step === id ? { ...item, check: undefined } : item));
   const current = () => createRecipe({ name, instruction, labels, checks: { ...checks, requires: checks.requires.map((text) => text.trim()).filter(Boolean) } });
   /** Unsaved steps stay available, so they can be tried on the next document. */
   const keep = () => { if (checks.steps.length) onLoad(current()); };
@@ -107,7 +142,7 @@ export default function RecipeChecks({ session, opened, file, instruction, label
       const recipe = parseRecipe(await chosen.text());
       if (!recipe.checks) throw new Error(tr({ ja: 'このファイルにはチェック手順がありません。', en: 'This file has no check steps.', 'zh-CN': '此文件中没有检查步骤。' }));
       if (unsaved() && !window.confirm(tr({ ja: '書き出していない手順は失われます。「{name}」に置き換えますか？', en: 'Steps you have not exported will be lost. Replace them with “{name}”?', 'zh-CN': '尚未导出的步骤将丢失。要替换为“{name}”吗？' }, { name: recipe.name || chosen.name }))) return;
-      setName(recipe.name); setChecks(recipe.checks); setMessage(null); onOpen(recipe);
+      setProposals([]); setName(recipe.name); setChecks(recipe.checks); setMessage(null); onOpen(recipe);
     } catch (cause) { setMessage({ tone: 'error', text: cause instanceof Error ? cause.message : String(cause) }); }
   };
 
@@ -136,7 +171,7 @@ export default function RecipeChecks({ session, opened, file, instruction, label
       {run && run.missingRequirements.length > 0 && <p className="recipe-alert" role="alert"><CircleAlert size={14} />{tr({ ja: 'この文書には「{text}」がないため、適用できません。', en: 'This document does not contain “{text}”, so the steps can’t be applied.', 'zh-CN': '此文档不包含“{text}”，因此无法应用。' }, { text: run.missingRequirements.join('」「') })}</p>}
       {run && !run.hasText && <p className="recipe-alert" role="alert"><CircleAlert size={14} />{tr({ ja: 'この文書のプレビューには読み取れる文字がありません。', en: 'This document’s preview has no readable text.', 'zh-CN': '此文档的预览中没有可读取的文字。' })}</p>}
       <div className="recipe-steps">
-        {checks.steps.length > 0 && <div className="recipe-step recipe-head" aria-hidden="true"><span>{tr({ ja: '項目', en: 'Item', 'zh-CN': '项目' })}</span><span>{tr({ ja: '目印の文字', en: 'Label text', 'zh-CN': '标记文字' })}</span><span>{tr({ ja: '値の位置', en: 'Value is', 'zh-CN': '值的位置' })}</span><span>{tr({ ja: '種類・単位', en: 'Type, unit', 'zh-CN': '类型和单位' })}</span><span>{tr({ ja: '条件', en: 'Condition', 'zh-CN': '条件' })}</span><span>{tr({ ja: 'この文書', en: 'This document', 'zh-CN': '此文档' })}</span></div>}
+        {checks.steps.length + offered.length > 0 && <div className="recipe-step recipe-head" aria-hidden="true"><span>{tr({ ja: '項目', en: 'Item', 'zh-CN': '项目' })}</span><span>{tr({ ja: '目印の文字', en: 'Label text', 'zh-CN': '标记文字' })}</span><span>{tr({ ja: '値の位置', en: 'Value is', 'zh-CN': '值的位置' })}</span><span>{tr({ ja: '種類・単位', en: 'Type, unit', 'zh-CN': '类型和单位' })}</span><span>{tr({ ja: '条件', en: 'Condition', 'zh-CN': '条件' })}</span><span>{tr({ ja: 'ないとき', en: 'If missing', 'zh-CN': '缺少时' })}</span><span>{tr({ ja: 'この文書', en: 'This document', 'zh-CN': '此文档' })}</span></div>}
         {checks.steps.map((step, index) => {
           const setCheck = (patch: Partial<StepCheck>) => changeStep(step.id, { check: { op: 'lte', value: '', ...step.check, ...patch } });
           const others = checks.steps.filter((item) => item.id !== step.id && item.valueType === step.valueType);
@@ -150,12 +185,25 @@ export default function RecipeChecks({ session, opened, file, instruction, label
               {step.check && step.check.op !== 'between' && others.length > 0 && <select aria-label={tr({ ja: '比較先 {index}', en: 'Compare with {index}', 'zh-CN': '比较对象 {index}' }, { index: index + 1 })} value={step.check.step ?? ''} onChange={(event) => setCheck({ step: event.target.value || undefined })}><option value="">{tr({ ja: '値', en: 'Value', 'zh-CN': '值' })}</option>{others.map((item) => <option key={item.id} value={item.id}>{item.label || item.anchor}</option>)}</select>}
               {step.check && !step.check.step && <input aria-label={tr({ ja: '条件の値 {index}', en: 'Condition value {index}', 'zh-CN': '条件值 {index}' }, { index: index + 1 })} value={step.check.value} maxLength={checkLimits.text} onChange={(event) => setCheck({ value: event.target.value })} />}
               {step.check?.op === 'between' && <input aria-label={tr({ ja: '条件の上限 {index}', en: 'Condition maximum {index}', 'zh-CN': '条件上限 {index}' }, { index: index + 1 })} value={step.check.max ?? ''} maxLength={checkLimits.text} onChange={(event) => setCheck({ max: event.target.value })} />}</span>
+            <select aria-label={tr({ ja: 'ないとき {index}', en: 'If missing {index}', 'zh-CN': '缺少时 {index}' }, { index: index + 1 })} value={step.required ? 'report' : 'skip'} onChange={(event) => changeStep(step.id, { required: event.target.value === 'report' })}>{Object.entries(missingNames).map(([value, label]) => <option key={value} value={value}>{tr(label)}</option>)}</select>
             {result(run?.results[index]) ?? <LoaderCircle size={14} className="spin" />}
-            <button className="ocr-icon-button" aria-label={tr({ ja: '手順 {index} を削除', en: 'Remove step {index}', 'zh-CN': '删除步骤 {index}' }, { index: index + 1 })} onClick={() => change((value) => ({ ...value, steps: value.steps.filter((item) => item.id !== step.id).map((item) => item.check?.step === step.id ? { ...item, check: undefined } : item) }))}><Trash2 size={14} /></button>
+            <button className="ocr-icon-button" aria-label={tr({ ja: '手順 {index} を削除', en: 'Remove step {index}', 'zh-CN': '删除步骤 {index}' }, { index: index + 1 })} onClick={() => { dismiss(step.id); change((value) => ({ ...value, steps: value.steps.filter((item) => item.id !== step.id).map((item) => item.check?.step === step.id ? { ...item, check: undefined } : item) })); }}><Trash2 size={14} /></button>
+          </div>;
+        })}
+        {offered.map((step, index) => {
+          // A comparison needs the step it refers to, so that one is added first.
+          const waiting = step.check?.step && offered.find((item) => item.id === step.check!.step);
+          return <div className="recipe-step is-proposal" key={step.id} data-testid="recipe-proposal">
+            <span>{step.label}</span><span>{step.anchor}</span><span>{tr(relationNames[step.relation])}</span><span>{[tr(typeNames[step.valueType]), step.unit].filter(Boolean).join(' · ')}</span>
+            <span>{condition(step)}</span><span>{tr(missingNames[step.required ? 'report' : 'skip'])}</span>
+            {result(offeredResults?.[index]) ?? <span />}
+            <span className="recipe-decide"><button className="ocr-icon-button" disabled={Boolean(waiting) || checks.steps.length >= checkLimits.steps} title={waiting && tr({ ja: '先に「{name}」を追加してください', en: 'Add “{name}” first', 'zh-CN': '请先添加“{name}”' }, { name: waiting.label })} aria-label={tr({ ja: '「{name}」の案を追加', en: 'Add suggestion “{name}”', 'zh-CN': '添加建议“{name}”' }, { name: step.label })} onClick={() => accept(step)}><Plus size={15} /></button>
+              <button className="ocr-icon-button" aria-label={tr({ ja: '「{name}」の案を消す', en: 'Dismiss suggestion “{name}”', 'zh-CN': '忽略建议“{name}”' }, { name: step.label })} onClick={() => dismiss(step.id)}><X size={14} /></button></span>
           </div>;
         })}
         <div className="recipe-add">
           <button className="ocr-button ocr-compact" data-testid="recipe-from-annotations" disabled={!pages || !annotations.length || checks.steps.length >= checkLimits.steps} onClick={addFromAnnotations}><Plus size={13} />{tr({ ja: '確定した注釈から追加 ({count})', en: 'Add from confirmed annotations ({count})', 'zh-CN': '从已确认的注释添加 ({count})' }, { count: annotations.length })}</button>
+          <button className="ocr-button ocr-compact" data-testid="recipe-propose" disabled={!proposing && (!pages || !annotations.length || checks.steps.length >= checkLimits.steps)} onClick={() => { if (proposing) stopProposing(); else void propose(); }}>{proposing ? <><LoaderCircle size={13} className="spin" />{tr({ ja: '停止', en: 'Stop', 'zh-CN': '停止' })}</> : <><Sparkles size={13} />{tr({ ja: 'AIに提案させる', en: 'Suggest with AI', 'zh-CN': 'AI 建议' })}</>}</button>
           <button className="ocr-text-button" disabled={checks.steps.length >= checkLimits.steps} onClick={() => change((value) => ({ ...value, steps: [...value.steps, emptyStep()] }))}>{tr({ ja: '空の手順を追加', en: 'Add an empty step', 'zh-CN': '添加空步骤' })}</button>
         </div>
       </div>

@@ -7,6 +7,7 @@ import { runDocumentPagePool, type PagePoolProgress } from '../documentPagePool'
 import { humanLabelRuleLimits, prepareHumanLabelRules, type HumanLabelRule } from '../documentLabelRules';
 import { createRecipe, nextRevision, parseRecipe, recipeFileName, type InspectionRecipe } from '../inspectionRecipe';
 import { applyPlanned, layoutKey, type PlannedAnnotation } from '../recipeChecks';
+import { parseStepProposals, type StepProposalInput } from '../stepProposals';
 import { missingApiKey, modelCatalog, requestModel } from '../settings';
 import { assetUrl, usesBrowserRuntime } from '../runtime';
 import { REPOSITORY_URL } from '../product';
@@ -168,6 +169,14 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
     updateSession(documentId, (previous) => ({ ...previous, pages: applyPlanned(previous.pages, planned, (number) => freshPage(previous, number)).pages.map((page) => page.status === 'unprocessed' ? { ...page, status: 'manual' as const } : page) }));
     setChecksOpen(false); setFilter('all'); setShowBoxes(true);
     setNotice(outcome.kept ? tr({ ja: '{added}件の注釈を付けました。人が直した{kept}件はそのままです。', en: 'Added {added} annotations. {kept} edited by a person were left as they are.', 'zh-CN': '已添加 {added} 条注释，保留了人工修改的 {kept} 条。' }, { added: outcome.added, kept: outcome.kept }) : tr({ ja: '{added}件の注釈を付けました。', en: 'Added {added} annotations.', 'zh-CN': '已添加 {added} 条注释。' }, { added: outcome.added }));
+  };
+  const proposeSteps = async (input: StepProposalInput, signal: AbortSignal) => {
+    if (missingApiKey(settings, apiKey)) throw new Error(tr({ ja: '設定にAPIエンドポイントとキーを入力してください。', en: 'Enter your API endpoint and key in Settings to run AI.', 'zh-CN': '请在设置中输入 API 端点和密钥以运行 AI。' }));
+    const response = await apiFetch('/api/ai/step-proposals', { method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ input, model, settings: { ...settings, apiKey } }) }, settings.apiServerUrl);
+    const result = await readResponseJson<{ steps?: unknown; provider: ProviderId; model: string; usage?: TokenUsage; error?: string }>(response);
+    if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
+    if (result.usage) onUsage?.(result.provider, result.model, result.usage);
+    return parseStepProposals({ steps: result.steps }, input);
   };
   const saveRecipeFile = (recipe: InspectionRecipe) => {
     if (recipe.checks) { setCheckRecipe(recipe); setRecipeFile(recipe); }
@@ -707,7 +716,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
       </aside>}
     </div>
     {checksOpen && session && <Suspense fallback={null}><RecipeChecks key={session.document.documentId} session={session} opened={checkRecipe} file={recipeFile} instruction={instructionDraft ?? ''} labels={preparedLabelRules.issue ? [] : preparedLabelRules.rules} apiServerUrl={settings.apiServerUrl} locked={locked}
-      onLoad={setCheckRecipe} onOpen={loadRecipe} onApply={applyRecipe} onSave={saveRecipeFile}
+      onLoad={setCheckRecipe} onOpen={loadRecipe} onApply={applyRecipe} onPropose={proposeSteps} onSave={saveRecipeFile}
       onShow={(number) => { movePage(number); }} onClose={() => setChecksOpen(false)} /></Suspense>}
     {!error && !notice && lastUndo && <div className="ocr-notice" role="status"><span>{lastUndo.kind === 'delete' ? tr({ ja: '「{label}」を削除しました。', en: 'Deleted “{label}”.', 'zh-CN': '已删除“{label}”。' }, { label: blockLabel(lastUndo.block) }) : tr({ ja: 'P.{page}の{count}件を確定しました。', en: 'Confirmed {count} on page {page}.', 'zh-CN': '已确认第 {page} 页的 {count} 条。' }, { page: lastUndo.pageNumber, count: lastUndo.before.length })}</span><button className="ocr-notice-action" disabled={locked} onClick={undoLast}><Undo2 size={14} />{tr({ ja: '元に戻す', en: 'Undo', 'zh-CN': '撤销' })}</button><button aria-label={tr({ ja: '閉じる', en: 'Close', 'zh-CN': '关闭' })} onClick={() => setLastUndo(null)}><X size={15} /></button></div>}
     {(error || notice) && <div className={`ocr-notice${error ? ' is-error' : ''}`} role={error ? 'alert' : 'status'}><span>{error || notice}</span><button aria-label={tr({ ja: '閉じる', en: 'Close', 'zh-CN': '关闭' })} onClick={() => { setError(''); setNotice(''); }}><X size={15} /></button></div>}
