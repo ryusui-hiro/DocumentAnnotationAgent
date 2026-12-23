@@ -20,7 +20,7 @@ Tell Astra what matters in a document. Watch annotations arrive, refine them by 
 
 1. Open **[Astra Annotator](https://ryusui-hiro.github.io/DocumentAnnotationAgent/)**.
 2. Open a PDF, Office document or supported image. You can add rectangles, labels and notes immediately.
-3. For AI, open **Connection settings** and enter your HTTPS API endpoint and API key. The provider must support the OpenAI Responses API, image input, structured output, streaming and browser CORS.
+3. For AI, open **Connection settings** and enter your API endpoint and key. Besides OpenAI and Azure OpenAI, **OpenAI-compatible API** takes any server with Chat Completions or the Responses API, any model name, and no key if the server needs none. The model must accept images and the server must allow browser CORS. A server on your own computer, such as Ollama, works over `http://localhost`; for Ollama, set `OLLAMA_ORIGINS` to this site's address.
 4. Write an instruction and select **Run**. Up to three pages run at once. Labels are generated from your instruction unless you supply exact names and definitions under **Labels · optional**.
 
 The website is a static GitHub Pages app. Files are processed in your browser; page images are sent to your configured provider only when you run AI. Your key stays in the current tab's memory, is never included in the published code, and is cleared on reload. API usage is billed by your provider. Export your work before closing the tab.
@@ -50,7 +50,7 @@ The website is a static GitHub Pages app. Files are processed in your browser; p
 | PNG / JPEG / WebP | Browser image decoder | Server image decoder |
 | TIFF | Depends on browser decoder; use PNG or a server if unsupported | Supported single-page images |
 | DOCX / PPTX / XLSX | Text-focused, reflowed previews with layout warnings | Native conversion previews; review conversion warnings |
-| AI | Your API key and a CORS-enabled Responses endpoint | OpenAI, Azure, compatible API or authenticated Codex App Server |
+| AI | Your endpoint and key: OpenAI, Azure or a CORS-enabled OpenAI-compatible server | OpenAI, Azure, compatible API or authenticated Codex App Server |
 | Annotated PDF / PNG / JSON / CSV / Markdown | Yes | Yes |
 | Native DOCX / PPTX exports; spreadsheet cell workflows | Connect a document API server | Supported in the relevant local workflows |
 

@@ -53,6 +53,7 @@ async function browserFlow(page) {
   const observed = [];
   const providerRequests = [];
   const downloads = {};
+  const compatible = [];
   let active = 0, maxActive = 0, models = 0;
   let releaseResponses, signalThree;
   const responseGate = new Promise(resolve => { releaseResponses = resolve; });
@@ -80,6 +81,18 @@ async function browserFlow(page) {
   await page.route('**/*', async route => {
     const request = route.request(); const url = request.url();
     if (url.startsWith('blob:') || url.startsWith('data:')) return route.continue();
+    if (url.startsWith(config.compatible)) {
+      const path = url.slice(config.compatible.length); const headers = request.headers();
+      // No CORS headers here, as on a server that has no Responses API.
+      if (path === '/responses') { compatible.push({ path, method: request.method() }); return route.fulfill({ status: 404, body: '404 page not found' }); }
+      if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: { ...cors, 'access-control-allow-headers': 'content-type, authorization' } });
+      if (path === '/models') return route.fulfill({ status: 200, headers: { ...cors, 'content-type': 'application/json' }, body: JSON.stringify({ object: 'list', data: [{ id: 'local-vision:7b', object: 'model' }] }) });
+      const body = request.postDataJSON();
+      compatible.push({ path, model: body.model, authorization: headers.authorization ?? null, stream: Boolean(body.stream) });
+      if (!body.stream) return route.fulfill({ status: 200, headers: { ...cors, 'content-type': 'application/json' }, body: JSON.stringify({ choices: [{ index: 0, message: { role: 'assistant', content: '{"ready": true}' }, finish_reason: 'stop' }] }) });
+      const answer = JSON.stringify({ blocks: [{ type: 'region', label: 'Local finding', note: 'From Chat Completions.', bbox: { x: .2, y: .2, width: .3, height: .1 }, extractedText: 'Evidence', latex: null, uncertain: false, uncertaintyReason: '' }], warnings: [] });
+      return route.fulfill({ status: 200, headers: { ...cors, 'content-type': 'text/event-stream' }, body: `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: answer }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n` });
+    }
     if (url.startsWith(config.api)) {
       if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: { ...cors, 'access-control-allow-headers': request.headers()['access-control-request-headers'] ?? '*' } });
       check(request.headers().authorization === `Bearer ${config.key}`, 'the configured user key must be sent in the provider authorization header');
@@ -200,6 +213,21 @@ async function browserFlow(page) {
     await page.getByRole('heading', { name: 'Your documents. Your direction.' }).waitFor();
     await page.getByRole('button', { name: 'Connection settings', exact: true }).click();
     check(await page.locator('#api-key').inputValue() === '', 'reloading must clear the session key');
+    // An OpenAI-compatible server: Chat Completions only, any model name, no key.
+    await settings.locator('#provider-mode').selectOption('openai-compatible');
+    await settings.locator('#ai-endpoint').fill(`${config.compatible}/chat/completions`);
+    await settings.locator('#settings-model').fill('local-vision:7b');
+    await settings.getByRole('button', { name: 'Test connection', exact: true }).click();
+    await page.locator('.connection-test-result.is-success').filter({ hasText: 'local-vision:7b · Chat Completions' }).waitFor();
+    await page.screenshot({ path: `${config.evidence}/compatible-settings-1440x900.png` });
+    check(await settings.locator('#settings-model-names option').count() === 1, 'the server model names must be offered');
+    await settings.getByRole('button', { name: 'Save settings', exact: true }).click();
+    await open(config.image, 'static-image.png');
+    check((await page.locator('.ocr-model').innerText()).includes('local-vision:7b'), 'the custom model must be shown');
+    await page.getByTestId('run-document').click();
+    await page.locator('.ocr-result').filter({ hasText: 'Local finding' }).waitFor();
+    const chat = compatible.filter(item => item.path === '/chat/completions');
+    check(chat.at(-1).stream && chat.every(item => item.model === 'local-vision:7b' && item.authorization === null), `the compatible server got an unexpected request: ${JSON.stringify(chat)}`);
     return { success: true, maxActive, providerRequests: providerRequests.length, models, downloads, geometry, browserErrors, unexpectedRequests };
   } finally { releaseResponses(); }
 }
@@ -225,7 +253,7 @@ try {
   const xlsxPath = join(temporaryDirectory, 'static-office.xlsx'); const workbook = new ExcelJS.Workbook(); const sheet = workbook.addWorksheet('Evidence'); sheet.addRows([['Account', 'Amount'], ['Synthetic account', 1234]]); await workbook.xlsx.writeFile(xlsxPath);
   await new Promise((resolveListen, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolveListen); });
   const origin = `http://127.0.0.1:${server.address().port}`;
-  const configuration = { origin, appUrl: `${origin}${base}`, api: 'https://static-api-fixture.invalid/v1', key: 'static-user-fixture-key-not-a-secret', evidence: evidenceDirectory, pdf: pdfPath, image: imagePath, office: [{ path: docxPath, name: 'static-office.docx' }, { path: pptxPath, name: 'static-office.pptx' }, { path: xlsxPath, name: 'static-office.xlsx' }] };
+  const configuration = { origin, appUrl: `${origin}${base}`, api: 'https://static-api-fixture.invalid/v1', compatible: 'https://compatible-fixture.invalid/v1', key: 'static-user-fixture-key-not-a-secret', evidence: evidenceDirectory, pdf: pdfPath, image: imagePath, office: [{ path: docxPath, name: 'static-office.docx' }, { path: pptxPath, name: 'static-office.pptx' }, { path: xlsxPath, name: 'static-office.xlsx' }] };
   const flowPath = join(temporaryDirectory, 'static-pages-flow.js');
   await writeFile(flowPath, browserFlow.toString().replace('__STATIC_CONFIG__', JSON.stringify(configuration)));
   await runCli('open', 'about:blank'); opened = true;

@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { AlertCircle, Check, CircleHelp, Eye, EyeOff, KeyRound, LoaderCircle, RefreshCw, Save, X } from 'lucide-react';
 import type { AppSettings, CodexModel, ModelId, ProviderId, ReasoningEffort, UsageTotals } from '../types';
 import { STATIC_BUILD, usesBrowserRuntime } from '../runtime';
-import { formatTokens, modelCatalog } from '../settings';
+import { formatTokens, localProviderPresets, maxCustomModelLength, modelCatalog, usesCustomModel } from '../settings';
 import { supportedReasoningEfforts } from '../modelCapabilities';
 
 interface SettingsDialogProps {
@@ -14,6 +14,8 @@ interface SettingsDialogProps {
   usage: UsageTotals;
   codexModels: CodexModel[];
   codexModelsLoading: boolean;
+  /** Model names the last connection test read from an OpenAI-compatible server. */
+  providerModels: string[];
   connectionTest: { status: 'idle' | 'testing' | 'success' | 'error'; message: string };
   onChange: (patch: Partial<AppSettings>) => void;
   onApiKeyChange: (key: string) => void;
@@ -43,7 +45,7 @@ const providerLabels: Record<ProviderId, string> = {
 
 export default function SettingsDialog({
   open, desktop, settings, apiKey, usage, codexModels, codexModelsLoading,
-  connectionTest, onChange, onApiKeyChange, onSave, onClose, onTestConnection,
+  providerModels, connectionTest, onChange, onApiKeyChange, onSave, onClose, onTestConnection,
   onRefreshCodexModels, onResetUsage,
 }: SettingsDialogProps) {
   useI18n();
@@ -51,6 +53,7 @@ export default function SettingsDialog({
   if (!open) return null;
 
   const browserRuntime = usesBrowserRuntime(settings.apiServerUrl);
+  const customModel = usesCustomModel(settings);
   const isCodex = settings.provider === 'codex-app-server';
   const codexMatches = codexModels.filter((model) => modelCatalog.some((known) => known.id === model.id || known.id === model.model));
   const codexModel = codexMatches.find((model) => model.id === settings.model || model.model === settings.model);
@@ -103,13 +106,14 @@ export default function SettingsDialog({
                 <label className="field-label settings-field-label" htmlFor="ai-endpoint">{settings.provider === 'azure-openai' ? 'Azure OpenAI endpoint' : t("APIエンドポイント")}</label>
                 <input id="ai-endpoint" className="text-input settings-input" type="url" value={settings.endpoint} onChange={(event) => onChange({ endpoint: event.target.value })} placeholder={settings.provider === 'openai-api' ? 'https://api.openai.com/v1' : 'https://your-resource.openai.azure.com'} />
                 <span className="settings-help-text">{settings.provider === 'azure-openai' ? t("Azure v1 endpointを使います。") : settings.provider === 'openai-compatible' ? t("OpenAI互換のbase URL。例：http://localhost:1234/v1") : t("OpenAI Responses APIのbase URL。")}</span>
+                {customModel && <div className="settings-preset-row" role="group" aria-label={tr({ ja: 'このパソコンのサーバー', en: 'Servers on this computer', 'zh-CN': '本机服务器' })}>{localProviderPresets.map((preset) => <button key={preset.label} type="button" className="settings-preset" aria-pressed={settings.endpoint.trim().replace(/\/+$/, '') === preset.endpoint} onClick={() => onChange({ endpoint: preset.endpoint })}>{preset.label}</button>)}</div>}
 
                 {settings.provider === 'azure-openai' && <>
                   <label className="field-label settings-field-label" htmlFor="azure-deployment">{t("Azure deployment名")}</label>
                   <input id="azure-deployment" className="text-input settings-input" value={settings.azureDeployment} onChange={(event) => onChange({ azureDeployment: event.target.value })} placeholder={t("作成済みのモデルdeployment名")} />
                 </>}
 
-                <label className="field-label settings-field-label" htmlFor="api-key">{t("APIキー")}</label>
+                <label className="field-label settings-field-label" htmlFor="api-key">{customModel ? tr({ ja: 'APIキー（任意）', en: 'API key (optional)', 'zh-CN': 'API 密钥（可选）' }) : t("APIキー")}</label>
                 <div className="api-key-field"><input id="api-key" className="text-input settings-input" type={showKey ? 'text' : 'password'} autoComplete="off" spellCheck={false} value={apiKey} onChange={(event) => onApiKeyChange(event.target.value)} placeholder={settings.provider === 'azure-openai' ? 'Azure OpenAI key' : 'sk-…'} /><button type="button" className="key-visibility" aria-label={showKey ? t("APIキーを隠す") : t("APIキーを表示")} onClick={() => setShowKey((value) => !value)}>{showKey ? <EyeOff size={15} /> : <Eye size={15} />}</button></div>
                 <p className="secret-note">{browserRuntime ? tr({ ja: 'キーはこのタブのメモリにのみ保持し、指定したAPIエンドポイントにだけ送信します。公開コードやGitHubには保存しません。APIはブラウザーからのCORS接続に対応している必要があります。', en: 'Your key stays in this tab’s memory and is sent only to the configured API endpoint. It is never saved to GitHub or the public code. The API must allow browser access (CORS).', 'zh-CN': '密钥仅保存在此标签页的内存中，仅发送到指定的 API 端点，不会保存到 GitHub 或公开代码。API 必须允许浏览器跨域访问（CORS）。' }) : t("キーは接続テストまたは候補作成時に、上記の文書/APIサーバーへ送って処理します。キーはこのタブのメモリにのみ保持し、再読み込みまたはタブを閉じると消去します。")}</p>
               </>
@@ -126,10 +130,13 @@ export default function SettingsDialog({
           <section className="settings-section settings-section-divider">
             <div className="settings-section-heading"><div><h3>{t("モデルと推論")}</h3><p>{t("利用可能な推論レベルは選択中のモデルに合わせて切り替わります。")}</p></div></div>
             <div className="settings-grid">
-              <div><label className="field-label" htmlFor="settings-model">{t("モデル")}</label><select id="settings-model" className="settings-select" value={settings.model} onChange={(event) => onChange({ model: event.target.value as ModelId })}>{modelCatalog.map((model) => {
+              <div><label className="field-label" htmlFor="settings-model">{t("モデル")}</label>{customModel ? <>
+                <input id="settings-model" className="text-input settings-input" list="settings-model-names" value={settings.customModel ?? settings.model} maxLength={maxCustomModelLength} spellCheck={false} autoComplete="off" onChange={(event) => onChange({ customModel: event.target.value })} />
+                <datalist id="settings-model-names">{providerModels.map((name) => <option key={name} value={name} />)}</datalist>
+              </> : <select id="settings-model" className="settings-select" value={settings.model} onChange={(event) => onChange({ model: event.target.value as ModelId })}>{modelCatalog.map((model) => {
                 const available = settings.provider !== 'codex-app-server' || !codexModels.length || codexModels.some((item) => item.id === model.id || item.model === model.id);
                 return <option key={model.id} value={model.id}>{model.label}{available ? '' : t("（Codex未検出）")}</option>;
-              })}</select></div>
+              })}</select>}</div>
               <div><label className="field-label" htmlFor="reasoning-effort">{t("推論レベル")}</label><select id="reasoning-effort" className="settings-select" value={settings.reasoningEffort} onChange={(event) => onChange({ reasoningEffort: event.target.value as ReasoningEffort })}>{currentEfforts.map((effort) => <option key={effort.id} value={effort.id}>{t(effort.label)}</option>)}</select></div>
             </div>
           </section>
@@ -142,7 +149,7 @@ export default function SettingsDialog({
 
           {connectionTest.status !== 'idle' && <div className={`connection-test-result is-${connectionTest.status}`} role="status">{connectionTest.status === 'testing' ? <LoaderCircle className="spin" size={15} /> : connectionTest.status === 'error' ? <AlertCircle size={15} /> : <Check size={15} />}{connectionTest.message}</div>}
         </div>
-        <div className="settings-footer"><div className="settings-footer-left"><button type="button" className="button button-secondary" onClick={onTestConnection} disabled={connectionTest.status === 'testing' || codexModelsLoading}>{connectionTest.status === 'testing' ? t("接続を確認中…") : t("接続テスト")}</button><span>{browserRuntime ? tr({ ja: '接続テストはモデル一覧を読み取ります。', en: 'Connection test reads the model list.', 'zh-CN': '连接测试会读取模型列表。' }) : t("API接続テストは短い応答を行い、使用量に記録します。")}</span></div><div><button type="button" className="button button-secondary" onClick={onClose}>{t("閉じる")}</button><button type="button" className="button button-primary" onClick={onSave}><Save size={15} />  {t("設定を保存")}</button></div></div>
+        <div className="settings-footer"><div className="settings-footer-left"><button type="button" className="button button-secondary" onClick={onTestConnection} disabled={connectionTest.status === 'testing' || codexModelsLoading}>{connectionTest.status === 'testing' ? t("接続を確認中…") : t("接続テスト")}</button><span>{customModel ? tr({ ja: '接続テストは小さな確認リクエストを数回送ります。', en: 'The connection test sends a few tiny requests.', 'zh-CN': '连接测试会发送几次很小的请求。' }) : browserRuntime ? tr({ ja: '接続テストはモデル一覧を読み取ります。', en: 'Connection test reads the model list.', 'zh-CN': '连接测试会读取模型列表。' }) : t("API接続テストは短い応答を行い、使用量に記録します。")}</span></div><div><button type="button" className="button button-secondary" onClick={onClose}>{t("閉じる")}</button><button type="button" className="button button-primary" onClick={onSave}><Save size={15} />  {t("設定を保存")}</button></div></div>
       </section>
     </div>
   );

@@ -212,7 +212,7 @@ export function streamCallbacks(args: IntentAnnotationInput) {
   };
 }
 
-export async function runIntentAnnotationWithOpenAI(args: IntentAnnotationInput & { client: OpenAI; deployment?: string; provider?: 'openai-api' | 'azure-openai' | 'openai-compatible' }): Promise<IntentAnnotationResult> {
+export async function runIntentAnnotationWithOpenAI(args: IntentAnnotationInput & { client: OpenAI; deployment?: string; provider?: 'openai-api' | 'azure-openai' | 'openai-compatible'; reasoning?: boolean }): Promise<IntentAnnotationResult> {
   validateInput(args);
   const model = args.model || DEFAULT_MODEL_ID;
   const onBlock = streamCallbacks(args);
@@ -220,7 +220,8 @@ export async function runIntentAnnotationWithOpenAI(args: IntentAnnotationInput 
   args.onActivity?.({ phase: 'analyzing', message: 'The model is reading the page and following your instruction.' });
   const stream = args.client.responses.stream({
     model: args.deployment || model, store: false, max_output_tokens: 12000,
-    reasoning: { effort: (args.reasoningEffort || 'medium') as 'low' | 'medium' | 'high' },
+    // Local Responses-compatible servers may reject the reasoning field; the adapter turns it off for them.
+    ...(args.reasoning === false ? {} : { reasoning: { effort: (args.reasoningEffort || 'medium') as 'low' | 'medium' | 'high' } }),
     instructions: intentAnnotationPrompt(args.instruction, args.labelRules),
     input: [{ role: 'user', content: [{ type: 'input_image', image_url: args.imageDataUrl, detail: 'high' }] }],
     text: { format: { type: 'json_schema', name: 'intent_annotation', strict: true, schema: createIntentAnnotationOutputSchema(args.labelRules) } },

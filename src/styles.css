@@ -615,6 +615,10 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .settings-select, .settings-input { width: 100%; height: 36px; padding: 0 10px; border: 1px solid #dfe5e8; border-radius: 6px; background: white; color: #35434d; font-size: 10px; }
 .settings-select { cursor: pointer; }
 .settings-input { margin: 0; }
+.settings-preset-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.settings-preset { min-height: 28px; padding: 4px 10px; border: 1px solid #dfe6e7; border-radius: 6px; background: #fff; color: #56646b; font-size: 12px; cursor: pointer; }
+.settings-preset:hover { background: #f8fafb; }
+.settings-preset[aria-pressed='true'] { border-color: #91b7ae; background: #eef5f2; color: #276e63; }
 .settings-help-text { display: block; margin-top: 6px; color: #8d989f; font-size: 9px; line-height: 1.55; }
 .api-key-field { position: relative; }
 .api-key-field .settings-input { padding-right: 40px; }

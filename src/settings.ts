@@ -1,4 +1,4 @@
-import { STATIC_BUILD } from './runtime';
+import { STATIC_BUILD, usesBrowserRuntime } from './runtime';
 import { DEFAULT_MODEL_ID, effortForModel, isModelId, modelCapabilityTable } from './modelCapabilities';
 import type { AppSettings, ModelId, ProviderId, ReasoningEffort, UsageTotals } from './types';
 
@@ -29,6 +29,27 @@ export const defaultSettings: AppSettings = {
   model: DEFAULT_MODEL_ID,
   reasoningEffort: 'medium',
 };
+
+/** Local OpenAI-compatible servers people commonly run; only the port differs. */
+export const localProviderPresets = [
+  { label: 'Ollama', endpoint: 'http://localhost:11434/v1' },
+  { label: 'LM Studio', endpoint: 'http://localhost:1234/v1' },
+  { label: 'vLLM', endpoint: 'http://localhost:8000/v1' },
+  { label: 'llama.cpp', endpoint: 'http://localhost:8080/v1' },
+] as const;
+export const maxCustomModelLength = 200;
+
+/** A free model name applies only when this browser calls the endpoint itself; a document server checks names against the catalog. */
+export function usesCustomModel(settings: AppSettings) {
+  return settings.provider === 'openai-compatible' && usesBrowserRuntime(settings.apiServerUrl);
+}
+export function requestModel(settings: AppSettings): string {
+  return usesCustomModel(settings) && settings.customModel !== undefined ? settings.customModel.trim() : settings.model;
+}
+/** True when a browser run can't start without a key. OpenAI-compatible servers may need none. */
+export function missingApiKey(settings: AppSettings, apiKey: string) {
+  return usesBrowserRuntime(settings.apiServerUrl) && settings.provider !== 'openai-compatible' && !apiKey.trim();
+}
 
 export const emptyUsageTotals: UsageTotals = {
   requests: 0,
@@ -73,6 +94,7 @@ export function loadSettings(storage?: Pick<Storage, 'getItem'>): AppSettings {
     endpoint: typeof value.endpoint === 'string' ? value.endpoint : defaultSettings.endpoint,
     azureDeployment: typeof value.azureDeployment === 'string' ? value.azureDeployment : '',
     model,
+    ...(typeof value.customModel === 'string' ? { customModel: value.customModel.slice(0, maxCustomModelLength) } : {}),
     reasoningEffort: effortForModel(model, provider, savedEffort),
   };
 }

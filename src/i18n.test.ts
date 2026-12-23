@@ -61,7 +61,7 @@ test('settings labels render in English and Simplified Chinese while entered val
   const render = () => renderToStaticMarkup(createElement(SettingsDialog, {
     open: true, desktop: false,
     settings: { ...defaultSettings, azureDeployment: '用户自定义deployment', provider: 'azure-openai' },
-    apiKey: '', usage: emptyUsageTotals, codexModels: [], codexModelsLoading: false,
+    apiKey: '', usage: emptyUsageTotals, codexModels: [], providerModels: [], codexModelsLoading: false,
     connectionTest: { status: 'idle', message: '' }, onChange() {}, onApiKeyChange() {}, onSave() {}, onClose() {},
     onTestConnection() {}, onRefreshCodexModels() {}, onResetUsage() {},
   }));

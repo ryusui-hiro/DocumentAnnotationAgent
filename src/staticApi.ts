@@ -50,7 +50,7 @@ function streamIntent(body: Record<string, any>, signal?: AbortSignal | null) {
   if (!Number.isInteger(pageNumber) || pageNumber < 1 || pageNumber > source.svgs.length) throw failure('Choose a valid document page.');
   const pages = activePages.get(source.document.documentId) ?? new Set<number>();
   if (pages.has(pageNumber) || pages.size >= 3) throw failure('This page is already running, or three pages are active. Wait for a page to finish.', 409);
-  if (!body.settings?.apiKey?.trim()) throw failure('Enter your API endpoint and key in Settings first.');
+  if (!body.settings?.apiKey?.trim() && body.settings?.provider !== 'openai-compatible') throw failure('Enter your API endpoint and key in Settings first.');
   if (body.settings.provider === 'codex-app-server') throw failure('Codex App Server requires a connected document API server. GitHub Pages cannot start a local CLI.', 503);
   pages.add(pageNumber); activePages.set(source.document.documentId, pages);
   const abort = new AbortController(); const onAbort = () => abort.abort();
@@ -116,7 +116,7 @@ export async function staticApiFetch(path: string, init?: RequestInit): Promise<
     if(route==='/api/ai/test')return json(await staticTestConnection(body.settings,body.model,init?.signal??undefined));
     if(route==='/api/ai/intent-stream')return streamIntent(body,init?.signal);
     if(route==='/api/ai/video-analysis'){
-      if(!body.measureOnly&&!body.settings?.apiKey?.trim())throw failure('Enter your API endpoint and key in Settings first.');
+      if(!body.measureOnly&&!body.settings?.apiKey?.trim()&&body.settings?.provider!=='openai-compatible')throw failure('Enter your API endpoint and key in Settings first.');
       if(!body.measureOnly&&body.settings?.provider==='codex-app-server')throw failure('Codex App Server requires a connected document API server. GitHub Pages cannot start a local CLI.',503);
       return json(await runStaticVideoAnalysis(body,init?.signal??undefined));
     }

@@ -104,6 +104,8 @@ export interface AppSettings {
   endpoint: string;
   azureDeployment: string;
   model: ModelId;
+  /** Model name for an OpenAI-compatible endpoint called straight from the browser. Unset: use `model`. */
+  customModel?: string;
   reasoningEffort: ReasoningEffort;
 }
 
