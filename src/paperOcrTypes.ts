@@ -1,3 +1,4 @@
+import type { Revision } from './editHistory';
 import type { AnnotationShape } from './shapes';
 import type { ConvertedDocument, TokenUsage } from './types';
 
@@ -29,6 +30,10 @@ export interface PaperBlock {
   agent?: boolean;
   /** Came from another tool that names no person, model or rule. */
   imported?: boolean;
+  /** When a person drew it. */
+  createdAt?: string;
+  /** Earlier values, the oldest first. Absent when nothing was changed since it was made. */
+  revisions?: Revision[];
 }
 export interface PaperPageResult {
   pageNumber: number;

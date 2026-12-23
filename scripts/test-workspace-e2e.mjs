@@ -81,12 +81,20 @@ try {
   await page.locator('.ocr-label-input').fill('Flow'); await shot(page, 'shapes-1440');
   const human = blocks(await exportJson(page)); assert.deepEqual(human.map((item) => item.shape?.kind ?? 'box').sort(), ['arrow', 'box', 'point', 'polygon', 'polyline']);
 
+  // Undo and redo: the label, then the annotation itself, by keyboard and from the menu.
+  const drawnState = JSON.stringify(human); const now = async () => JSON.stringify(blocks(await exportJson(page))); const command = process.platform === 'darwin' ? 'Meta' : 'Control'; await page.locator('.ocr-results-heading h3').click();
+  await page.keyboard.press(`${command}+z`); assert.equal(blocks(await exportJson(page)).at(-1).label, 'New annotation'); await page.keyboard.press(`${command}+z`); assert.equal(blocks(await exportJson(page)).length, 4);
+  const more = async (name) => { await page.getByRole('button', { name: 'More actions' }).click(); await page.getByRole('menuitem', { name }).click(); };
+  await more(/^Redo/u); await page.keyboard.press(`${command}+Shift+z`); assert.equal(await now(), drawnState);
+
   // A model's answer: what the page contradicts goes to review, and a rerun leaves people's work alone.
   const ask = async () => { const from = runs; if (await page.locator('#ocr-instruction').count() === 0) await page.getByRole('button', { name: 'Edit instruction' }).click(); await page.locator('#ocr-instruction').fill('Mark every reading'); await page.getByTestId('run-document').click(); while (runs < from + 2) await page.waitForTimeout(50); await page.waitForFunction(() => !document.querySelector('.ocr-parallel-status.is-running')); };
   await ask(); let all = blocks(await exportJson(page)); const ai = all.filter((item) => item.source === 'ai');
   assert.deepEqual(ai.map((item) => [item.id.split(':').at(-1), item.uncertain]), [['right', false], ['elsewhere', true], ['invented', true], ['date', false]]);
   await shot(page, 'grounding-1440');
   const card = page.locator('.ocr-result', { hasText: 'Outlet temperature' }).first(); await card.locator('.ocr-result-title').click(); await page.getByRole('button', { name: 'Mark reviewed' }).click();
+  await card.locator('.ocr-label-input').fill('Outlet reading'); await card.getByText('History').click(); await card.getByTestId('revisions').waitFor(); assert.match((await card.getByTestId('revisions').innerText()).replace(/\s+/gu, ' '), /Person .*Label ?Reading ?→? ?Outlet reading.*AI/u); await card.getByTestId('revisions').scrollIntoViewIfNeeded(); await shot(page, 'history-1440');
+  await card.getByRole('button', { name: 'Restore version 1' }).click(); assert.equal(await card.locator('.ocr-label-input').inputValue(), 'Reading'); await page.locator('.ocr-results-heading h3').click(); await page.keyboard.press(`${command}+z`); assert.equal(await card.locator('.ocr-label-input').inputValue(), 'Outlet reading');
   const kept = blocks(await exportJson(page)).filter((item) => item.source === 'manual' || item.editedByHuman); await ask(); all = blocks(await exportJson(page));
   
   // A kept answer of the first run also notes which run it came from; nothing else may differ.
@@ -95,7 +103,7 @@ try {
   // Save, reopen in a new page, load, and compare.
   const file = await exportJson(page); const path = join(temporary, 'saved.json'); await writeFile(path, file);
   const again = await newPage(); await again.getByTestId('document-file-input').setInputFiles(files[0]); await again.getByPlaceholder('Search annotations and text').waitFor();
-  await again.getByTestId('annotation-file-input').setInputFiles(path); await again.getByText(/^Loaded \d+/u).waitFor(); const reopened = blocks(await exportJson(again)); const same = (a, b) => ['id', 'page', 'label', 'extractedText', 'uncertain', 'source'].every((key) => a[key] === b[key]) && ['x', 'y', 'width', 'height'].every((key) => Math.abs(a.bbox[key] - b.bbox[key]) < 1e-9) && a.shape?.points.length === b.shape?.points.length && Boolean(a.editedByHuman) === Boolean(b.editedByHuman);
+  await again.getByTestId('annotation-file-input').setInputFiles(path); await again.getByText(/^Loaded \d+/u).waitFor(); const reopened = blocks(await exportJson(again)); const same = (a, b) => ['id', 'page', 'label', 'extractedText', 'uncertain', 'source'].every((key) => a[key] === b[key]) && ['x', 'y', 'width', 'height'].every((key) => Math.abs(a.bbox[key] - b.bbox[key]) < 1e-9) && a.shape?.points.length === b.shape?.points.length && Boolean(a.editedByHuman) === Boolean(b.editedByHuman) && JSON.stringify(a.revisions) === JSON.stringify(b.revisions);
   results.reopened = `${all.filter((item) => reopened.some((other) => same(item, other))).length}/${all.length}`; assert.equal(results.reopened, `${all.length}/${all.length}`); await shot(again, 'reopened-1440');
   // Another version of the document keeps every annotation, and asks a person about each one. An unrelated document takes none.
   const openInto = async (source, name) => { await again.getByTestId('document-file-input').setInputFiles(source); await again.locator('.ocr-breadcrumb, .ocr-documents h1').filter({ hasText: name }).first().waitFor(); await again.getByPlaceholder('Search annotations and text').waitFor(); await again.getByTestId('annotation-file-input').setInputFiles(path); };

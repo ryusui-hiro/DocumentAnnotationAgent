@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { convertDocumentBuffer } from '../server/documentConversion';
 import { humanReviewed, parseAnnotationFile, placeAnnotations, toRecord, toWebAnnotation } from './annotationContract';
+import { recordEdit } from './editHistory';
 import { elementName, flagUngrounded, groundBlock, readPageElements, type PageElements } from './pageElements';
 import type { PaperBlock, PaperOcrDemo, PaperPageResult } from './paperOcrTypes';
 import { parseShape, shapeBox, withBox } from './shapes';
@@ -154,4 +155,15 @@ test('records written as version 1.0 still open', () => {
   const old = { schemaVersion: '1.0', id: 'old', target: { documentId: 'd', fileName: 'sheet.pdf', sourceSha256: 'a'.repeat(64), pageId: 'page-0001', pageNumber: 1, page: { width: 100, height: 100, layoutHash: 'layout-1' }, selectors: [{ type: 'RectSelector', space: 'page-pt', x: 10, y: 10, width: 20, height: 20 }, { type: 'ShapeSelector', space: 'page-pt', kind: 'arrow', points: [{ x: 10, y: 10 }, { x: 30, y: 30 }] }, { type: 'ElementSelector', source: 'S!A1' }] },
     body: { label: 'L', comment: '', category: 'region' }, origin: { type: 'agent' }, review: { status: 'proposed', requiresReview: true, human: false } };
   const [saved] = parseAnnotationFile(JSON.stringify(old)); assert.deepEqual([saved!.block.shape, saved!.block.agent, saved!.block.provisional], [{ kind: 'arrow', points: [{ x: 0.1, y: 0.1 }, { x: 0.3, y: 0.3 }] }, true, true]);
+});
+
+test('a record keeps every revision and tells agreeing from correcting', () => {
+  const answer = block('a', { label: 'Pmup', uncertain: true, uncertaintyReason: 'blurred' });
+  const agreed = recordEdit(answer, { ...answer, uncertain: false, uncertaintyReason: '', editedByHuman: true }, '2026-01-02T00:00:00.000Z'); const corrected = recordEdit(agreed, { ...agreed, label: 'Pump' }, '2026-01-03T00:00:00.000Z');
+  const source = session([agreed, { ...corrected, id: 'b' }]); const records = source.pages[0]!.blocks.map((item) => toRecord(source, source.pages[0]!, item));
+  assert.deepEqual(records.map((item) => [item.revision, item.created, item.modified, item.review.status, item.review.history]), [
+    [2, '2026-01-01T00:00:00Z', '2026-01-02T00:00:00.000Z', 'accepted', [{ status: 'needs_review', by: 'ai', at: '2026-01-01T00:00:00Z' }, { status: 'accepted', by: 'person', at: '2026-01-02T00:00:00.000Z' }]],
+    [3, '2026-01-01T00:00:00Z', '2026-01-03T00:00:00.000Z', 'corrected', [{ status: 'needs_review', by: 'ai', at: '2026-01-01T00:00:00Z' }, { status: 'accepted', by: 'person', at: '2026-01-02T00:00:00.000Z' }, { status: 'corrected', by: 'person', at: '2026-01-03T00:00:00.000Z' }]]]);
+  const back = placeAnnotations(session([]), parseAnnotationFile(records.map((item) => JSON.stringify(item)).join('\n')), new Map(), reasons, fresh)!;
+  assert.deepEqual(back.session.pages[0]!.blocks.map((item) => toRecord(back.session, back.session.pages[0]!, item)), records);
 });

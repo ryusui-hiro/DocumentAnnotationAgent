@@ -1,5 +1,6 @@
 import { tr } from './i18n';
 import { parseAnnotation } from './embed/session';
+import { changedContent, recordEdit, versions, type Revision } from './editHistory';
 import { elementName, findQuote, groundBlock, sourceName, type PageElements } from './pageElements';
 import { annotationRoutes, paperBlockColors, type AnnotationRoute, type PaperBlock, type PaperBlockType, type PaperOcrDemo, type PaperPageResult } from './paperOcrTypes';
 import { parseShape, shapeBox, unionBox, withBox, type AnnotationShape } from './shapes';
@@ -18,13 +19,16 @@ type RegionSelector =
   | { type: 'ElementSelector'; id: string; source?: string }
   | { type: 'SourceSelector'; sourceId: string };
 export type Selector = RegionSelector | { type: 'MultiRegionSelector'; selectors: RegionSelector[] } | { type: 'TextQuoteSelector'; exact: string };
+type ReviewStatus = 'proposed' | 'needs_review' | 'accepted' | 'corrected';
 export type AnnotationRecord = {
-  schemaVersion: typeof RECORD_VERSION; id: string; revision: number; created?: string;
+  schemaVersion: typeof RECORD_VERSION; id: string; revision: number; created?: string; modified?: string;
+  /** What each change replaced, in the app's own terms with positions as shares of the page. */
+  revisions?: Revision[];
   target: { documentId: string; fileName: string; sourceSha256?: string; pageId: string; pageNumber: number; page: { width: number; height: number; layoutHash?: string }; selectors: Selector[] };
   body: { kind: 'label' | 'comment'; label: string; comment: string; category: PaperBlockType; latex?: string };
   origin: { type: 'manual' | 'ai' | 'rule' | 'imported'; agent?: true; demo?: true; route?: AnnotationRoute; provider?: string; model?: string; recipe?: { id: string; revision: number } };
   /** `partial` marks what a run had written when it stopped. */
-  review: { status: 'proposed' | 'needs_review' | 'accepted' | 'corrected'; requiresReview: boolean; human: boolean; partial?: true; reason?: string };
+  review: { status: ReviewStatus; requiresReview: boolean; human: boolean; partial?: true; reason?: string; history?: Array<{ status: ReviewStatus; by: string; at?: string }> };
 };
 export const pageId = (pageNumber: number) => `page-${String(pageNumber).padStart(4, '0')}`;
 
@@ -33,14 +37,18 @@ function elementSelectors(elements: PageElements): Selector[] {
   return named.length > 1 ? [{ type: 'MultiRegionSelector', selectors: named }] : named;
 }
 
+/** `corrected` when a person changed what was suggested, `accepted` when they agreed. Files from before revisions don't tell the two apart. */
+const reviewStatus = (block: PaperBlock, first: PaperBlock | null): ReviewStatus => block.provisional ? 'proposed' : block.uncertain ? 'needs_review' : block.source === 'manual' ? 'accepted' : !block.editedByHuman ? 'proposed' : first && !changedContent(first, block).length ? 'accepted' : 'corrected';
+
 /** Selectors are alternatives for one place, the most exact first. */
 export function toRecord(session: PaperOcrDemo, page: PaperPageResult, block: PaperBlock, elements: PageElements = []): AnnotationRecord {
   const { document } = session; const size = document.pages.find((item) => item.pageNumber === page.pageNumber) ?? { width: 1, height: 1 };
   const grounded = groundBlock(block, elements); const { shape, bbox } = block; const space = 'page-pt' as const;
   const run = block.run ?? page; const machine = block.source !== 'manual' && block.source !== 'recipe' && !block.agent && !block.imported;
   const points = shape?.points.map((point): [number, number] => [point.x * size.width, point.y * size.height]) ?? [];
+  const all = versions(block, page); const first = all[0]!.block; const states = all.map((version) => ({ status: reviewStatus(version.block, all.length > 1 ? first : null), by: version.by, ...(version.at ? { at: version.at } : {}) }));
   return {
-    schemaVersion: RECORD_VERSION, id: block.id, revision: 1, ...(machine && run.generatedAt ? { created: run.generatedAt } : {}),
+    schemaVersion: RECORD_VERSION, id: block.id, revision: all.length, ...(all[0]!.at ? { created: all[0]!.at } : {}), ...(block.revisions?.length ? { modified: block.revisions.at(-1)!.at, revisions: block.revisions } : {}),
     target: {
       documentId: document.documentId, fileName: document.fileName, ...(document.sourceHash ? { sourceSha256: document.sourceHash } : {}),
       pageId: pageId(page.pageNumber), pageNumber: page.pageNumber, page: { width: size.width, height: size.height, ...('layoutHash' in size && size.layoutHash ? { layoutHash: size.layoutHash } : {}) },
@@ -57,8 +65,9 @@ export function toRecord(session: PaperOcrDemo, page: PaperPageResult, block: Pa
       ...(machine ? Object.fromEntries((['route', 'provider', 'model'] as const).flatMap((name) => run[name] ? [[name, run[name]]] : [])) : block.source === 'recipe' ? { route: 'rule' as const } : {}), ...(block.recipe ? { recipe: block.recipe } : {}),
     },
     review: {
-      status: block.provisional ? 'proposed' : block.uncertain ? 'needs_review' : block.source === 'manual' ? 'accepted' : block.editedByHuman ? 'corrected' : 'proposed',
+      status: states.at(-1)!.status,
       requiresReview: Boolean(block.uncertain || block.provisional), human: humanReviewed(block), ...(block.provisional ? { partial: true as const } : {}), ...(block.uncertaintyReason ? { reason: block.uncertaintyReason } : {}),
+      ...(states.length > 1 ? { history: states.filter((state, index) => state.status !== states[index - 1]?.status) } : {}),
     },
   };
 }
@@ -117,7 +126,7 @@ function fromRecord(value: Record<string, any>, common: Record<string, any> = {}
   const block = parseAnnotation({
     id: value.id, type: Object.hasOwn(paperBlockColors, String(body.category)) || own ? body.category : 'region', bbox: place?.bbox ?? { x: 0, y: 0, width: 1, height: 1 }, ...(place?.shape ? { shape: place.shape } : {}),
     label: body.label, note: body.comment, latex: body.latex, extractedText: target.selectors.find((item: unknown) => isObject(item) && item.type === 'TextQuoteSelector')?.exact, source, agent: origin.type === 'agent' || origin.agent === true, imported: origin.type === 'imported', recipe: origin.recipe,
-    uncertain: !partial && (review.requiresReview === true || review.status === 'needs_review' || !own && source === 'manual' && !human), provisional: partial, uncertaintyReason: review.reason, editedByHuman: human || review.status === 'corrected',
+    uncertain: !partial && (review.requiresReview === true || review.status === 'needs_review' || !own && source === 'manual' && !human), provisional: partial, uncertaintyReason: review.reason, editedByHuman: human || review.status === 'corrected', revisions: value.revisions, ...(origin.type === 'manual' && value.created !== undefined ? { createdAt: words(value.created, 40) } : {}),
   });
   return { block, pageNumber: pageOf(target.pageNumber ?? Number(/^page-(\d{1,6})$/u.exec(String(target.pageId))?.[1])), fileName: words(target.fileName), sourceSha256: words(target.sourceSha256 ?? common.sourceSha256) || undefined, layoutHash: words(target.page?.layoutHash) || undefined, run: runOf({ ...origin, generatedAt: value.created ?? origin.generatedAt }), ...(loose ? { selectors: target.selectors } : {}) };
 }
@@ -184,7 +193,7 @@ export function placeAnnotations(session: PaperOcrDemo, file: Saved[], elements:
       const place = found.find((item) => item.number === saved.pageNumber) ?? (found.length === 1 ? found[0] : undefined);
       if (place) { recognised = true; number = place.number; block = near(place.box, block.bbox) ? block : withBox(block, place.box); }
       else if (!page) { result.missing += 1; continue; }
-      block = { ...block, uncertain: true, uncertaintyReason: place ? reasons.moved : reasons.unsure }; result.review += 1;
+      block = { ...block, uncertain: true, uncertaintyReason: place ? reasons.moved : reasons.unsure }; block = recordEdit(saved.block, block, new Date().toISOString(), 'import'); result.review += 1;
     }
     const target = pages.get(number) ?? fresh(number);
     pages.set(number, { ...target, status: !target.status || target.status === 'unprocessed' ? saved.block.source === 'ai' ? 'complete' : 'manual' : target.status, blocks: [...target.blocks, block] });

@@ -112,9 +112,17 @@
 .ocr-viewer-toolbar i { width: 1px; height: 18px; margin: 0 4px; background: var(--ocr-line); }
 .ocr-manual-toolbar { display: flex; align-items: center; gap: 2px; justify-self: start; }
 .ocr-manual-toolbar button.is-active, .ocr-manual-toolbar button[aria-pressed="true"] { border-color: #cfe1dc; background: var(--ocr-accent-soft); color: var(--ocr-accent); font-weight: 600; }
-.ocr-shape-menu { position: relative; }
-.ocr-shape-menu [role='menu'] { position: absolute; z-index: 20; top: 36px; left: 0; display: grid; min-width: 130px; padding: 5px; border: 1px solid var(--ocr-line); border-radius: 9px; background: var(--ocr-surface); box-shadow: 0 10px 30px #0002; }
-.ocr-shape-menu [role='menu'] button { justify-content: flex-start; color: var(--ocr-text); }
+.ocr-menu { position: relative; }
+.ocr-menu-shade { position: fixed; z-index: 19; inset: 0; }
+.ocr-menu [role='menu'] { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; display: grid; min-width: 150px; padding: 5px; border: 1px solid var(--ocr-line); border-radius: 9px; background: var(--ocr-surface); box-shadow: 0 10px 30px #0002; }
+.ocr-menu.is-end [role='menu'] { right: 0; left: auto; }
+.ocr-shell .ocr-menu [role='menu'] button { display: flex; min-height: 32px; align-items: center; justify-content: flex-start; gap: 8px; padding: 4px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--ocr-text); font-size: 13px; font-weight: 400; white-space: nowrap; }
+.ocr-shell .ocr-menu [role='menu'] button:is(:hover, :focus-visible):not(:disabled) { background: #f0f0ed; }
+.ocr-shell .ocr-menu [role='menu'] button[aria-checked='true'] { color: var(--ocr-accent); font-weight: 600; }
+.ocr-menu [role='menu'] button :is(small, b) { margin-left: auto; padding-left: 14px; color: var(--ocr-muted); font-size: 12px; font-weight: 400; }
+.ocr-results-heading .ocr-menu { align-self: center; }
+.ocr-results-heading .ocr-menu > button { display: grid; width: 32px; height: 32px; place-items: center; border: 0; border-radius: 6px; background: transparent; color: var(--ocr-muted); }
+.ocr-results-heading .ocr-menu > button:hover:not(:disabled) { background: #f0f0ed; color: var(--ocr-ink); }
 .ocr-pager { display: flex; align-items: center; gap: 4px; color: var(--ocr-muted); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ocr-pager b { color: var(--ocr-ink); font-weight: 600; }
 .ocr-pager small { font-size: 12px; }
@@ -280,6 +288,19 @@
 .ocr-result-detail .ocr-latex { min-height: 80px; font-family: 'SFMono-Regular', Consolas, monospace; color: #6f5524; }
 .ocr-result-detail :is(input, textarea, select):focus { border-color: #8fb7ad; }
 .ocr-result-detail .ocr-review-reason { padding: 8px 10px; border-radius: 6px; background: var(--ocr-warn-soft); }
+.ocr-history summary { min-height: 24px; color: var(--ocr-muted); font-size: 12px; cursor: pointer; }
+.ocr-history summary b { margin-left: 6px; color: var(--ocr-text); font-weight: 600; }
+.ocr-revisions { display: grid; gap: 8px; margin: 6px 0 0; padding: 0; list-style: none; font-size: 12px; line-height: 1.55; }
+.ocr-revisions div { display: flex; min-height: 24px; align-items: center; gap: 8px; }
+.ocr-revisions b { color: var(--ocr-text); font-weight: 600; }
+.ocr-revisions time { color: var(--ocr-muted); font-variant-numeric: tabular-nums; }
+.ocr-revisions button { display: grid; width: 26px; height: 24px; margin-left: auto; place-items: center; border: 0; border-radius: 5px; background: transparent; color: var(--ocr-muted); }
+.ocr-revisions button:hover:not(:disabled) { background: #f0f0ed; color: var(--ocr-ink); }
+.ocr-revisions p { margin: 0; overflow-wrap: anywhere; }
+.ocr-revisions p > span { margin-right: 8px; color: var(--ocr-muted); }
+.ocr-revisions del { margin-right: 6px; color: var(--ocr-muted); }
+.ocr-revisions ins { color: var(--ocr-ink); text-decoration: none; }
+.ocr-revisions ins::before { margin-right: 6px; color: var(--ocr-muted); content: '→'; }
 .ocr-result-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .ocr-result-actions .ocr-result-delete { margin-left: auto; }
 .ocr-no-results { display: flex; flex-direction: column; align-items: center; gap: 10px; margin: auto; padding: 32px 20px; color: var(--ocr-muted); text-align: center; }
