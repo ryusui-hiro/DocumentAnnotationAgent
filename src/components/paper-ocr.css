@@ -289,7 +289,7 @@
 .ocr-result-detail .ocr-latex { min-height: 80px; font-family: 'SFMono-Regular', Consolas, monospace; color: #6f5524; }
 .ocr-result-detail :is(input, textarea, select):focus { border-color: #8fb7ad; }
 .ocr-result-detail .ocr-review-reason { padding: 8px 10px; border-radius: 6px; background: var(--ocr-warn-soft); }
-.ocr-bulk { display: grid; gap: 8px; margin: 0 10px 8px; padding: 10px 12px; border: 1px solid #9cc4bb; border-radius: 8px; background: var(--ocr-surface); }
+.ocr-bulk { display: grid; gap: 8px; margin: 8px 10px; padding: 10px 12px; border: 1px solid #9cc4bb; border-radius: 8px; background: var(--ocr-surface); }
 .ocr-bulk header { display: flex; align-items: center; justify-content: space-between; font-size: 13px; }
 .ocr-bulk header .ocr-icon-button { width: 28px; height: 28px; margin: -4px -6px -4px 0; }
 .ocr-bulk form { display: flex; gap: 6px; }
@@ -349,6 +349,7 @@
 }
 @media (max-width: 960px) {
   .ocr-results-heading small { display: none; }
+  .ocr-results-heading [role='menu'] small { display: inline; }
   .ocr-workspace { grid-template-columns: 132px minmax(300px, 1fr) 312px; }
   .ocr-documents { padding-inline: 10px; }
   .ocr-documents h1 { font-size: 13px; }

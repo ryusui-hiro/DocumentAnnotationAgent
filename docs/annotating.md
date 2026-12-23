@@ -69,3 +69,14 @@ Drawing, moving, typing, confirming and deleting can be undone with Ctrl/Cmd+Z a
 Every change also becomes a revision of its annotation. *History* on a card lists who changed what, with the value before and after, and an older version can be put back, which is itself a new revision. A model's first answer therefore stays readable after a person corrects it. The 50 latest revisions and the first state are kept, and they are saved with the annotation in the JSON export and in the shared record (`revisions`, `review.history`).
 
 The embedded editor keeps the revisions it receives but adds none; its host holds the revisions there.
+
+## Measured
+
+`npm run test:workspace-e2e` draws a rectangle, an arrow, a polygon, a freehand line and a highlight around a frame printed on PDF pages with `/Rotate` 0, 90, 180 and 270, in headless Chromium. The frame is looked up in the page picture, not taken from the app. Then it compares where the browser draws each shape with where the frame is: after drawing, at 160% zoom, after scrolling, after resizing the window from 1440 to 1100 px, and back.
+
+| Device pixel ratio | Comparisons | Largest gap |
+|---|---|---|
+| 1 | 20 | 0.03 CSS px |
+| 2 | 20 | 0.03 CSS px |
+
+A point placed while zoomed and scrolled was within 1.5 CSS px on every page. The app has no button to turn a page; the rotation tested is the one in the PDF. Other browsers and fingers have not been tested.

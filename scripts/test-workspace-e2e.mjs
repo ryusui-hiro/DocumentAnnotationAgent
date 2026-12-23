@@ -11,7 +11,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import JSZip from 'jszip';
-import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
+import { PDFDocument, StandardFonts, degrees, rgb } from 'pdf-lib';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const { chromium } = createRequire(join(root, 'node_modules/@playwright/cli/package.json'))('playwright-core');
@@ -150,6 +150,53 @@ try {
   // A cell that wraps holds two texts, and the source names them as one group.
   await choose.getByTestId('document-file-input').setInputFiles(join(root, 'public/demos/customer-feedback-demo.xlsx')); await choose.locator('.ocr-documents h1').filter({ hasText: 'customer-feedback' }).waitFor(); await choose.locator('.ocr-manual-toolbar button:not([disabled])').nth(3).waitFor(); await choose.waitForTimeout(500); await choose.keyboard.press('e');
   const cell = choose.locator('.ocr-element').nth(13); const cellBox = await cell.boundingBox(); await choose.mouse.click(cellBox.x + cellBox.width / 2, cellBox.y + cellBox.height / 2); await choose.locator('.ocr-choices').waitFor(); await shot(choose, 'group-1440'); await choose.locator('.ocr-choices').getByRole('menuitemradio', { name: /^Feedback!D2 \(2\)/u }).click(); assert.match(await choose.getByTestId('source-elements').innerText(), /Feedback!D2/u); await choose.close({ runBeforeUnload: false });
+
+  // Shapes stay on what they were drawn on. The blue frame is found in the picture itself, so a wrong page rotation can't hide.
+  const turned = await PDFDocument.create(); const turnedFont = await turned.embedFont(StandardFonts.Helvetica);
+  for (const angle of [0, 90, 180, 270]) { const sheet = turned.addPage([600, 800]); sheet.setRotation(degrees(angle)); sheet.drawRectangle({ x: 90, y: 480, width: 180, height: 120, borderWidth: 3, borderColor: rgb(0, 0, 1) }); sheet.drawText('Turned page', { x: 330, y: 200, size: 16, font: turnedFont }); }
+  const turnedFile = join(temporary, 'turned.pdf'); await writeFile(turnedFile, await turned.save());
+  const frameOf = (page) => surface(page).locator('img').evaluate(async (image) => {
+    await image.decode(); const canvas = document.createElement('canvas'); canvas.width = 1200; canvas.height = Math.round(1200 * image.naturalHeight / image.naturalWidth); const paint = canvas.getContext('2d'); paint.drawImage(image, 0, 0, canvas.width, canvas.height); const { data } = paint.getImageData(0, 0, canvas.width, canvas.height);
+    let [left, top, right, bottom] = [Infinity, Infinity, -1, -1]; for (let index = 0; index < data.length; index += 4) if (data[index + 2] > 200 && data[index] < 80 && data[index + 1] < 80 && data[index + 3] > 200) { const x = index / 4 % canvas.width; const y = Math.floor(index / 4 / canvas.width); left = Math.min(left, x); top = Math.min(top, y); right = Math.max(right, x + 1); bottom = Math.max(bottom, y + 1); }
+    return [left / canvas.width, top / canvas.height, right / canvas.width, bottom / canvas.height];
+  });
+  // Where the browser really draws each saved shape, against where its frame is on screen now. The answer is the largest gap in CSS pixels.
+  const drift = async (page, frame) => surface(page).evaluate((sheet, [left, top, right, bottom]) => {
+    const image = sheet.querySelector('img').getBoundingClientRect(); const wanted = [image.x + left * image.width, image.y + top * image.height, image.x + right * image.width, image.y + bottom * image.height];
+    const marks = [...sheet.querySelectorAll('.ocr-shapes > g:not(.is-relation)')].map((group) => { const mark = group.firstElementChild; const matrix = mark.getScreenCTM(); const box = mark.getBBox(); const a = new DOMPoint(box.x, box.y).matrixTransform(matrix); const b = new DOMPoint(box.x + box.width, box.y + box.height).matrixTransform(matrix); return [a.x, a.y, b.x, b.y]; });
+    const buttons = [...sheet.querySelectorAll('.ocr-region:not(.is-link)')].map((button) => { const box = button.getBoundingClientRect(); return [box.left, box.top, box.right, box.bottom]; });
+    if (marks.length !== 4 || buttons.length !== 5) throw new Error(`${marks.length} shapes, ${buttons.length} boxes`); return Math.max(...[...marks, ...buttons].flatMap((box) => box.map((value, index) => Math.abs(value - wanted[index]))));
+  }, frame);
+  results.shapeDriftPx = {};
+  for (const deviceScaleFactor of [1, 2]) {
+    const sharp = await browser.newContext({ locale: 'en-US', viewport: { width: 1440, height: 900 }, deviceScaleFactor }); const view = await sharp.newPage(); view.on('pageerror', (error) => errors.push(error.message)); await view.goto(`${app}/`);
+    await view.getByTestId('document-file-input').setInputFiles(turnedFile); await view.getByPlaceholder('Search annotations and text').waitFor(); const draw = hands(view); const gaps = [];
+    for (const [index, angle] of [0, 90, 180, 270].entries()) {
+      if (index) { await view.keyboard.press('ArrowRight'); await view.locator('.ocr-pager b').filter({ hasText: String(index + 1) }).waitFor(); }
+      const frame = await frameOf(view); const [left, top, right, bottom] = frame; const expected = { 0: [.15, .25, .45, .4], 90: [.6, .15, .75, .45], 180: [.55, .6, .85, .75], 270: [.25, .55, .4, .85] }[angle]; frame.forEach((value, side) => assert.ok(Math.abs(value - expected[side]) < .005, `page turned by ${angle}: ${frame}`));
+      await view.keyboard.press('r'); await draw.dragTo([left, top], [right, bottom]); await draw.shape('Arrow'); await draw.dragTo([left, top], [right, bottom]);
+      await draw.shape('Polygon'); for (const [x, y] of [[left, top], [right, top], [right, bottom], [left, bottom]]) await draw.clickAt(x, y); await view.keyboard.press('Enter');
+      await draw.shape('Freehand'); await draw.dragTo([left, top], [right, top], [right, bottom], [left, bottom]); await draw.shape('Highlight'); await draw.dragTo([left, top], [right, bottom]);
+      const check = async (what) => { const gap = await drift(view, frame); gaps.push(gap); assert.ok(gap <= 1.5, `${what}, turned by ${angle}, DPR ${deviceScaleFactor}: ${gap}px`); };
+      await view.keyboard.press('Escape'); await check('drawn'); for (let step = 0; step < 3; step += 1) await view.getByRole('button', { name: 'Zoom in' }).click(); await check('zoomed'); await view.locator('.ocr-page-viewport').evaluate((area) => area.scrollBy(130, 210)); await check('scrolled');
+      // Drawn while zoomed in and scrolled, the same place gives the same numbers.
+      const visible = await view.locator('.ocr-page-viewport').boundingBox(); const target = await spotOn(view, (left + right) / 2, (top + bottom) / 2); await view.locator('.ocr-page-viewport').evaluate((area, [x, y]) => area.scrollBy(x, y), [target[0] - visible.x - visible.width / 2, target[1] - visible.y - visible.height / 2]);
+      await draw.shape('Point'); await draw.clickAt((left + right) / 2, (top + bottom) / 2); const point = view.locator('.ocr-shapes circle'); await point.waitFor(); const centre = await point.evaluate((dot) => { const box = dot.getBoundingClientRect(); return [box.x + box.width / 2, box.y + box.height / 2]; }); const middle = await spotOn(view, (left + right) / 2, (top + bottom) / 2); assert.ok(Math.hypot(centre[0] - middle[0], centre[1] - middle[1]) <= 1.5); await view.keyboard.press('Delete'); await point.waitFor({ state: 'detached' });
+      await view.setViewportSize({ width: 1100, height: 700 }); await check('resized'); if (angle === 90) await view.screenshot({ path: join(evidence, `turned-dpr${deviceScaleFactor}.png`) }); await view.setViewportSize({ width: 1440, height: 900 }); for (let step = 0; step < 3; step += 1) await view.getByRole('button', { name: 'Zoom out' }).click(); await check('back');
+    }
+    const kept = JSON.parse(await exportJson(view)); for (const page of kept.pages) assert.deepEqual(page.blocks.map((block) => block.shape?.kind ?? 'box'), ['box', 'arrow', 'polygon', 'freehand', 'highlight']); results.shapeDriftPx[`dpr${deviceScaleFactor}`] = { checks: gaps.length, largest: Number(Math.max(...gaps).toFixed(2)) }; await sharp.close();
+  }
+
+  // The same screens in Japanese, wide and on a phone. No English may be left in the new menus and forms.
+  const japan = await browser.newContext({ locale: 'ja-JP', viewport: { width: 1440, height: 900 } }); const ja = await japan.newPage(); ja.on('pageerror', (error) => errors.push(error.message)); await ja.goto(`${app}/`); await ja.locator('.ocr-language select').selectOption('ja'); await ja.getByTestId('document-file-input').setInputFiles(files[0]); await ja.getByPlaceholder('注釈と本文を検索').waitFor(); await ja.getByTestId('annotation-file-input').setInputFiles(twiceFile); await ja.locator('.ocr-result').nth(5).waitFor();
+  const native = async (area) => { const text = await ja.locator(area).last().innerText(); assert.doesNotMatch(text.replace(/AI|Ctrl|⌘Z|⇧⌘Z|Esc|Shift|Limits|Title/gu, ''), /[A-Za-z]{2,}/u, text); };
+  for (const [size, width, height] of [['1440', 1440, 900], ['375', 375, 812]]) {
+    await ja.setViewportSize({ width, height }); const menu = async (label, name) => { const button = ja.getByRole('button', { name: label, exact: true }); await button.scrollIntoViewIfNeeded(); await button.click(); await native('.ocr-menu [role="menu"]'); await shot(ja, `ja-${name}-${size}`); await ja.keyboard.press('Escape'); };
+    await menu('図形', 'shapes'); await menu('表示の切り替え', 'layers'); await menu('その他の操作', 'more');
+    await ja.locator('.ocr-result-title').nth(0).click({ modifiers: ['Shift'] }); await ja.locator('.ocr-result-title').nth(1).click({ modifiers: ['Shift'] }); await ja.getByTestId('bulk-edit').scrollIntoViewIfNeeded(); await native('[data-testid="bulk-edit"]'); await shot(ja, `ja-bulk-${size}`); await ja.keyboard.press('Escape');
+    await ja.locator('.ocr-result-title').nth(0).click(); await ja.locator('.ocr-label-input').fill(`ポンプ ${size}`); await ja.locator('.ocr-history summary').click(); await ja.locator('.ocr-history').scrollIntoViewIfNeeded(); await shot(ja, `ja-history-${size}`); await ja.keyboard.press('Escape'); assert.equal(await ja.locator('.ocr-result.is-selected').count(), 0);
+  }
+  await japan.close();
 
   // Training data from two documents.
   await page.getByTestId('document-file-input').setInputFiles(files[1]); await page.getByText('pump-b.pdf').first().waitFor(); await search.waitFor(); await ask();
