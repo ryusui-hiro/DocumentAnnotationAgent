@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { access, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { bundledApiSharedSourceNames, bundledDemoAssetNames, copyApiSources, copyBundledDemoAssets } from './prepare-tauri-runtime.mjs';
@@ -31,6 +31,22 @@ test('Tauri API runtime includes the shared validator snapshot implementation', 
     const source = await readFile(join(projectRoot, 'src', 'validatorSnapshotSignature.ts'));
     const bundled = await readFile(join(runtimeDirectory, 'src', 'validatorSnapshotSignature.ts'));
     assert.deepEqual(bundled, source, 'documentAgent imports this runtime module during bundled startup');
+  } finally {
+    await rm(runtimeDirectory, { recursive: true, force: true });
+  }
+});
+
+test('every module the bundled API imports is in the Tauri runtime', async () => {
+  const runtimeDirectory = await mkdtemp(join(tmpdir(), 'annotation-studio-runtime-imports-'));
+  try {
+    await copyApiSources(runtimeDirectory);
+    for (const folder of ['server', 'src']) for (const name of await readdir(join(runtimeDirectory, folder), { recursive: true })) {
+      if (!name.endsWith('.ts')) continue;
+      const file = join(runtimeDirectory, folder, name);
+      for (const [, path] of (await readFile(file, 'utf8')).matchAll(/^(?:import|export)(?! type\b)[^;]*? from '(\.[^']+)'/gmu)) {
+        await access(join(dirname(file), path.endsWith('.ts') ? path : `${path}.ts`)).catch(() => assert.fail(`${folder}/${name} imports ${path}, which is not bundled`));
+      }
+    }
   } finally {
     await rm(runtimeDirectory, { recursive: true, force: true });
   }

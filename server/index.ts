@@ -27,6 +27,7 @@ import { privateRecordStore } from './privateRecordStore';
 import { pageLayoutHash } from './layoutIdentity';
 import { isAllowedRequestOrigin, maxUploadMegabytesFromEnvironment } from './requestSecurity';
 import { createMcpServer } from './mcp/protocol';
+import { annotationView } from './mcp/annotationView';
 import { createSharedDocumentTools, UNTRUSTED_TEXT_NOTE } from './mcp/documentTools';
 import { agentSyncSchema, AppDocumentShares } from './mcp/appDocuments';
 import { createMcpHttpHandler, isLoopbackHost } from './mcp/http';
@@ -786,7 +787,7 @@ const appMcpServer = createMcpServer({
     'Annotations you add appear on the person\'s screen, and list_annotations includes the ones they made. They review and export in the app.',
     UNTRUSTED_TEXT_NOTE,
   ].join(' '),
-}, createSharedDocumentTools(appShares));
+}, createSharedDocumentTools(appShares), annotationView());
 const handleAppMcp = createMcpHttpHandler(appMcpServer);
 app.all('/api/mcp', agentRateLimit, (request, response, next) => { pruneDocumentSessions(); handleAppMcp(request, response).catch(next); });
 

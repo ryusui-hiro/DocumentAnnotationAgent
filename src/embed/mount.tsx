@@ -7,10 +7,12 @@ export type MountedEditor = { update: (options: Partial<AnnotationEditorProps>) 
 /** For host pages without React. Every call is independent, so one page can hold several editors. */
 export function mountAnnotationEditor(element: HTMLElement, options: AnnotationEditorProps): MountedEditor {
   let current = { ...options, session: parseSession(options.session) };
+  let open = true;
   const root = createRoot(element);
   root.render(<AnnotationEditor {...current} />);
   return {
-    update(next) { current = { ...current, ...next, session: next.session ? parseSession(next.session) : current.session }; root.render(<AnnotationEditor {...current} />); },
-    destroy() { root.unmount(); },
+    // A host may still have an update on its way when it closes the editor.
+    update(next) { if (!open) return; current = { ...current, ...next, session: next.session ? parseSession(next.session) : current.session }; root.render(<AnnotationEditor {...current} />); },
+    destroy() { open = false; root.unmount(); },
   };
 }

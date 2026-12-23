@@ -93,8 +93,12 @@ export class AppDocumentShares implements DocumentSource {
         ...(session.spreadsheet ? { workbook: session.spreadsheet } : {}),
         annotations: {
           list: () => current(share),
+          locked: (record) => !agentOwned(record),
           add: (annotation) => {
-            const record = pages.annotate(annotation);
+            // The app records who decided, and it can't tell a person in an agent's view from the agent: this stays the agent's until confirmed there.
+            const id = annotation.id.startsWith('mcp-') ? annotation.id : `mcp-${annotation.id}`;
+            if (current(share).some((item) => item.id === id)) share.document.annotations.remove(id);
+            const record = pages.annotate({ ...annotation, id, source: 'ai', reviewedByHuman: false, status: annotation.status === 'needs_review' ? 'needs_review' : 'auto' });
             pages.removeAnnotation(record.id);
             const target = record.target;
             if (target.kind !== 'page' && target.kind !== 'slide') throw new Error('Only page regions can be annotated in the app.');
@@ -112,7 +116,7 @@ export class AppDocumentShares implements DocumentSource {
           remove: (annotationId) => {
             const record = current(share).find((item) => item.id === annotationId);
             if (!record) return false;
-            if (!annotationId.startsWith('mcp-') || record.reviewedByHuman) throw new Error('Only annotations an agent added, and nobody has edited or confirmed, can be removed here.');
+            if (!agentOwned(record)) throw new Error('Only annotations an agent added, and nobody has edited or confirmed, can be removed here.');
             push(share, (seq) => ({ change: { seq, kind: 'remove', annotationId } }));
             return true;
           },
@@ -124,6 +128,8 @@ export class AppDocumentShares implements DocumentSource {
     return share;
   }
 }
+
+const agentOwned = (record: DocumentAnnotationRecord) => record.id.startsWith('mcp-') && !record.reviewedByHuman;
 
 function push(share: SharedDocument, build: (seq: number) => SharedDocument['pending'][number]) {
   if (share.pending.length >= maxPendingChanges) throw new Error('The app has not picked up earlier changes yet. Check that its window is still open, then retry.');

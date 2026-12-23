@@ -46,6 +46,9 @@ test('an MCP client annotates a document that is open and shared in the app', as
     const tool = async (name, args = {}) => JSON.parse((await rpc('tools/call', { name, arguments: args })).content[0].text);
 
     assert.equal((await rpc('initialize', { protocolVersion: '2025-06-18' })).serverInfo.name, 'astra-annotator-app');
+    const viewer = await post('/api/mcp', { jsonrpc: '2.0', id: 1, method: 'initialize', params: { capabilities: { extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: ['text/html;profile=mcp-app'] } } } } });
+    assert.match(viewer.headers.get('mcp-session-id'), /^ui-/);
+    assert.equal((await post('/api/mcp', {}, { 'Mcp-Session-Id': 'ui-x', Origin: 'https://attacker.example' })).status, 403);
     assert.equal((await post('/api/mcp', { jsonrpc: '2.0', method: 'notifications/initialized' })).status, 202);
     assert.equal((await fetch(`${base}/api/mcp`)).status, 405);
     assert.equal((await post('/api/mcp', {}, { 'MCP-Protocol-Version': '1999-01-01' })).status, 400);

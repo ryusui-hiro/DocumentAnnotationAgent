@@ -41,12 +41,19 @@ export default function AnnotationEditor({ session: hostSession, language = 'en'
   const [zoom, setZoom] = useState(1);
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<'layout' | 'failed' | null>(null);
+  const rootRef = useRef<HTMLElement>(null);
+  const hasFocus = useRef(false);
   const listRef = useRef<HTMLDivElement>(null);
   const pending = useRef<{ key: string; id: string } | null>(null);
   const mounted = useRef(true);
   const say = (name: keyof typeof words) => words[name][language];
 
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  // When the focused control disappears or is disabled, such as Remove or Save, the keyboard stays in the editor.
+  useEffect(() => {
+    const active = document.activeElement;
+    if (hasFocus.current && (!active || active === document.body || active.matches(':disabled'))) rootRef.current?.focus({ preventScroll: true });
+  });
   // A new revision from the host replaces the saved state; unsaved edits stay on top of it. An older one is ignored.
   useEffect(() => setLocal((current) => {
     const identity = (value: AnnotationSession) => `${value.documentId}\n${value.page.sourceHash}\n${value.page.pageNumber}\n${value.page.layoutHash}`;
@@ -60,6 +67,7 @@ export default function AnnotationEditor({ session: hostSession, language = 'en'
   const shown = annotations.map((item) => needsPlacement(item, page) ? { ...item, uncertain: true } : item);
   const conflicting = conflicts(session, edits);
   const unsaved = Object.keys(edits).length;
+  const editable = (item: SessionAnnotation) => Boolean(capabilities.edit && !item.locked);
   const selected = annotations.find((item) => item.id === selectedId) ?? null;
   useEffect(() => { onDirtyChange?.(unsaved); }, [unsaved]);
 
@@ -105,8 +113,8 @@ export default function AnnotationEditor({ session: hostSession, language = 'en'
     if ((event.target as HTMLElement).closest('input, textarea') || event.metaKey || event.ctrlKey || event.altKey) return;
     const nudge = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
     if (event.key === 'Escape') { if (tool !== 'select') setTool('select'); else select(null); }
-    else if (capabilities.edit && selected && event.shiftKey && nudge) update(selected, { bbox: moveBox(selected.bbox, nudge[0]! * .005, nudge[1]! * .005) });
-    else if (capabilities.edit && selected && (event.key === 'Delete' || event.key === 'Backspace')) remove(selected);
+    else if (selected && editable(selected) && event.shiftKey && nudge) update(selected, { bbox: moveBox(selected.bbox, nudge[0]! * .005, nudge[1]! * .005) });
+    else if (selected && editable(selected) && (event.key === 'Delete' || event.key === 'Backspace')) remove(selected);
     else if (event.key.toLowerCase() === 'j' || event.key.toLowerCase() === 'k') {
       if (!annotations.length) return;
       const at = annotations.findIndex((item) => item.id === selectedId); const by = event.key.toLowerCase() === 'j' ? 1 : -1;
@@ -115,7 +123,7 @@ export default function AnnotationEditor({ session: hostSession, language = 'en'
     event.preventDefault();
   };
 
-  return <section className="astra-editor" aria-label={session.title} onKeyDown={onKeyDown}>
+  return <section ref={rootRef} tabIndex={-1} className="astra-editor" aria-label={session.title} onKeyDown={onKeyDown} onFocus={() => { hasFocus.current = true; }} onBlur={(event) => { hasFocus.current = event.currentTarget.contains(event.relatedTarget); }}>
     <div className="astra-editor-bar" role="toolbar" aria-label={say('annotations')}>
       {capabilities.edit && <>
         <button type="button" aria-pressed={tool === 'select'} aria-label={say('select')} title={say('select')} onClick={() => setTool('select')}><MousePointer2 size={15} /></button>
@@ -127,7 +135,7 @@ export default function AnnotationEditor({ session: hostSession, language = 'en'
       {(capabilities.edit || capabilities.review) && <button type="button" className="is-primary" disabled={saving || !unsaved || conflicting.length > 0} onClick={() => void save()}>{saving ? say('saving') : say('save')}{unsaved > 0 && <b>{unsaved}</b>}</button>}
     </div>
     <div className="astra-editor-page">
-      <PageSurface key={page.layoutHash} image={session.image} alt={`${session.title} ${page.pageNumber}`} width={page.width} height={page.height} blocks={shown} selectedId={selectedId} hoveredId={hoveredId} tool={tool} editable={Boolean(capabilities.edit)} zoom={zoom} fit="width" language={language}
+      <PageSurface key={page.layoutHash} image={session.image} alt={`${session.title} ${page.pageNumber}`} width={page.width} height={page.height} blocks={shown} selectedId={selectedId} hoveredId={hoveredId} tool={tool} editable={tool === 'select' && selected ? editable(selected) : Boolean(capabilities.edit)} zoom={zoom} fit="width" language={language}
         onSelect={(block) => select(annotations.find((item) => item.id === block.id) ?? null)} onHover={setHoveredId} onDrawStart={() => select(null)} onCreate={create}
         onMove={(id, bbox) => { const item = annotations.find((candidate) => candidate.id === id); if (item) update(item, { bbox, ...(needsPlacement(item, page) ? { layoutHash: page.layoutHash } : {}) }); }} />
     </div>
@@ -136,14 +144,14 @@ export default function AnnotationEditor({ session: hostSession, language = 'en'
         const open = item.id === selectedId; const clash = conflicting.includes(item.id); const reposition = needsPlacement(item, page);
         return <article key={item.id} data-annotation={item.id} className={`${open ? 'is-open' : ''}${isSettled(item, page) ? '' : ' needs-review'}`} style={{ borderLeftColor: paperBlockColors[item.type] }} onMouseEnter={() => setHoveredId(item.id)} onMouseLeave={() => setHoveredId(null)}>
           <button type="button" className="astra-editor-title" aria-expanded={open} onClick={() => select(open ? null : item)}><b>{index + 1}</b><span>{item.label || kindNames[item.type][language]}</span>{!isSettled(item, page) && <em>{say(reposition ? 'placement' : 'review')}</em>}</button>
-          {open && capabilities.edit ? <>
+          {open && editable(item) ? <>
             <label>{say('label')}<input value={item.label ?? ''} maxLength={sessionLimits.label} onChange={(event) => update(item, { label: event.target.value })} /></label>
             <label>{say('note')}<textarea value={item.note ?? ''} maxLength={sessionLimits.note} rows={2} onChange={(event) => update(item, { note: event.target.value })} /></label>
           </> : item.note && <p>{item.note}</p>}
           {open && item.extractedText && <blockquote>{item.extractedText}</blockquote>}
           {(needsReview(item) || reposition) && item.uncertaintyReason && <p>{item.uncertaintyReason}</p>}
           {clash && <div role="alert" className="astra-editor-conflict"><p>{say('conflict')}</p><button type="button" onClick={() => setLocal((current) => ({ ...current, edits: resolveConflict(current.session, current.edits, item.id, 'mine') }))}>{say('mine')}</button><button type="button" onClick={() => setLocal((current) => ({ ...current, edits: resolveConflict(current.session, current.edits, item.id, 'theirs') }))}>{say('theirs')}</button></div>}
-          {!clash && (capabilities.edit || capabilities.review) && (open || !isSettled(item, page)) && <div className="astra-editor-actions">
+          {!clash && !item.locked && (capabilities.edit || capabilities.review) && (open || !isSettled(item, page)) && <div className="astra-editor-actions">
             {!isSettled(item, page) && <button type="button" onClick={() => change(item.id, confirmAnnotation(item, page))}><Check size={13} />{say('confirm')}</button>}
             {(capabilities.edit || !isSettled(item, page)) && <button type="button" onClick={() => remove(item)}><Trash2 size={13} />{say('remove')}</button>}
           </div>}
