@@ -4,6 +4,7 @@ import App from './App';
 import './styles.css';
 
 const views: Record<string, React.LazyExoticComponent<React.ComponentType>> = {
+  assets: React.lazy(() => import('./assets/AssetStudio')),
   widgets: React.lazy(() => import('./widgets/WidgetStudio')),
   floor: React.lazy(() => import('./floor/FloorPlanner')),
   scenarios: React.lazy(() => import('./scenarios/ScenarioLab')),

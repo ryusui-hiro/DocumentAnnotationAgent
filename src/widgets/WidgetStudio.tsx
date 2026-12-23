@@ -5,6 +5,7 @@ import { useI18n } from '../i18n';
 import { createWidget, type AstraWidget, type WidgetState } from './runtime';
 import { evaluateBinding, parseWidgetScene, type BindingKind, type BindingStatus, type MotionProperty, type WidgetBinding, type WidgetScene } from './scene';
 import { prepareSvg } from './svgDocument';
+import { saveBlob as save, svgToPng } from '../svgRaster';
 import './widget-studio.css';
 
 const kinds: BindingKind[] = ['text', 'number', 'color', 'visibility', 'image', 'motion'];
@@ -17,7 +18,6 @@ const statusNames: Record<BindingStatus, { ja: string; en: string; 'zh-CN': stri
   'unit-mismatch': { ja: '単位が違う', en: 'Wrong unit', 'zh-CN': '单位不符' }, 'out-of-range': { ja: '範囲外', en: 'Out of range', 'zh-CN': '超出范围' }, stale: { ja: '古い値', en: 'Out of date', 'zh-CN': '已过期' },
   'unresolved-element': { ja: '部品が見つからない', en: 'Part not found', 'zh-CN': '找不到部件' },
 };
-const save = (blob: Blob, name: string) => { const url = URL.createObjectURL(blob); const anchor = document.createElement('a'); anchor.href = url; anchor.download = name; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); };
 /** Every path to a plain value in the sample, offered as completions for the key field. */
 function dataKeys(value: unknown, path = '', found: string[] = []): string[] {
   if (found.length >= 200) return found;
@@ -93,16 +93,8 @@ export default function WidgetStudio() {
   const savePng = async () => {
     if (!widget.current) return;
     try {
-      const url = URL.createObjectURL(new Blob([widget.current.toSvg()], { type: 'image/svg+xml' }));
-      try {
-        const image = new Image(); image.src = url; await image.decode();
-        const scale = 1600 / Math.max(image.naturalWidth, image.naturalHeight, 1);
-        const canvas = document.createElement('canvas'); canvas.width = Math.round(image.naturalWidth * scale); canvas.height = Math.round(image.naturalHeight * scale);
-        canvas.getContext('2d')!.drawImage(image, 0, 0, canvas.width, canvas.height);
-        const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
-        if (!blob) throw new Error('PNG');
-        save(blob, `${scene!.name}.png`);
-      } finally { URL.revokeObjectURL(url); }
+      const { blob } = await svgToPng(widget.current.toSvg(), (width, height) => { const scale = 1600 / Math.max(width, height, 1); return { width: width * scale, height: height * scale }; });
+      save(blob, `${scene!.name}.png`);
     } catch { setError(tr({ ja: 'PNGを作れませんでした。SVGで保存してください。', en: 'Could not make a PNG. Save it as SVG instead.', 'zh-CN': '无法生成 PNG，请保存为 SVG。' })); }
   };
 

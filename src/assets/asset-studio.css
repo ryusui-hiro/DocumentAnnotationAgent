@@ -1,0 +1,63 @@
+.ast-shell { display: flex; height: 100dvh; flex-direction: column; background: #f7f7f4; color: #3a3a36; font-size: 13px; line-height: 1.5; }
+.ast-shell :is(button, input, select, textarea) { font: inherit; color: inherit; }
+.ast-shell :is(button, input, select, textarea, summary, .ast-stage):focus-visible { outline: 2px solid #1f6f66; outline-offset: 2px; }
+.ast-shell button { display: inline-flex; min-height: 34px; align-items: center; justify-content: center; gap: 7px; padding: 6px 12px; border: 1px solid #d6d5cf; border-radius: 7px; background: #fff; cursor: pointer; }
+.ast-shell button:disabled { cursor: not-allowed; opacity: .45; }
+.ast-shell button.ast-primary { border-color: #1f1f1d; background: #1f1f1d; color: #fff; }
+.ast-shell button.ast-icon { width: 34px; flex: none; padding: 0; border-color: transparent; background: none; }
+.ast-shell > header { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-bottom: 1px solid #e6e5e0; background: #fff; }
+.ast-shell h1 { flex: 1; min-width: 0; margin: 0; overflow: hidden; font-size: 15px; text-overflow: ellipsis; white-space: nowrap; }
+.ast-shell h2 { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+.ast-shell h2 span { color: #63635d; font-weight: 400; }
+.ast-shell > main { display: grid; min-height: 0; flex: 1; grid-template-columns: 240px minmax(0, 1fr) 300px; }
+.ast-shell > main.ast-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 20px; }
+.ast-shell :is(nav, aside) { display: flex; min-height: 0; flex-direction: column; gap: 12px; overflow: auto; padding: 16px; background: #fff; }
+.ast-shell nav { border-right: 1px solid #e6e5e0; }
+.ast-shell aside { gap: 18px; border-left: 1px solid #e6e5e0; }
+.ast-shell aside > * { flex: none; }
+.ast-shell :is(aside section, details[open]) { display: grid; gap: 10px; }
+.ast-shell ul { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.ast-shell nav li { display: flex; min-width: 0; border-radius: 7px; }
+.ast-shell nav li button:not(.ast-icon) { min-width: 0; flex: 1; justify-content: flex-start; border-color: transparent; background: none; text-align: left; }
+.ast-shell nav li button svg { flex: none; }
+.ast-shell nav li:is(.is-selected, :has([aria-current='true'])) { background: #ecebe7; }
+.ast-shell nav li button span { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ast-shell i { padding: 1px 7px; border-radius: 9px; background: #ecebe7; color: #63635d; font-size: 12px; font-style: normal; white-space: nowrap; }
+.ast-view { display: flex; min-width: 0; flex-direction: column; align-items: center; gap: 12px; overflow: auto; padding: 24px; background: #ecebe7; }
+.ast-stage { position: relative; width: 100%; max-width: 1000px; flex: none; margin: auto 0 0; background: #fff; cursor: crosshair; touch-action: none; user-select: none; }
+.ast-stage.is-canvas { margin: auto 0; overflow: hidden; cursor: default; }
+.ast-drawing { all: initial; display: block; cursor: inherit; }
+.ast-frame { position: absolute; border: 2px solid #1f6f66; background: rgb(31 111 102 / 8%); pointer-events: none; }
+.ast-tools { display: flex; flex-wrap: wrap; gap: 8px; }
+.ast-view .ast-tools { margin-bottom: auto; }
+.ast-field, .ast-grid label { display: grid; gap: 3px; }
+.ast-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(76px, 1fr)); gap: 8px; }
+.ast-shell :is(input:not([type='checkbox'], [type='color']), select, textarea) { width: 100%; box-sizing: border-box; min-height: 34px; padding: 5px 8px; border: 1px solid #d6d5cf; border-radius: 6px; background: #fff; }
+.ast-shell textarea { resize: vertical; }
+.ast-shell [aria-invalid='true'] { border-color: #a3341f; }
+.ast-shell input[type='color'] { width: 34px; height: 34px; padding: 2px; border: 1px solid #d6d5cf; border-radius: 6px; background: #fff; cursor: pointer; }
+.ast-texts { display: grid; max-height: 280px; gap: 10px; overflow: auto; }
+.ast-swatches { display: flex; flex-wrap: wrap; gap: 6px; }
+.ast-shell dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; margin: 0; }
+.ast-shell dt { color: #63635d; }
+.ast-shell dd { margin: 0; overflow-wrap: anywhere; }
+.ast-shell summary { display: flex; align-items: center; gap: 7px; cursor: pointer; font-weight: 600; }
+.ast-shell summary::after { width: 6px; height: 6px; margin: -3px 4px 0 auto; border: solid #63635d; border-width: 0 1.5px 1.5px 0; content: ''; transform: rotate(45deg); }
+.ast-shell details[open] > summary::after { margin-top: 3px; transform: rotate(225deg); }
+.ast-shell summary i { font-weight: 400; white-space: normal; }
+.ast-shell details p { margin: 0; overflow-wrap: anywhere; }
+.ast-segment { display: grid; grid-template-columns: 1fr 1fr; }
+.ast-segment button[aria-pressed='true'] { border-color: #1f6f66; background: #e7f1ee; color: #1f6f66; }
+.ast-shell details li label { display: grid; grid-template-columns: auto auto minmax(0, 1fr); gap: 8px; padding: 6px 0; overflow-wrap: anywhere; }
+.ast-shell .ast-note { margin: 0; padding: 8px 12px; border-radius: 6px; background: #fdf4e2; color: #8a5a12; overflow-wrap: anywhere; }
+.ast-shell > .ast-note { border-radius: 0; padding-inline: 16px; }
+.ast-shell .ast-note.is-ok { background: #e7f1ee; color: #1f6f66; }
+@media (max-width: 860px) {
+  .ast-shell { height: auto; min-height: 100dvh; }
+  .ast-shell > header { flex-wrap: wrap; padding-inline: 12px; }
+  .ast-shell > header h1 { min-width: 120px; }
+  .ast-shell > main { grid-template-columns: minmax(0, 1fr); }
+  .ast-shell :is(nav, aside) { order: 1; border: 0; border-top: 1px solid #e6e5e0; }
+  .ast-shell main.is-source nav { order: 2; }
+  .ast-view { padding: 16px 12px; }
+}
