@@ -259,6 +259,12 @@ async function browserFlow(page) {
     await page.screenshot({ path: `${config.evidence}/step-suggestion-1440x900.png` });
     await page.getByRole('button', { name: 'Add suggestion “Amount”', exact: true }).click();
     await page.locator('[data-testid="recipe-step"] [data-status="pass"]').waitFor();
+    const exportRecipe = async (name) => { const event = page.waitForEvent('download'); await page.getByTestId('recipe-save').click(); await (await event).saveAs(`${config.evidence}/${name}`); };
+    await exportRecipe('plain.recipe.json');
+    await page.getByTestId('recipe-example').check(); await exportRecipe('example.recipe.json');
+    await page.screenshot({ path: `${config.evidence}/recipe-example-1440x900.png` });
+    await page.getByTestId('recipe-import-file').setInputFiles(`${config.evidence}/example.recipe.json`);
+    await page.locator('[data-testid="recipe-step"] [data-status="pass"]').waitFor();
     await page.getByTestId('recipe-apply').click();
     check(await page.locator('.ocr-result').count() === 2, 'applying must add one annotation next to the manual one');
     check(!JSON.stringify(await page.evaluate(() => Object.entries(localStorage))).includes('No more than'), 'recipe text must not reach browser storage');
@@ -332,6 +338,11 @@ try {
   assert.ok(serverRequests.every(request => request.method === 'GET' && request.pathname.startsWith(base) && !request.pathname.includes('/api/') && !request.authorization), 'The static server must receive only public assets, never /api calls, uploads or keys.');
   const screenshot = await sharp(join(evidenceDirectory, 'completed-1440x900.png')).metadata();
   assert.equal(screenshot.width, 1440); assert.equal(screenshot.height, 900);
+  const [plainRecipe, exampleRecipe] = await Promise.all(['plain', 'example'].map(async name => JSON.parse(await readFile(join(evidenceDirectory, `${name}.recipe.json`), 'utf8'))));
+  assert.equal(JSON.stringify(plainRecipe).includes('1234'), false, 'values must stay out of the recipe unless the person includes an example');
+  assert.equal(exampleRecipe.example.results[0].text, '1234');
+  assert.equal(exampleRecipe.example.proposals.length, 1);
+  assert.deepEqual(exampleRecipe.checks, plainRecipe.checks, 'an example must not change the recipe or its revision');
   console.log('Static Pages E2E passed: English blank start, subpath assets/GitHub link, cached paper demo, local PDF/image/Office imports, manual annotation and rotated native PDF export, actual SDK Responses SSE with three parallel pages and strict labels, endpoint-only session key, no backend HTTP requests, and a full 1440×900 screenshot.');
 } finally {
   if (opened) await runCli('close').catch(() => {});

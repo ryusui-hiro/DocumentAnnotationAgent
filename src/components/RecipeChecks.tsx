@@ -2,11 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { CircleAlert, CircleCheck, CircleX, Download, LoaderCircle, Minus, Plus, Sparkles, Trash2, Upload, X } from 'lucide-react';
 import { apiFetch } from '../api';
 import { useI18n } from '../i18n';
-import { createRecipe, nextRevision, parseRecipe, type InspectionRecipe } from '../inspectionRecipe';
+import { createRecipe, nextRevision, parseRecipe, recipeExample, type InspectionRecipe } from '../inspectionRecipe';
 import type { HumanLabelRule } from '../documentLabelRules';
 import type { PaperOcrDemo } from '../paperOcrTypes';
 import { canApply, checkLimits, dryRun, plannedAnnotations, stepFromAnnotation, suggestRequirement, type CheckPage, type PlannedAnnotation, type RecipeChecks as Checks, type RecipeStep, type StepCheck, type StepResult, type StepStatus } from '../recipeChecks';
-import { groundProposals, stepKey, stepProposalInput, type StepProposal, type StepProposalInput } from '../stepProposals';
+import { groundProposals, stepKey, proposalLimits, stepProposalInput, type ProposalRecord, type StepProposal, type StepProposalInput } from '../stepProposals';
 import { extractPositionedTextBlocks } from '../textTarget';
 import './recipe-checks.css';
 
@@ -45,6 +45,8 @@ export default function RecipeChecks({ session, opened, file, instruction, label
   const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
   /** Steps a model proposed. They belong to this dialog only until the person adds them one by one. */
   const [proposals, setProposals] = useState<RecipeStep[]>([]);
+  const [records, setRecords] = useState<ProposalRecord[]>([]);
+  const [withExample, setWithExample] = useState(false);
   const [proposing, setProposing] = useState<AbortController | null>(null);
   const proposingRef = useRef<AbortController | null>(null);
   const latest = useRef<RecipeStep[]>([]); latest.current = [...checks.steps, ...proposals];
@@ -110,10 +112,12 @@ export default function RecipeChecks({ session, opened, file, instruction, label
     const abort = new AbortController(); proposingRef.current = abort; setProposing(abort); setMessage(null);
     try {
       const { input, sources } = stepProposalInput(annotations, pages);
-      const answer = input.examples.length ? await onPropose(input, abort.signal) : [];
+      const steps = input.examples.length ? await onPropose(input, abort.signal) : [];
       // A stopped request, or one for a dialog that has closed, changes nothing.
       if (abort.signal.aborted) return;
-      const found = groundProposals(answer, sources, pages, latest.current);
+      const record = { id: crypto.randomUUID(), input, sources, steps };
+      const found = groundProposals(record, pages, latest.current);
+      if (input.examples.length) setRecords((value) => [...value, record].slice(-proposalLimits.records));
       setProposals((value) => [...value, ...found]);
       if (!found.length) setMessage({ tone: 'ok', text: tr({ ja: '追加できる案はありませんでした', en: 'No new steps to suggest', 'zh-CN': '没有可添加的建议' }) });
     } catch (cause) { if (!abort.signal.aborted) setMessage({ tone: 'error', text: cause instanceof Error ? cause.message : String(cause) }); }
@@ -130,19 +134,19 @@ export default function RecipeChecks({ session, opened, file, instruction, label
   const close = () => { keep(); onClose(); };
   const save = () => {
     try {
-      const recipe = nextRevision(current(), file);
+      const recipe = nextRevision({ ...current(), ...(withExample && run ? { example: recipeExample(run, source.sourceHash, records) } : {}) }, file);
       onSave(recipe); setChecks(recipe.checks!);
       setMessage({ tone: 'ok', text: tr({ ja: '版{revision}をファイルに書き出しました', en: 'Exported version {revision}', 'zh-CN': '已导出版本 {revision}' }, { revision: recipe.checks!.revision }) });
     } catch (cause) { setMessage({ tone: 'error', text: cause instanceof Error ? cause.message : String(cause) }); }
   };
   // Steps live only in this tab until they are exported, so replacing them asks first.
-  const unsaved = () => { if (!checks.steps.length) return false; try { const recipe = current(); return nextRevision(recipe, file) !== file; } catch { return true; } };
+  const unsaved = () => { if (!checks.steps.length) return false; try { return nextRevision({ ...current(), example: file?.example }, file) !== file; } catch { return true; } };
   const open = async (chosen: File) => {
     try {
       const recipe = parseRecipe(await chosen.text());
       if (!recipe.checks) throw new Error(tr({ ja: 'このファイルにはチェック手順がありません。', en: 'This file has no check steps.', 'zh-CN': '此文件中没有检查步骤。' }));
       if (unsaved() && !window.confirm(tr({ ja: '書き出していない手順は失われます。「{name}」に置き換えますか？', en: 'Steps you have not exported will be lost. Replace them with “{name}”?', 'zh-CN': '尚未导出的步骤将丢失。要替换为“{name}”吗？' }, { name: recipe.name || chosen.name }))) return;
-      setProposals([]); setName(recipe.name); setChecks(recipe.checks); setMessage(null); onOpen(recipe);
+      setProposals([]); setRecords([]); setName(recipe.name); setChecks(recipe.checks); setMessage(null); onOpen(recipe);
     } catch (cause) { setMessage({ tone: 'error', text: cause instanceof Error ? cause.message : String(cause) }); }
   };
 
@@ -209,6 +213,7 @@ export default function RecipeChecks({ session, opened, file, instruction, label
       </div>
       <footer>
         {message && <p role={message.tone === 'error' ? 'alert' : 'status'} className={`is-${message.tone}`}>{message.text}</p>}
+        <label className="recipe-example"><input type="checkbox" data-testid="recipe-example" checked={withExample} onChange={(event) => setWithExample(event.target.checked)} />{tr({ ja: 'この文書の例も含める', en: 'Include an example from this document', 'zh-CN': '包含此文档的示例' })}</label>
         <button className="ocr-button" data-testid="recipe-save" disabled={!checks.steps.length} onClick={save}><Download size={13} />{tr({ ja: '書き出す', en: 'Export', 'zh-CN': '导出' })}</button>
         <button className="ocr-button ocr-dark" data-testid="recipe-apply" disabled={locked || !run || !canApply(run)} onClick={() => { if (!run) return; keep(); onApply(source.documentId, run.layout, planned); }}>{tr({ ja: '{count}件の注釈を付ける', en: 'Add {count} annotations', 'zh-CN': '添加 {count} 条注释' }, { count: planned.length })}{unresolved > 0 && planned.length > 0 && <small>{tr({ ja: '未解決 {count}', en: '{count} unresolved', 'zh-CN': '{count} 项未解决' }, { count: unresolved })}</small>}</button>
       </footer>

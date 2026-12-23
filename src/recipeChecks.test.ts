@@ -3,7 +3,7 @@ import test from 'node:test';
 import { reconcileIntentPage } from './documentWorkspaceState';
 import { createRecipe, nextRevision, parseRecipe } from './inspectionRecipe';
 import type { PaperBlock, PaperPageResult } from './paperOcrTypes';
-import { applyPlanned, canApply, convertUnit, dryRun, parseDate, parseQuantity, plannedAnnotations, stepFromAnnotation, type CheckPage, type RecipeChecks, type RecipeStep } from './recipeChecks';
+import { applyPlanned, applyPreview, canApply, convertUnit, dryRun, parseDate, parseQuantity, plannedAnnotations, stepFromAnnotation, type CheckPage, type RecipeChecks, type RecipeStep } from './recipeChecks';
 import { extractPositionedTextBlocks } from './textTarget';
 
 type Line = [x: number, y: number, text: string];
@@ -54,6 +54,24 @@ test('a different form or an older specification blocks the whole recipe', () =>
   assert.deepEqual(plannedAnnotations(old, describe), []);
   assert.deepEqual(dryRun(checks, 'doc', [form({ length: '120 mm', title: 'Invoice' })]).missingRequirements, ['点検報告書']);
   assert.equal(canApply(dryRun(checks, 'doc', [{ pageNumber: 1, blocks: [] }])), false);
+});
+
+test('the label of another item is never taken as a value', () => {
+  const steps = [step('material', { anchor: '材質', valueType: 'text' }), step('serial', { anchor: '製造番号', valueType: 'text' }), step('date', { anchor: '点検日', relation: 'same', valueType: 'date' })];
+  const material = (next: string) => dryRun({ ...checks, requires: [], steps }, 'doc', [page([[40, 100, '材質'], [160, 100, next], [40, 116, 'SUS304'], [160, 116, 'SN-1']])]).results[0]!;
+  for (const label of ['製造番号', '製造番号：', '担当者：', '点検日：2026年12月1日']) assert.equal(material(label).status, 'missing', label);
+  assert.equal(material('SUS304').text, 'SUS304');
+  // Known limit: a neighbouring label that no step uses and that has no colon can't be told from a text value.
+  assert.equal(material('担当者').status, 'found');
+});
+
+test('a page laid out again after the preview is not applied to', () => {
+  const target = form({ length: '120 mm' }); const run = dryRun(checks, 'doc', [target]); const planned = plannedAnnotations(run, describe);
+  const mine = { ...blank(1), blocks: [{ ...planned[0]!.block, note: 'mine', editedByHuman: true }] };
+  const session = (layoutHash: string) => ({ document: { pages: [{ pageNumber: 1, layoutHash }] }, pages: [mine] });
+  assert.equal(applyPreview(session('layout-1'), run.layout, planned, blank)!.pages[0]!.blocks.length, 4);
+  assert.equal(applyPreview(session('layout-2'), run.layout, planned, blank), null);
+  assert.deepEqual(session('layout-2').pages, [mine]);
 });
 
 test('numbers, units and dates are read without guessing', () => {

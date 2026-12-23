@@ -1,7 +1,7 @@
 /**
  * Measures the check-step engine on generated forms (Issue #44): one form builds the recipe,
  * the others are held out. The forms are synthetic, so the numbers say nothing about real documents.
- * No model is called. Usage: npm run measure:recipes
+ * No model is called. Usage: npm run measure:recipes [-- seed]
  */
 import assert from 'node:assert/strict';
 import { canApply, dryRun, plannedAnnotations, stepFromAnnotation, suggestRequirement, type CheckPage, type RecipeChecks, type StepCheck } from '../src/recipeChecks';
@@ -12,7 +12,8 @@ type Field = { key: string; label: string; text: string; /** Whether the value m
 type Form = { title: string; spec: string; fields: Field[]; extra?: Array<[string, string]>; order?: boolean; grid?: boolean; dx?: number; dy?: number };
 const FORMS = 40;
 
-let seed = 44;
+const start = Number(process.argv[2] ?? 44);
+let seed = start;
 const random = () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; };
 const between = (low: number, high: number) => low + Math.floor(random() * (high - low + 1));
 const pick = <T,>(items: T[], count: number) => shuffled(items).slice(0, count);
@@ -121,7 +122,7 @@ const row = (name: string, forms: Form[], outOfScope = false) => {
   const total = measure(recipe, forms); const times = total.times.sort((a, b) => a - b);
   console.log(`| ${name} | ${forms.length} | ${outOfScope ? '–' : percent(total.right, total.items)} | ${percent(total.wrongTarget, total.written)} (${total.wrongTarget}/${total.written}) | ${total.wrongVerdict} | ${outOfScope ? '–' : (total.fixes / forms.length).toFixed(2)} | ${total.blocked}/${forms.length} | ${times[Math.floor(times.length / 2)]!.toFixed(2)} ms |`);
 };
-console.log(`${new Date().toISOString().slice(0, 10)} · ${recipe.steps.length} steps · synthetic forms, not real ones\n`);
+console.log(`${new Date().toISOString().slice(0, 10)} · ${recipe.steps.length} steps · seed ${start} · synthetic forms, not real ones\n`);
 console.log('| Forms | Count | Completed | Wrong target | Wrong verdict | Steps to fix per form | Refused | Median time |\n|---|---|---|---|---|---|---|---|');
 row('Used to build the recipe', [form]);
 for (const kind of kinds) row(kind.name, Array.from({ length: FORMS }, kind.make), kind.outOfScope);

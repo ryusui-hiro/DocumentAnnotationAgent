@@ -8,7 +8,7 @@ import { checkLimits, checkOps, convertUnit, dryRun, parseDate, parseQuantity, p
  * always belongs to one of those annotations and must find that same value in the
  * open document, so one correction can't turn into a rule about anything else.
  */
-export const proposalLimits = { examples: checkLimits.steps, nearby: 16, text: 300, note: 500, maxOutputTokens: 8000 } as const;
+export const proposalLimits = { examples: checkLimits.steps, nearby: 16, text: 300, note: 500, records: 5, maxOutputTokens: 8000 } as const;
 
 const exampleSchema = z.object({
   id: z.string().regex(/^a\d{1,3}$/u),
@@ -26,6 +26,16 @@ const proposalSchema = z.object({
   whenMissing: z.enum(['report', 'skip']),
 }).strict();
 const outputSchema = z.object({ steps: z.array(proposalSchema).max(proposalLimits.examples) }).strict();
+
+const boxSchema = z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() }).strict();
+/** One request to a model and its answer. Reading it again gives the same steps with the same ids; asking again makes another record. */
+const recordSchema = z.object({
+  id: z.string().regex(/^[\w-]{1,80}$/u), input: inputSchema,
+  sources: z.array(z.object({ example: z.string().max(10), pageNumber: z.number().int().min(1), bbox: boxSchema }).strict()).max(proposalLimits.examples),
+  steps: z.array(proposalSchema).max(proposalLimits.examples),
+}).strict();
+export const proposalRecordsSchema = z.array(recordSchema).max(proposalLimits.records);
+export type ProposalRecord = z.infer<typeof recordSchema>;
 
 export type StepExample = z.infer<typeof exampleSchema>;
 export type StepProposalInput = z.infer<typeof inputSchema>;
@@ -114,8 +124,8 @@ const sameArea = (a: Box, b: Box) => overlap(a, b) >= Math.min(a.width * a.heigh
 export type ChosenAnnotation = { block: PaperBlock; pageNumber: number };
 
 /** Sends only the chosen annotations and the text printed beside them, not the document. */
-export function stepProposalInput(chosen: ChosenAnnotation[], pages: CheckPage[]): { input: StepProposalInput; sources: Map<string, ChosenAnnotation> } {
-  const sources = new Map<string, ChosenAnnotation>();
+export function stepProposalInput(chosen: ChosenAnnotation[], pages: CheckPage[]): { input: StepProposalInput; sources: ProposalRecord['sources'] } {
+  const sources: ProposalRecord['sources'] = [];
   const examples = chosen.slice(0, proposalLimits.examples).flatMap((item, index): StepExample[] => {
     const blocks = pages.find((page) => page.pageNumber === item.pageNumber)?.blocks.filter((block) => plain(block.text)) ?? [];
     const inside = blocks.filter((block) => sameArea(block.boundingBox, item.block.bbox));
@@ -125,7 +135,7 @@ export function stepProposalInput(chosen: ChosenAnnotation[], pages: CheckPage[]
       .sort((a, b) => position === 'left' ? b.boundingBox.x - a.boundingBox.x : b.boundingBox.y - a.boundingBox.y).slice(0, 4).map((block) => ({ position, text: plain(block.text).slice(0, proposalLimits.text) }));
     const nearby = [...inside.slice(0, 8).map((block) => ({ position: 'inside' as const, text: plain(block.text).slice(0, proposalLimits.text) })), ...beside('left'), ...beside('above')];
     if (!nearby.length) return [];
-    const id = `a${index + 1}`; sources.set(id, item);
+    const id = `a${index + 1}`; sources.push({ example: id, pageNumber: item.pageNumber, bbox: item.block.bbox });
     const { label = '', note = '', extractedText } = item.block;
     return [{ id, label: label.slice(0, proposalLimits.text), note: note.slice(0, proposalLimits.note), value: (extractedText || inside.map((block) => block.text).join(' ')).slice(0, proposalLimits.text), corrected: item.block.source === 'ai' && Boolean(item.block.editedByHuman), nearby }];
   });
@@ -135,19 +145,20 @@ export function stepProposalInput(chosen: ChosenAnnotation[], pages: CheckPage[]
 export const stepKey = (step: Pick<RecipeStep, 'relation' | 'anchor'>) => `${step.relation}:${anchorText(step.anchor)}`;
 
 /** Keeps the proposals that find the annotated value itself in this document. Steps the person already has are left alone. */
-export function groundProposals(proposals: StepProposal[], sources: Map<string, ChosenAnnotation>, pages: CheckPage[], existing: RecipeStep[], newId: () => string = () => crypto.randomUUID()): RecipeStep[] {
+export function groundProposals(record: ProposalRecord, pages: CheckPage[], existing: RecipeStep[]): RecipeStep[] {
+  const proposals = parseStepProposals({ steps: record.steps }, record.input);
   const taken = new Map(existing.map((step) => [stepKey(step), step.id])); const ids = new Map<string, string>();
   const located = proposals.flatMap((proposal) => {
-    const source = sources.get(proposal.example);
+    const source = record.sources.find((item) => item.example === proposal.example);
     const step: RecipeStep = {
-      id: newId(), label: plain(proposal.label) || plain(proposal.anchor), note: '', anchor: plain(proposal.anchor).replace(/\s*:$/u, ''), relation: proposal.relation,
+      id: `${record.id}-${proposal.example}`, label: plain(proposal.label) || plain(proposal.anchor), note: '', anchor: plain(proposal.anchor).replace(/\s*:$/u, ''), relation: proposal.relation,
       valueType: proposal.valueType, unit: proposal.valueType === 'number' ? plain(proposal.unit) : '', required: proposal.whenMissing === 'report',
     };
     const [result] = dryRun({ id: 'proposal', revision: 1, requires: [], steps: [step] }, '', pages).results;
-    if (!source || result?.status !== 'found' || result.pageNumber !== source.pageNumber || !sameArea(result.bbox!, source.block.bbox)) return [];
+    if (!source || result?.status !== 'found' || result.pageNumber !== source.pageNumber || !sameArea(result.bbox!, source.bbox)) return [];
     const known = taken.get(stepKey(step));
     ids.set(proposal.example, known ?? step.id);
-    if (known) return [];
+    if (known || existing.some((item) => item.id === step.id)) return [];
     taken.set(stepKey(step), step.id);
     return [{ proposal, step }];
   });

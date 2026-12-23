@@ -5,8 +5,8 @@ import { apiFetch } from '../api';
 import { readResponseJson } from '../responseJson';
 import { runDocumentPagePool, type PagePoolProgress } from '../documentPagePool';
 import { humanLabelRuleLimits, prepareHumanLabelRules, type HumanLabelRule } from '../documentLabelRules';
-import { createRecipe, nextRevision, parseRecipe, recipeFileName, type InspectionRecipe } from '../inspectionRecipe';
-import { applyPlanned, layoutKey, type PlannedAnnotation } from '../recipeChecks';
+import { createRecipe, nextRevision, parseRecipe, recipeFileName, recipeFileText, type InspectionRecipe } from '../inspectionRecipe';
+import { applyPreview, type PlannedAnnotation } from '../recipeChecks';
 import { parseStepProposals, type StepProposalInput } from '../stepProposals';
 import { missingApiKey, modelCatalog, requestModel } from '../settings';
 import { assetUrl, usesBrowserRuntime } from '../runtime';
@@ -163,10 +163,9 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
   const applyRecipe = (documentId: string, layout: string, planned: PlannedAnnotation[]) => {
     const target = sessions.find((item) => item.document.documentId === documentId);
     if (!target || locked) return;
-    // Boxes are only valid for the page layout the preview was made from.
-    if (layoutKey(target.document.pages) !== layout) { setError(tr({ ja: 'ページの表示が変わったため、適用しませんでした。もう一度手順を開いて確かめてください。', en: 'The page layout changed, so nothing was applied. Open the steps again to check them.', 'zh-CN': '页面布局已更改，因此未应用。请重新打开步骤进行检查。' })); return; }
-    const outcome = applyPlanned(target.pages, planned, (number) => freshPage(target, number));
-    updateSession(documentId, (previous) => ({ ...previous, pages: applyPlanned(previous.pages, planned, (number) => freshPage(previous, number)).pages.map((page) => page.status === 'unprocessed' ? { ...page, status: 'manual' as const } : page) }));
+    const outcome = applyPreview(target, layout, planned, (number) => freshPage(target, number));
+    if (!outcome) { setError(tr({ ja: 'ページの表示が変わったため、適用しませんでした。もう一度手順を開いて確かめてください。', en: 'The page layout changed, so nothing was applied. Open the steps again to check them.', 'zh-CN': '页面布局已更改，因此未应用。请重新打开步骤进行检查。' })); return; }
+    updateSession(documentId, (previous) => ({ ...previous, pages: (applyPreview(previous, layout, planned, (number) => freshPage(previous, number))?.pages ?? previous.pages).map((page) => page.status === 'unprocessed' ? { ...page, status: 'manual' as const } : page) }));
     setChecksOpen(false); setFilter('all'); setShowBoxes(true);
     setNotice(outcome.kept ? tr({ ja: '{added}件の注釈を付けました。人が直した{kept}件はそのままです。', en: 'Added {added} annotations. {kept} edited by a person were left as they are.', 'zh-CN': '已添加 {added} 条注释，保留了人工修改的 {kept} 条。' }, { added: outcome.added, kept: outcome.kept }) : tr({ ja: '{added}件の注釈を付けました。', en: 'Added {added} annotations.', 'zh-CN': '已添加 {added} 条注释。' }, { added: outcome.added }));
   };
@@ -179,8 +178,9 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
     return parseStepProposals({ steps: result.steps }, input);
   };
   const saveRecipeFile = (recipe: InspectionRecipe) => {
+    const text = recipeFileText(recipe);
     if (recipe.checks) { setCheckRecipe(recipe); setRecipeFile(recipe); }
-    download(new Blob([`${JSON.stringify(recipe, null, 2)}\n`], { type: 'application/json' }), recipeFileName(recipe));
+    download(new Blob([text], { type: 'application/json' }), recipeFileName(recipe));
   };
   const loadRecipe = (recipe: InspectionRecipe) => {
     if (recipe.checks) { setCheckRecipe(recipe); setRecipeFile(recipe); }

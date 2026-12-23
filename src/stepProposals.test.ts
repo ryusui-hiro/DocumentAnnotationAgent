@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { markIntentPageIncomplete, reconcileIntentPage } from './documentWorkspaceState';
+import { createRecipe, nextRevision, parseRecipe, recipeExample, recipeFileText } from './inspectionRecipe';
 import { forgetProfiles } from './providerAdapter';
 import type { PaperBlock, PaperPageResult } from './paperOcrTypes';
 import { applyPlanned, dryRun, plannedAnnotations, type CheckPage, type RecipeStep } from './recipeChecks';
 import { runStaticStepProposals, type StaticProviderSettings } from './staticProvider';
-import { groundProposals, parseStepProposalInput, parseStepProposals, stepProposalInput, stepProposalInstructions, type ChosenAnnotation, type StepProposal } from './stepProposals';
+import { groundProposals, parseStepProposalInput, parseStepProposals, stepProposalInput, stepProposalInstructions, type ChosenAnnotation, type ProposalRecord, type StepProposal } from './stepProposals';
 import { extractPositionedTextBlocks } from './textTarget';
 
 const lines: Array<[number, number, string]> = [
@@ -20,7 +21,8 @@ const chosen = (text: string, patch: Partial<PaperBlock> = {}): ChosenAnnotation
 const proposal = (example: string, anchor: string, patch: Partial<StepProposal> = {}): StepProposal => ({ example, label: anchor, anchor, relation: 'right', valueType: 'number', unit: 'mm', op: 'none', value: '', max: '', compareWith: '', whenMissing: 'report', ...patch });
 const annotations = [chosen('120 mm', { label: 'Length', note: 'Must be 121 mm or less', source: 'ai' }), chosen('10 N m'), chosen('12 N m'), chosen('Date: 2026-12-01', { note: 'optional' })];
 const { input, sources } = stepProposalInput(annotations, pages);
-const propose = (steps: unknown[], existing: RecipeStep[] = []) => { let id = 0; return groundProposals(parseStepProposals({ steps }, input), sources, pages, existing, () => `s${id += 1}`); };
+const record = (steps: StepProposal[], id = 'ask'): ProposalRecord => ({ id, input, sources, steps: parseStepProposals({ steps }, input) });
+const propose = (steps: StepProposal[], existing: RecipeStep[] = []) => groundProposals(record(steps), pages, existing);
 
 test('only the chosen annotations and the text beside them are sent', () => {
   assert.deepEqual(parseStepProposalInput(input), input);
@@ -37,7 +39,7 @@ test('proposals become steps with the stated condition, the comparison and what 
     proposal('a3', 'Torque limit', { unit: 'N m' }), proposal('a4', 'Date', { relation: 'same', valueType: 'date', unit: '', whenMissing: 'skip' }),
   ]);
   assert.deepEqual(steps.map(({ anchor, check, required }) => [anchor, check, required]), [
-    ['Length', { op: 'lte', value: '121' }, true], ['Torque', { op: 'lte', value: '', step: 's3' }, true], ['Torque limit', undefined, true], ['Date', undefined, false],
+    ['Length', { op: 'lte', value: '121' }, true], ['Torque', { op: 'lte', value: '', step: 'ask-a3' }, true], ['Torque limit', undefined, true], ['Date', undefined, false],
   ]);
   assert.deepEqual(dryRun({ id: 'r', revision: 1, requires: [], steps }, 'd', pages).results.map((item) => item.status), ['pass', 'pass', 'found', 'found']);
 });
@@ -48,7 +50,7 @@ test('a proposal never reaches past the annotation it came from', () => {
   assert.deepEqual(propose([proposal('a1', 'Width')]), []);
   assert.deepEqual(propose([proposal('a1', 'Length'), proposal('a1', 'Width')]).map((step) => step.anchor), ['Length']);
   const spoofed = { examples: [{ ...input.examples[0]!, nearby: [{ position: 'left' as const, text: 'Width' }] }] };
-  assert.deepEqual(groundProposals(parseStepProposals({ steps: [proposal('a1', 'Width')] }, spoofed), sources, pages, []), [], 'the step must find the annotated value itself');
+  assert.deepEqual(groundProposals({ id: 'ask', input: spoofed, sources, steps: [proposal('a1', 'Width')] }, pages, []), [], 'the step must find the annotated value itself');
   assert.deepEqual(propose([proposal('a1', 'Length', { unit: 'kg' })]), [], 'a unit the document does not have');
 });
 
@@ -89,6 +91,37 @@ test('the browser asks a compatible server through Chat Completions, and failure
   const abort = new AbortController();
   await assert.rejects(runStaticStepProposals({ input, settings, signal: abort.signal }, { fetch: send(() => { abort.abort(); return reply(answer); }) }), { name: 'AbortError' });
   forgetProfiles();
+});
+
+test('a saved model answer gives the same steps and results without a model, and asking again is another request', () => {
+  const asked = record([proposal('a1', 'Length', { op: 'lte', value: '121 mm' }), proposal('a2', 'Torque', { unit: 'N m', op: 'lte', compareWith: 'a3' }), proposal('a3', 'Torque limit', { unit: 'N m' })]);
+  const steps = groundProposals(asked, pages, []); const checks = { id: 'r', revision: 1, requires: ['Inspection report'], steps };
+  const recipe = createRecipe({ name: 'R', instruction: '', labels: [], checks });
+  const file = parseRecipe(recipeFileText({ ...recipe, example: recipeExample(dryRun(checks, 'd', pages), 'a'.repeat(64), [asked]) }));
+  const replayed = groundProposals(file.example!.proposals[0]!, pages, []);
+  assert.deepEqual(replayed, steps);
+  assert.deepEqual(recipeExample(dryRun({ ...checks, steps: replayed }, 'd', pages), 'a'.repeat(64), [asked]), file.example);
+  assert.deepEqual(file.example!.results.map(({ status, text }) => [status, text]), [['pass', '120 mm'], ['pass', '10 N m'], ['found', '12 N m']]);
+  assert.deepEqual(groundProposals(asked, pages, [{ ...steps[0]!, anchor: 'Edited' }]).map((step) => step.id), ['ask-a2', 'ask-a3'], 'a replay never adds a second step with the same id');
+  const again = groundProposals({ ...asked, id: 'ask-2' }, pages, []);
+  assert.equal(again.some((step) => steps.some((item) => item.id === step.id)), false);
+});
+
+test('an example is written only on request, limited, and never changes matching or the revision', () => {
+  const checks = { id: 'r', revision: 1, requires: ['Inspection report'], steps: propose([proposal('a1', 'Length')]) };
+  const plainRecipe = createRecipe({ name: 'R', instruction: '', labels: [], checks });
+  assert.doesNotMatch(recipeFileText(plainRecipe), /120 mm|example/);
+  const example = recipeExample(dryRun(checks, 'd', pages), undefined, []);
+  const file = parseRecipe(recipeFileText({ ...plainRecipe, example }));
+  assert.deepEqual(file.checks, checks);
+  assert.equal(nextRevision({ ...plainRecipe, example }, file), file);
+  const withoutExample = nextRevision(plainRecipe, file);
+  assert.equal(withoutExample.checks!.revision, 1);
+  assert.equal('example' in withoutExample, false, 'an example read from a file is not passed on');
+  const broken = (patch: object) => JSON.stringify({ ...file, example: { ...example, ...patch } });
+  const result = example.results[0]!;
+  for (const patch of [{ results: [{ ...result, text: 'x'.repeat(201) }] }, { results: [{ ...result, step: 'other' }] }, { results: [result, result] }, { results: [{ ...result, status: 'ok' }] }, { sourceHash: 'x' }, { proposals: Array(6).fill(record([])) }, { extra: 1 }]) assert.throws(() => parseRecipe(broken(patch)), /invalid "example"/, JSON.stringify(patch).slice(0, 80));
+  assert.throws(() => recipeFileText({ ...plainRecipe, instruction: 'x'.repeat(200_000) }), /too large/);
 });
 
 test('exported results, a stopped run and a rerun can all be applied to again without duplicates or lost edits', () => {
