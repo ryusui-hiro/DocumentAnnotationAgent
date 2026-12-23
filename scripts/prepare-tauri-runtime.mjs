@@ -10,7 +10,7 @@ import JSZip from 'jszip';
 export const NODE_VERSION = 'v24.21.0';
 export const bundledDemoPdfNames = ['demo-specification.pdf', 'fictional-termination-contract.pdf', 'demos/product-hunt-termination-contract.pdf', 'demos/openai-paper-selected.pdf'];
 export const bundledDemoAssetNames = [...bundledDemoPdfNames, 'demos/customer-feedback-demo.xlsx', 'demos/customer-churn-risk-demo.xlsx', 'demos/openai-paper-preview.json', 'demos/openai-paper-ocr.json'];
-export const bundledApiSharedSourceNames = ['annotationStatus.ts', 'taskPlan.ts', 'types.ts', 'validatorSnapshotSignature.ts', 'csv.ts', 'pdfAnnotation.ts', 'intentAnnotation.ts', 'modelCapabilities.ts', 'videoAnalysis.ts', 'videoMotion.ts', 'textTarget.ts'];
+export const bundledApiSharedSourceNames = ['annotationStatus.ts', 'taskPlan.ts', 'types.ts', 'validatorSnapshotSignature.ts', 'csv.ts', 'pdfAnnotation.ts', 'intentAnnotation.ts', 'modelCapabilities.ts', 'videoAnalysis.ts', 'videoMotion.ts', 'textTarget.ts', 'paperOcrTypes.ts', 'embed/session.ts', 'embed/mcpProtocol.ts'];
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const OUTPUT = join(ROOT, 'src-tauri', 'resources', 'desktop-runtime');
 const CACHE = join(ROOT, '.cache', 'desktop-runtime');
@@ -101,6 +101,8 @@ export async function copyApiSources(runtimeDirectory) {
   for (const name of bundledApiSharedSourceNames) await cp(join(ROOT, 'src', name), join(sourceDirectory, name));
   await cp(join(ROOT, 'scripts', 'desktop-api-launcher.mjs'), join(runtimeDirectory, 'desktop-api-launcher.mjs'));
   await copyBundledDemoAssets(runtimeDirectory);
+  // Built by `npm run build:annotator`. Without it the MCP server answers with text and images only.
+  await cp(join(ROOT, 'dist-annotator', 'mcp-view.html'), join(runtimeDirectory, 'dist-annotator', 'mcp-view.html')).catch((error) => { if (error.code !== 'ENOENT') throw error; });
   await cp(join(ROOT, 'package.json'), join(runtimeDirectory, 'package.json'));
   await cp(join(ROOT, 'package-lock.json'), join(runtimeDirectory, 'package-lock.json'));
 }

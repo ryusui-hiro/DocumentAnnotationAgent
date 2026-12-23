@@ -11,7 +11,11 @@ export const SESSION_CONTRACT = 'astra.annotation-session/1';
 export const sessionLimits = { annotations: 2000, text: 18_000, label: 120, note: 5000, imageBytes: 20_000_000 } as const;
 
 /** The app's own annotation, plus the page rendering its box was placed on. */
-export type SessionAnnotation = PaperBlock & { layoutHash?: string };
+export type SessionAnnotation = PaperBlock & {
+  layoutHash?: string;
+  /** Shown, but not changeable here, for example because it belongs to someone else. */
+  locked?: boolean;
+};
 export type SessionPage = {
   /** SHA-256 of the original file. */
   sourceHash: string;
@@ -65,6 +69,8 @@ export function parseAnnotation(value: unknown): SessionAnnotation {
     extractedText: optionalText(value.extractedText, sessionLimits.text, 'extractedText') ?? '', latex: optionalText(value.latex, sessionLimits.note, 'latex') ?? null,
     uncertain: value.uncertain === true, uncertaintyReason: optionalText(value.uncertaintyReason, sessionLimits.note, 'uncertaintyReason') ?? '',
     provisional: value.provisional === true, editedByHuman: value.editedByHuman === true,
+    ...(value.locked === true ? { locked: true } : {}), ...(value.agent === true ? { agent: true } : {}),
+    ...(isRecord(value.recipe) && Number.isInteger(value.recipe.revision) ? { recipe: { id: text(value.recipe.id, 300, 'recipe'), revision: Number(value.recipe.revision) } } : {}),
     ...(value.source === 'manual' || value.source === 'ai' || value.source === 'recipe' ? { source: value.source } : {}),
     ...(label === undefined ? {} : { label }), ...(note === undefined ? {} : { note }), ...(layoutHash === undefined ? {} : { layoutHash }),
   };
@@ -157,11 +163,11 @@ export function applySave(session: AnnotationSession, value: unknown, answered: 
       if (change.type === 'remove' && typeof change.id === 'string') {
         // Rejecting a suggestion is part of reviewing; deleting settled work needs the edit capability.
         const target = next.get(change.id);
-        if (!session.capabilities.edit && !(session.capabilities.review && target && !isSettled(target, session.page))) return reject('not_allowed');
+        if (target?.locked || !session.capabilities.edit && !(session.capabilities.review && target && !isSettled(target, session.page))) return reject('not_allowed');
         next.delete(change.id);
       } else if (change.type === 'put') {
         const annotation = parseAnnotation(change.annotation); const before = next.get(annotation.id);
-        if (!session.capabilities.edit && !(session.capabilities.review && before && same({ ...annotation, ...reviewFields(before) }, before))) return reject('not_allowed');
+        if (before?.locked || !session.capabilities.edit && !(session.capabilities.review && before && same({ ...annotation, ...reviewFields(before) }, before))) return reject('not_allowed');
         next.set(annotation.id, annotation);
       } else return reject('invalid');
     }

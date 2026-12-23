@@ -4,6 +4,7 @@
 .astra-editor button { cursor: pointer; }
 .astra-editor button:disabled { cursor: not-allowed; opacity: .45; }
 .astra-editor :is(button, input, textarea):focus-visible { outline: 2px solid var(--astra-accent); outline-offset: 2px; }
+.astra-editor:focus-visible { outline: 2px solid var(--astra-accent); outline-offset: -2px; }
 .astra-editor-bar { display: flex; grid-column: 1 / -1; align-items: center; gap: 4px; padding: 8px; border-bottom: 1px solid var(--astra-line); }
 .astra-editor-bar button { display: inline-grid; min-width: 32px; height: 32px; place-items: center; border: 0; border-radius: 6px; background: transparent; }
 .astra-editor-bar button[aria-pressed="true"] { background: #e7f1ee; color: var(--astra-accent); }

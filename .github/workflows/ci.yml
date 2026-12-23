@@ -152,6 +152,12 @@ jobs:
       - name: Run provider-free browser workflow
         run: npm run test:browser-e2e
 
+      - name: Build the embeddable editor
+        run: npm run build:annotator
+
+      - name: Run embedded editor workflow
+        run: npm run test:annotator-embed
+
   desktop-package-acceptance:
     name: installed Tauri package (Linux/WebDriver)
     runs-on: ubuntu-22.04

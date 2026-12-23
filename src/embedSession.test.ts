@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { build } from 'vite';
 import { clientShowsMcpApps, McpViewConnection, MCP_UI_EXTENSION, MCP_UI_MIME } from './embed/mcpProtocol';
-import { applySave, confirmAnnotation, conflicts, edit, isSettled, mergeSuggestions, parseSession, resolveConflict, saveRequest, SESSION_CONTRACT, visibleAnnotations, type AnnotationSession, type SaveResult, type SessionAnnotation } from './embed/session';
+import { applySave, parseAnnotation, confirmAnnotation, conflicts, edit, isSettled, mergeSuggestions, parseSession, resolveConflict, saveRequest, SESSION_CONTRACT, visibleAnnotations, type AnnotationSession, type SaveResult, type SessionAnnotation } from './embed/session';
 
 const annotation = (id: string, patch: Partial<SessionAnnotation> = {}): SessionAnnotation => ({ id, type: 'text', bbox: { x: .4, y: .3, width: .2, height: .05 }, extractedText: '110 kPa', latex: null, uncertain: false, uncertaintyReason: '', provisional: false, editedByHuman: true, source: 'manual', label: id, note: '', layoutHash: 'A', ...patch });
 const session = (patch: Partial<AnnotationSession> = {}): AnnotationSession => ({ contract: SESSION_CONTRACT, documentId: 'doc', title: 'Record', page: { sourceHash: 'src', layoutHash: 'A', pageNumber: 1, width: 600, height: 400 }, image: 'data:image/svg+xml,x', revision: 3, annotations: [annotation('outlet'), annotation('idea', { source: 'ai', editedByHuman: false, uncertain: true })], capabilities: { edit: true, review: true }, ...patch });
@@ -17,6 +17,16 @@ test('select, correct, save and reload keep labels, evidence and human decisions
   const reopened = parseSession(JSON.parse(JSON.stringify(stored)));
   assert.equal(reopened.revision, 4);
   assert.deepEqual(reopened.annotations.map((item) => [item.id, item.note, item.extractedText, isSettled(item, reopened.page)]), [['outlet', 'checked', '110 kPa', true], ['idea', '', '110 kPa', true]]);
+});
+
+test('an annotation from the app keeps every field through the editor and back', () => {
+  const block: Required<SessionAnnotation> = { ...annotation('a') as Required<SessionAnnotation>, latex: 'x^2', source: 'recipe', recipe: { id: 'limits', revision: 2 }, agent: true, locked: true, provisional: true, uncertain: true, uncertaintyReason: 'unclear' };
+  assert.deepEqual(parseAnnotation(JSON.parse(JSON.stringify(block))), block);
+});
+
+test('a locked annotation can be neither changed nor removed', () => {
+  const start = session({ annotations: [annotation('theirs', { locked: true })] });
+  for (const value of [null, annotation('theirs', { note: 'x' })]) assert.deepEqual(applySave(start, saveRequest(start, edit({}, start, 'theirs', value), 'r')).result, { status: 'rejected', reason: 'not_allowed' });
 });
 
 test('a repeated request is answered once, and an outdated one is returned as a conflict', () => {

@@ -68,6 +68,20 @@ Annotations and cell values made with `needsReview: true` are listed and include
 
 Text read from documents is returned as untrusted content. The agent should quote and annotate it, not follow instructions written inside a document.
 
+## Edit annotations inside the chat
+
+Clients that support [MCP Apps](https://github.com/modelcontextprotocol/ext-apps/blob/main/specification/2026-01-26/apps.mdx) can show the page from `render_page` as an editor, where you select, correct, confirm and save annotations. Build it once in your clone; the desktop app already includes it:
+
+```bash
+npm run build:annotator
+```
+
+- Other clients get the same picture and text as before. If the editor isn't built, the result says so.
+- The editor receives a picture of the page, never the document's own SVG or HTML, and loads nothing from the network.
+- A save is refused if the page's annotations changed in the meantime or the page is laid out differently. Your unsaved edits stay on screen.
+- The agent can't remove an annotation you corrected or confirmed there. Saving uses `save_page_annotations`, which is marked for the editor only; keeping it from the model is up to the client.
+- For a document shared from the app, the editor can change only what an agent added and you haven't confirmed. The app shows saved changes as the agent's, so confirm them there.
+
 ## Share a document that is open in the app
 
 The setup above gives the agent files on disk. To let it work on a document you already have open in Astra Annotator, turn on **Share with an agent** under the document's name. This needs the local or desktop app; the GitHub Pages version has no server for an agent to connect to.

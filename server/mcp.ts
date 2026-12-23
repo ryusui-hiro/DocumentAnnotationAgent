@@ -1,6 +1,7 @@
 import { delimiter } from 'node:path';
 import { maxUploadMegabytesFromEnvironment } from './requestSecurity';
 import { createMcpServer } from './mcp/protocol';
+import { annotationView } from './mcp/annotationView';
 import { createDocumentTools, DocumentWorkspace, UNTRUSTED_TEXT_NOTE } from './mcp/documentTools';
 
 /**
@@ -19,7 +20,7 @@ const server = createMcpServer({
     'Annotate with annotate (prefer text for selectable text, box for figures and scans), then export_annotations.',
     UNTRUSTED_TEXT_NOTE,
   ].join(' '),
-}, createDocumentTools(workspace));
+}, createDocumentTools(workspace), annotationView());
 
 process.stdout.on('error', () => process.exit(0));
 void server.serveStdio().then(() => process.exit(0));
