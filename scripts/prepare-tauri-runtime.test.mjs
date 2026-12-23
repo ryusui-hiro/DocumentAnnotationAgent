@@ -31,6 +31,7 @@ test('Tauri API runtime includes the shared validator snapshot implementation', 
     const source = await readFile(join(projectRoot, 'src', 'validatorSnapshotSignature.ts'));
     const bundled = await readFile(join(runtimeDirectory, 'src', 'validatorSnapshotSignature.ts'));
     assert.deepEqual(bundled, source, 'documentAgent imports this runtime module during bundled startup');
+    for (const name of ['server/blenderSimulation.ts', 'server/blender/tabletop.py', 'src/runs/runs.ts', 'src/runs/tabletop.ts']) assert.deepEqual(await readFile(join(runtimeDirectory, name)), await readFile(join(projectRoot, name)), `${name} runs simulations in the desktop app`);
   } finally {
     await rm(runtimeDirectory, { recursive: true, force: true });
   }

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 300" font-family="Helvetica, Arial, sans-serif" font-size="14" fill="#3a3a36">
+  <rect id="page" width="480" height="300" fill="#fff"/>
+  <text id="title" x="24" y="36" font-size="17" font-weight="bold">Work instruction WI-07: tray kit</text>
+  <text id="step-1" x="24" y="72">1. Place A-101 in the tray, within 3 mm.</text>
+  <text id="step-2" x="24" y="98">2. Place B-202 next to A-101, within 3 mm.</text>
+  <text id="step-3" x="24" y="124">3. Place C-303. Check that its label faces up.</text>
+  <text id="step-4" x="24" y="150">4. Fasten A-101 with the M4 screw, within 1 mm.</text>
+  <text id="part-a" x="24" y="196">A-101 block, height 30 mm</text>
+  <text id="part-b" x="24" y="220">B-202 cylinder, height 40 mm, 120 g</text>
+  <text id="part-c" x="24" y="244">C-303 cover</text>
+  <text id="part-tray" x="24" y="268">Tray wall height 8 mm</text>
+</svg>

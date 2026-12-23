@@ -33,6 +33,7 @@ import { annotationView } from './mcp/annotationView';
 import { createSharedDocumentTools, UNTRUSTED_TEXT_NOTE } from './mcp/documentTools';
 import { agentSyncSchema, AppDocumentShares } from './mcp/appDocuments';
 import { createMcpHttpHandler, isLoopbackHost } from './mcp/http';
+import { BlenderSimulation, SimulationError } from './blenderSimulation';
 import { inspectionScopeKey, mergeInspectionCheckpoint, sanitizeInspectionCheckpoints, type InspectionCheckpoint } from './inspectionCheckpoint';
 
 const app = express();
@@ -822,6 +823,31 @@ app.get('/api/health', (_request, response) => {
     maxUploadMb,
     codexAppServerConfigured: process.env.CODEX_APP_SERVER_DISABLED !== 'true',
   });
+});
+
+const simulation = new BlenderSimulation();
+const simulationRateLimit = rateLimit({ windowMs: 60_000, limit: 2400, standardHeaders: 'draft-8', legacyHeaders: false, message: { error: 'Too many simulation requests. Retry shortly.' } });
+const simulationStartSchema = z.object({ runId: z.string().regex(/^[\w-]{1,64}$/), version: z.string().max(40), scene: z.unknown() }).strict();
+// Starts a program on this computer, so it answers only to this computer.
+app.use('/api/simulation', simulationRateLimit, (request, response, next) => {
+  response.set('Cache-Control', 'no-store');
+  if (isLoopbackHost(request.get('host'))) next(); else response.status(403).json({ error: 'Simulations run only for this computer.' });
+});
+app.get('/api/simulation', (_request, response, next) => { simulation.status().then((status) => response.json(status)).catch(next); });
+app.post('/api/simulation/runs', async (request, response, next) => {
+  try {
+    const body = simulationStartSchema.safeParse(request.body);
+    if (!body.success) throw new SimulationError('A run needs an id, a simulator version and a scene.', 400);
+    response.json(await simulation.start(body.data.runId, body.data.version, body.data.scene));
+  } catch (error) { if (error instanceof SimulationError) response.status(error.status).json({ error: error.message }); else next(error); }
+});
+app.get('/api/simulation/runs/:runId/events', (request, response, next) => {
+  const from = Number(request.query.from ?? 0);
+  if (!Number.isInteger(from) || from < 0) { response.status(400).json({ error: 'from must be a sequence number.' }); return; }
+  simulation.events(request.params.runId, from).then((result) => { if (result) response.json(result); else response.status(404).json({ error: 'The simulator has no record of this run.' }); }).catch(next);
+});
+app.post('/api/simulation/runs/:runId/cancel', (request, response) => {
+  if (simulation.cancel(request.params.runId)) response.json({ accepted: true }); else response.status(404).json({ error: 'The simulator has no record of this run.' });
 });
 
 app.get('/api/codex/models', async (_request, response) => {
