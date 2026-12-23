@@ -33,6 +33,8 @@ export type IntentAnnotationUsage = { inputTokens: number; outputTokens: number;
 export type IntentAnnotationResult = {
   pageNumber: number; sourcePageNumber: number; blocks: IntentAnnotationBlock[]; warnings: string[];
   model: string; provider: 'codex-app-server' | 'openai-api' | 'azure-openai' | 'openai-compatible'; generatedAt: string; usage: IntentAnnotationUsage;
+  /** Every run here sends a picture of the page and none of its text. */
+  route: 'picture';
 };
 export type IntentAnnotationInput = {
   imageDataUrl: string; instruction: string; pageNumber: number; sourcePageNumber?: number;
@@ -242,7 +244,7 @@ export async function runIntentAnnotationWithOpenAI(args: IntentAnnotationInput 
     const usage = response.usage;
     args.onActivity?.({ phase: 'complete', message: 'Final annotations are ready.' });
     return {
-      pageNumber: args.pageNumber, sourcePageNumber: args.sourcePageNumber ?? args.pageNumber, ...result, model, provider: args.provider || 'openai-api', generatedAt: new Date().toISOString(),
+      pageNumber: args.pageNumber, sourcePageNumber: args.sourcePageNumber ?? args.pageNumber, ...result, model, provider: args.provider || 'openai-api', route: 'picture', generatedAt: new Date().toISOString(),
       usage: usage ? { inputTokens: usage.input_tokens, outputTokens: usage.output_tokens, reasoningTokens: usage.output_tokens_details?.reasoning_tokens ?? 0, cachedInputTokens: usage.input_tokens_details?.cached_tokens ?? 0, totalTokens: usage.total_tokens } : zeroUsage(),
     };
   } catch (error) {

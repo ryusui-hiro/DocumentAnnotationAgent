@@ -2,6 +2,9 @@ import type { AnnotationShape } from './shapes';
 import type { ConvertedDocument, TokenUsage } from './types';
 
 export type PaperBlockType = 'region' | 'title' | 'heading' | 'text' | 'figure' | 'table' | 'equation' | 'caption';
+/** What an answer was worked out from: a fixed check, the text of the page, or a picture of it. */
+export const annotationRoutes = ['rule', 'text', 'picture'] as const;
+export type AnnotationRoute = (typeof annotationRoutes)[number];
 export interface PaperBlock {
   id: string;
   type: PaperBlockType;
@@ -21,7 +24,7 @@ export interface PaperBlock {
   provisional?: boolean;
   editedByHuman?: boolean;
   /** The run that suggested it, kept when a later run replaces the details of its page. */
-  run?: { provider: string; model: string; generatedAt: string };
+  run?: { provider: string; model: string; generatedAt: string; route?: AnnotationRoute };
   /** Added by an agent through MCP while the document was shared, not by a run in the app. */
   agent?: boolean;
   /** Came from another tool that names no person, model or rule. */
@@ -35,6 +38,8 @@ export interface PaperPageResult {
   model: string;
   provider: string;
   generatedAt: string;
+  /** Set by the code that called the model. Absent in results from before it was recorded. */
+  route?: AnnotationRoute;
   usage?: TokenUsage;
   status?: 'unprocessed' | 'manual' | 'running' | 'complete' | 'incomplete';
   error?: string;

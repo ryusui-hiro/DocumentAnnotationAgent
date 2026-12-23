@@ -1,7 +1,7 @@
 import { tr } from './i18n';
 import { parseAnnotation } from './embed/session';
 import { elementName, findQuote, groundBlock, sourceName, type PageElements } from './pageElements';
-import { paperBlockColors, type PaperBlock, type PaperBlockType, type PaperOcrDemo, type PaperPageResult } from './paperOcrTypes';
+import { annotationRoutes, paperBlockColors, type AnnotationRoute, type PaperBlock, type PaperBlockType, type PaperOcrDemo, type PaperPageResult } from './paperOcrTypes';
 import { parseShape, shapeBox, unionBox, withBox, type AnnotationShape } from './shapes';
 import type { NormalizedTextBox } from './types';
 
@@ -22,7 +22,7 @@ export type AnnotationRecord = {
   schemaVersion: typeof RECORD_VERSION; id: string; revision: number; created?: string;
   target: { documentId: string; fileName: string; sourceSha256?: string; pageId: string; pageNumber: number; page: { width: number; height: number; layoutHash?: string }; selectors: Selector[] };
   body: { kind: 'label' | 'comment'; label: string; comment: string; category: PaperBlockType; latex?: string };
-  origin: { type: 'manual' | 'ai' | 'rule' | 'imported'; agent?: true; demo?: true; provider?: string; model?: string; recipe?: { id: string; revision: number } };
+  origin: { type: 'manual' | 'ai' | 'rule' | 'imported'; agent?: true; demo?: true; route?: AnnotationRoute; provider?: string; model?: string; recipe?: { id: string; revision: number } };
   /** `partial` marks what a run had written when it stopped. */
   review: { status: 'proposed' | 'needs_review' | 'accepted' | 'corrected'; requiresReview: boolean; human: boolean; partial?: true; reason?: string };
 };
@@ -54,7 +54,7 @@ export function toRecord(session: PaperOcrDemo, page: PaperPageResult, block: Pa
     body: { kind: block.label ? 'label' : 'comment', label: block.label ?? '', comment: block.note ?? '', category: block.type, ...(block.latex ? { latex: block.latex } : {}) },
     origin: {
       type: block.imported ? 'imported' : block.source === 'manual' ? 'manual' : block.source === 'recipe' ? 'rule' : 'ai', ...(block.agent ? { agent: true as const } : {}), ...(machine && (block.source !== 'ai' || document.demo) ? { demo: true as const } : {}),
-      ...(machine ? Object.fromEntries((['provider', 'model'] as const).flatMap((name) => run[name] ? [[name, run[name]]] : [])) : {}), ...(block.recipe ? { recipe: block.recipe } : {}),
+      ...(machine ? Object.fromEntries((['route', 'provider', 'model'] as const).flatMap((name) => run[name] ? [[name, run[name]]] : [])) : block.source === 'recipe' ? { route: 'rule' as const } : {}), ...(block.recipe ? { recipe: block.recipe } : {}),
     },
     review: {
       status: block.provisional ? 'proposed' : block.uncertain ? 'needs_review' : block.source === 'manual' ? 'accepted' : block.editedByHuman ? 'corrected' : 'proposed',
@@ -74,6 +74,7 @@ export const fileLimits = { characters: 60_000_000, records: 20_000 } as const;
 export type Saved = { block: PaperBlock; pageNumber: number; fileName: string; sourceSha256?: string; layoutHash?: string; run: NonNullable<PaperBlock['run']>; selectors?: unknown[] };
 const isObject = (value: unknown): value is Record<string, any> => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 const words = (value: unknown, limit = 300) => typeof value === 'string' ? value.slice(0, limit) : '';
+const runOf = (value: Record<string, any>): Saved['run'] => { const route = annotationRoutes.find((item) => item === value.route); return { provider: words(value.provider), model: words(value.model), generatedAt: words(value.generatedAt), ...(route ? { route } : {}) }; };
 const pageOf = (value: unknown) => { if (!Number.isInteger(value) || Number(value) < 1) throw new Error(tr({ ja: 'ページ番号が正しくありません。', en: 'Invalid page number.', 'zh-CN': '页码无效。' })); return Number(value); };
 type Place = { bbox: NormalizedTextBox; shape?: AnnotationShape };
 
@@ -118,7 +119,7 @@ function fromRecord(value: Record<string, any>, common: Record<string, any> = {}
     label: body.label, note: body.comment, latex: body.latex, extractedText: target.selectors.find((item: unknown) => isObject(item) && item.type === 'TextQuoteSelector')?.exact, source, agent: origin.type === 'agent' || origin.agent === true, imported: origin.type === 'imported', recipe: origin.recipe,
     uncertain: !partial && (review.requiresReview === true || review.status === 'needs_review' || !own && source === 'manual' && !human), provisional: partial, uncertaintyReason: review.reason, editedByHuman: human || review.status === 'corrected',
   });
-  return { block, pageNumber: pageOf(target.pageNumber ?? Number(/^page-(\d{1,6})$/u.exec(String(target.pageId))?.[1])), fileName: words(target.fileName), sourceSha256: words(target.sourceSha256 ?? common.sourceSha256) || undefined, layoutHash: words(target.page?.layoutHash) || undefined, run: { provider: words(origin.provider), model: words(origin.model), generatedAt: words(value.created ?? origin.generatedAt) }, ...(loose ? { selectors: target.selectors } : {}) };
+  return { block, pageNumber: pageOf(target.pageNumber ?? Number(/^page-(\d{1,6})$/u.exec(String(target.pageId))?.[1])), fileName: words(target.fileName), sourceSha256: words(target.sourceSha256 ?? common.sourceSha256) || undefined, layoutHash: words(target.page?.layoutHash) || undefined, run: runOf({ ...origin, generatedAt: value.created ?? origin.generatedAt }), ...(loose ? { selectors: target.selectors } : {}) };
 }
 
 /** The app's own JSON export, in every shape it has had: pages of blocks from this workspace, or flat records from the advanced one. */
@@ -126,12 +127,12 @@ function fromExport(value: Record<string, any>): Saved[] {
   const { document } = value; if (!isObject(document)) throw new Error(tr({ ja: '注釈ファイルではありません。', en: 'This is not an annotation file.', 'zh-CN': '这不是注释文件。' }));
   const layouts = new Map<unknown, unknown>((Array.isArray(document.pages) ? document.pages : []).map((page: any) => [page?.pageNumber, page?.layoutHash]));
   const common = (pageNumber: unknown) => ({ pageNumber: pageOf(pageNumber), fileName: words(document.fileName), sourceSha256: words(document.sourceHash) || undefined, layoutHash: words(layouts.get(pageNumber)) || undefined });
-  if (Array.isArray(value.pages)) return value.pages.flatMap((page: any) => (Array.isArray(page?.blocks) ? page.blocks : []).map((block: unknown): Saved => ({ block: parseAnnotation(block), ...common(page.pageNumber), run: { provider: words(page.provider), model: words(page.model), generatedAt: words(page.generatedAt) } })));
+  if (Array.isArray(value.pages)) return value.pages.flatMap((page: any) => (Array.isArray(page?.blocks) ? page.blocks : []).map((block: unknown): Saved => ({ block: parseAnnotation(block), ...common(page.pageNumber), run: runOf(isObject(block) && isObject(block.run) ? block.run : page) })));
   if (!Array.isArray(value.documentAnnotations)) throw new Error(tr({ ja: '注釈ファイルではありません。', en: 'This is not an annotation file.', 'zh-CN': '这不是注释文件。' }));
   return value.documentAnnotations.flatMap((item: any): Saved[] => {
     const place = item?.target; if (place?.kind !== 'page' && place?.kind !== 'slide' || item.status === 'rejected') return [];
     const human = item.reviewedByHuman === true || item.status === 'approved' || item.status === 'corrected';
-    return [{ block: parseAnnotation({ id: item.id, type: 'region', bbox: place.boundingBox, label: item.label, note: item.note || item.explanation, extractedText: item.evidence || item.excerpt, source: item.source === 'manual' ? 'manual' : 'ai', uncertain: item.status === 'needs_review', uncertaintyReason: item.status === 'needs_review' ? item.reason : '', editedByHuman: human }), ...common(place.kind === 'page' ? place.page : place.slide), run: { provider: '', model: '', generatedAt: '' } }];
+    return [{ block: parseAnnotation({ id: item.id, type: 'region', bbox: place.boundingBox, label: item.label, note: item.note || item.explanation, extractedText: item.evidence || item.excerpt, source: item.source === 'manual' ? 'manual' : 'ai', uncertain: item.status === 'needs_review', uncertaintyReason: item.status === 'needs_review' ? item.reason : '', editedByHuman: human }), ...common(place.kind === 'page' ? place.page : place.slide), run: runOf({}) }];
   });
 }
 

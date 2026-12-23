@@ -143,6 +143,13 @@ test('other spaces of that schema are converted, and one that can’t be is coun
   assert.deepEqual([humanReviewed(blocks[3]!), toRecord(placed.session, placed.session.pages[0]!, blocks[3]!).origin.type], [false, 'imported']);
 });
 
+test('each annotation says which run and which route it came from', () => {
+  const source = session([block('new'), block('older', { editedByHuman: true, run: { provider: 'p', model: 'model-0', generatedAt: '2025-01-01T00:00:00Z', route: 'text' } }), block('check', { source: 'recipe', recipe: { id: 'r', revision: 1 } }), block('hand', { source: 'manual' }), block('agent', { agent: true })]);
+  source.pages[0]!.route = 'picture'; const routes = (value: PaperOcrDemo) => value.pages[0]!.blocks.map((item) => { const { origin } = toRecord(value, value.pages[0]!, item); return [origin.route, origin.model]; });
+  const expected = [['picture', 'model-a'], ['text', 'model-0'], ['rule', undefined], [undefined, undefined], [undefined, undefined]]; assert.deepEqual(routes(source), expected);
+  for (const file of [JSON.stringify(source), source.pages[0]!.blocks.map((item) => JSON.stringify(toRecord(source, source.pages[0]!, item))).join('\n')]) assert.deepEqual(routes(placeAnnotations(session([]), parseAnnotationFile(file), new Map(), reasons, fresh)!.session), expected);
+});
+
 test('records written as version 1.0 still open', () => {
   const old = { schemaVersion: '1.0', id: 'old', target: { documentId: 'd', fileName: 'sheet.pdf', sourceSha256: 'a'.repeat(64), pageId: 'page-0001', pageNumber: 1, page: { width: 100, height: 100, layoutHash: 'layout-1' }, selectors: [{ type: 'RectSelector', space: 'page-pt', x: 10, y: 10, width: 20, height: 20 }, { type: 'ShapeSelector', space: 'page-pt', kind: 'arrow', points: [{ x: 10, y: 10 }, { x: 30, y: 30 }] }, { type: 'ElementSelector', source: 'S!A1' }] },
     body: { label: 'L', comment: '', category: 'region' }, origin: { type: 'agent' }, review: { status: 'proposed', requiresReview: true, human: false } };

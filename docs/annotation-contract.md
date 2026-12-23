@@ -11,7 +11,7 @@ One record describes every annotation, whether a person drew it, a model or a ru
 | `target` | Document ID, file name, SHA-256 of the file, page ID and number, page size in points, `layoutHash` of this rendering, and the selectors |
 | `target.selectors` | Alternatives for one place, the most exact first: `PolygonSelector`, `PolylineSelector` or `PointSelector` when a shape was drawn, `RectSelector` (always), `ElementSelector` (the converter's element ID, and the cell or shape in the original when known), `TextQuoteSelector` |
 | `body` | Label, comment, category, LaTeX |
-| `origin` | `manual`, `ai`, `rule` or `imported`, with provider and model, or the recipe and its revision. `agent` marks an answer sent through MCP, `demo` a recorded one |
+| `origin` | `manual`, `ai`, `rule` or `imported`, with the route, provider and model, or the recipe and its revision. `agent` marks an answer sent through MCP, `demo` a recorded one |
 | `review` | `proposed`, `needs_review`, `accepted` or `corrected`. `human` is true only when a person drew, changed or confirmed it |
 
 Coordinates in a record are page points from the top-left corner. Inside the app they run from 0 to 1.
@@ -37,7 +37,7 @@ document-svg closed issue #120 and publishes an annotation schema 1.0. It came a
 | Review | `proposed`, `needs_review`, `accepted`, `corrected`, `rejected` | The same. Rejected annotations are not loaded |
 | Rendering | `renditionId` | `target.page.layoutHash`. The two are calculated differently and are not compared |
 | Only there | `taxonomy`, `confidence`, `evidence`, `runId`, `promptVersion`, quote `prefix` and `suffix`, `conflictsWith`, time and layer selectors | Dropped on opening |
-| Only here | | File name, page number and size, category, LaTeX, `review.human`, `review.reason`, `review.partial` |
+| Only here | | `origin.route`, file name, page number and size, category, LaTeX, `review.human`, `review.reason`, `review.partial` |
 
 `src/annotationContract.fixture.json` is `report-v1` from that project's own anchor fixtures (synthetic; MIT or Apache-2.0). A test opens it, writes it and opens the result again.
 
@@ -52,6 +52,16 @@ After a run, the quoted text is compared with the text elements under the box.
 | The quote is printed elsewhere, printed several times but not here, or not printed | Sent to review with the reason |
 
 Coordinates outside the page, answers for another page, repeated IDs and streams that stop early are refused before this step. A later run replaces only a model's own untouched answers: whatever a person drew, changed or confirmed stays.
+
+## Which route made it
+
+| Route | What it reads | Where it is used | Recorded as |
+|---|---|---|---|
+| Rule | The positioned text of the page. No model is called | *Check steps* | `origin.type: rule`, `origin.route: rule`, recipe and revision |
+| Text | A model gets text without a picture | *Suggest with AI* in the check steps only. It sends labels, notes, values and nearby text of chosen annotations and gets back steps, never annotations. A person accepts each step, which then runs as a rule | Nothing yet carries `origin.route: text` |
+| Picture | A model gets a PNG of the page (within 1800 × 2400 pixels on the server, 2200 on the longer side in the browser) and the instruction. The page's text is not sent; it is only used afterwards to check the answer | *Run* | `origin.type: ai`, `origin.route: picture`, provider and model |
+
+`origin.route` is written by the code that called the model, not by the model. An agent connected through MCP can read text and pictures, and Astra can't see which one an answer came from, so those records have `agent` and no route. Results saved before the route existed have none either. The advanced workspace sends its agent a picture together with the page's text and does not record a route.
 
 ## Opening saved annotations
 
