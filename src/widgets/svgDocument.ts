@@ -10,7 +10,11 @@ const bindable = new Set(['g', 'path', 'rect', 'circle', 'ellipse', 'line', 'pol
 export type PreparedSvg = { root: Element; elements: Map<string, Element>; removed: string[] };
 type Parser = Pick<DOMParser, 'parseFromString'>;
 
-const externalUrl = (value: string) => [...value.matchAll(/url\(\s*(['"]?)(.*?)\1\s*\)/giu)].some((match) => !match[2]!.trim().startsWith('#'));
+/** CSS lets any letter of `url` be written as an escape, and image-set() loads without the word at all. */
+const externalUrl = (value: string) => {
+  const css = value.replace(/\\([\da-f]{1,6})\s?/giu, (_match, code: string) => String.fromCodePoint(Math.min(Number.parseInt(code, 16), 0x10ffff))).replace(/\\(.)/gu, '$1');
+  return /(image-set|(^|[^\w-])src)\(/iu.test(css) || [...css.matchAll(/url\(\s*(['"]?)(.*?)\1\s*(\)|$)/gisu)].some((match) => !match[2]!.trim().startsWith('#'));
+};
 
 /** Direct element children first, so callers can remove while walking. */
 function* walk(element: Element): Generator<Element> {
@@ -26,8 +30,8 @@ function* walk(element: Element): Generator<Element> {
  * Parses an SVG into the parts a widget may show. Scripts, event handlers, animation, embedded HTML and anything
  * that would load from the network are dropped and listed. With a prefix every id is made unique to one instance.
  */
-export function prepareSvg(source: string, parser: Parser, prefix = ''): PreparedSvg {
-  if (source.length > widgetLimits.svgCharacters) throw new WidgetSceneError('The SVG is too large for a widget.');
+export function prepareSvg(source: string, parser: Parser, prefix = '', maxCharacters: number = widgetLimits.svgCharacters): PreparedSvg {
+  if (source.length > maxCharacters) throw new WidgetSceneError('The SVG is too large.');
   if (/<!(DOCTYPE|ENTITY)/iu.test(source)) source = source.replace(/<!DOCTYPE[^[>]*(\[[\s\S]*?\])?\s*>/iu, '');
   let root: Element | null;
   try { root = parser.parseFromString(source, 'image/svg+xml').documentElement; } catch { root = null; }

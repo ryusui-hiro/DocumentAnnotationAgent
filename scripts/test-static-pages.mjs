@@ -11,6 +11,8 @@ import { PDFDocument, PDFArray, PDFDict, PDFName, PDFNumber, PDFString, PDFHexSt
 import ExcelJS from 'exceljs';
 import sharp from 'sharp';
 import { createDocxFixture, createPptxFixture } from './office-fixtures.mjs';
+import { assetStudioFlow, checkAssetStudioFiles } from './asset-studio-flow.mjs';
+import { createAssetFixture } from './asset-studio-fixture.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const builtDirectory = resolve(process.argv[2] ?? join(root, 'dist-pages'));
@@ -300,6 +302,12 @@ try {
   const result = await runCli('run-code', '--filename', flowPath);
   assert.match(result, /"success"\s*:\s*true/, 'The browser flow did not complete.');
   await writeFile(join(evidenceDirectory, 'browser-result.txt'), result);
+  const drawingPath = join(temporaryDirectory, 'chart.svg'); await writeFile(drawingPath, await createAssetFixture());
+  const assetFlowPath = join(temporaryDirectory, 'asset-studio-flow.js');
+  await writeFile(assetFlowPath, assetStudioFlow.toString().replace('__ASSET_CONFIG__', JSON.stringify({ ...configuration, drawing: drawingPath, drawingSource: await readFile(drawingPath, 'utf8'), pdf: pdfPath, docx: docxPath })));
+  const assetResult = await runCli('run-code', '--filename', assetFlowPath);
+  assert.match(assetResult, /"success"\s*:\s*true/, `The asset studio flow did not complete.\n${assetResult}`);
+  await checkAssetStudioFiles(evidenceDirectory, drawingPath);
   const manual = JSON.parse(await readFile(join(evidenceDirectory, 'manual.json'), 'utf8'));
   const note = await readFile(join(evidenceDirectory, 'manual-notes.md'), 'utf8');
   const archive = await JSZip.loadAsync(await readFile(join(evidenceDirectory, 'manual-extraction.zip')));
@@ -343,7 +351,7 @@ try {
   assert.equal(exampleRecipe.example.results[0].text, '1234');
   assert.equal(exampleRecipe.example.proposals.length, 1);
   assert.deepEqual(exampleRecipe.checks, plainRecipe.checks, 'an example must not change the recipe or its revision');
-  console.log('Static Pages E2E passed: English blank start, subpath assets/GitHub link, cached paper demo, local PDF/image/Office imports, manual annotation and rotated native PDF export, actual SDK Responses SSE with three parallel pages and strict labels, endpoint-only session key, no backend HTTP requests, and a full 1440×900 screenshot.');
+  console.log('Static Pages E2E passed: English blank start, subpath assets/GitHub link, cached paper demo, local PDF/image/Office imports, manual annotation and rotated native PDF export, actual SDK Responses SSE with three parallel pages and strict labels, endpoint-only session key, no backend HTTP requests, a full 1440×900 screenshot, and the asset studio from opening files to SVG/PNG/PDF output.');
 } finally {
   if (opened) await runCli('close').catch(() => {});
   await new Promise(resolveClose => server.close(resolveClose));
