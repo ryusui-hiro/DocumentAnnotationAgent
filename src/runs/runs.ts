@@ -127,7 +127,8 @@ export class RunBook<Input, Sample> {
     if (!record || (isFinished(record) && !record.missing.length)) return;
     this.release(runId);
     const close = this.runner.attach(runId, record.missing[0] ?? record.nextSeq, this.listen(runId));
-    if (close) { if (!isFinished(this.get(runId)!)) this.closers.set(runId, close); else close(); } else this.set(runId, { ...record, status: isFinished(record) ? record.status : 'disconnected', reason: 'The runner has no record of this run.' });
+    const now = this.get(runId)!;
+    if (close) { if (!isFinished(now) || now.missing.length) this.closers.set(runId, close); else close(); } else this.set(runId, { ...record, status: isFinished(record) ? record.status : 'disconnected', reason: 'The runner has no record of this run.' });
     this.emit();
   }
 
@@ -158,7 +159,7 @@ export class RunBook<Input, Sample> {
         const next = receive(record, event);
         if (next === record) return;
         this.set(runId, next);
-        if (isFinished(next) && !isFinished(record)) { this.release(runId); this.pump(); } else if (!isFinished(next)) this.watch(runId);
+        if (isFinished(next) && (!isFinished(record) || !next.missing.length)) { this.release(runId); this.pump(); } else if (!isFinished(next)) this.watch(runId);
         this.emit();
       },
       closed: (reason) => this.lose(runId, reason),
