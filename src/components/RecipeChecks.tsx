@@ -1,12 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { CircleAlert, CircleCheck, CircleX, Download, LoaderCircle, Minus, Plus, Trash2, X } from 'lucide-react';
+import { CircleAlert, CircleCheck, CircleX, Download, LoaderCircle, Minus, Plus, Trash2, Upload, X } from 'lucide-react';
 import { apiFetch } from '../api';
 import { useI18n } from '../i18n';
-import { createRecipe, type InspectionRecipe } from '../inspectionRecipe';
+import { createRecipe, nextRevision, parseRecipe, type InspectionRecipe } from '../inspectionRecipe';
 import type { HumanLabelRule } from '../documentLabelRules';
 import type { PaperOcrDemo } from '../paperOcrTypes';
 import { canApply, checkLimits, dryRun, plannedAnnotations, stepFromAnnotation, suggestRequirement, type CheckPage, type PlannedAnnotation, type RecipeChecks as Checks, type RecipeStep, type StepCheck, type StepResult, type StepStatus } from '../recipeChecks';
-import { latestRecipes, readRecipes, saveRecipe } from '../recipeLibrary';
 import { extractPositionedTextBlocks } from '../textTarget';
 import './recipe-checks.css';
 
@@ -27,11 +26,12 @@ const emptyStep = (): RecipeStep => ({ id: crypto.randomUUID(), label: '', note:
 const newChecks = (): Checks => ({ id: crypto.randomUUID(), revision: 1, requires: [], steps: [] });
 
 /** Edits check steps while showing what each one finds in the open document. The preview changes nothing until it is applied. */
-export default function RecipeChecks({ session, opened, instruction, labels, apiServerUrl, locked, onLoad, onApply, onDownload, onShow, onClose }: {
-  session: PaperOcrDemo; opened: InspectionRecipe | null; instruction: string; labels: HumanLabelRule[]; apiServerUrl: string; locked: boolean;
+export default function RecipeChecks({ session, opened, file, instruction, labels, apiServerUrl, locked, onLoad, onOpen, onApply, onSave, onShow, onClose }: {
+  session: PaperOcrDemo; opened: InspectionRecipe | null; /** The recipe as it was last written to or read from a file. */ file: InspectionRecipe | null; instruction: string; labels: HumanLabelRule[]; apiServerUrl: string; locked: boolean;
   onLoad: (recipe: InspectionRecipe) => void;
+  onOpen: (recipe: InspectionRecipe) => void;
   onApply: (documentId: string, layout: string, planned: PlannedAnnotation[]) => void;
-  onDownload: (recipe: InspectionRecipe) => void;
+  onSave: (recipe: InspectionRecipe) => void;
   onShow: (pageNumber: number) => void;
   onClose: () => void;
 }) {
@@ -40,7 +40,7 @@ export default function RecipeChecks({ session, opened, instruction, labels, api
   const [checks, setChecks] = useState<Checks>(() => opened?.checks ?? newChecks());
   const [pages, setPages] = useState<CheckPage[] | null>(null);
   const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
-  const [saved, setSaved] = useState<InspectionRecipe[]>(() => { try { return latestRecipes(readRecipes(localStorage)); } catch { return []; } });
+  const fileRef = useRef<HTMLInputElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const { document: source } = session;
 
@@ -95,15 +95,20 @@ export default function RecipeChecks({ session, opened, instruction, labels, api
   const close = () => { keep(); onClose(); };
   const save = () => {
     try {
-      const recipe = saveRecipe(localStorage, current());
-      setChecks(recipe.checks!); setSaved(latestRecipes(readRecipes(localStorage))); onLoad(recipe);
-      setMessage({ tone: 'ok', text: tr({ ja: '版{revision}を保存しました', en: 'Saved version {revision}', 'zh-CN': '已保存版本 {revision}' }, { revision: recipe.checks!.revision }) });
+      const recipe = nextRevision(current(), file);
+      onSave(recipe); setChecks(recipe.checks!);
+      setMessage({ tone: 'ok', text: tr({ ja: '版{revision}をファイルに書き出しました', en: 'Exported version {revision}', 'zh-CN': '已导出版本 {revision}' }, { revision: recipe.checks!.revision }) });
     } catch (cause) { setMessage({ tone: 'error', text: cause instanceof Error ? cause.message : String(cause) }); }
   };
-  const load = (id: string) => {
-    const recipe = saved.find((item) => item.checks!.id === id);
-    if (!recipe) { setChecks(newChecks()); return; }
-    setName(recipe.name); setChecks(recipe.checks!); setMessage(null); onLoad(recipe);
+  // Steps live only in this tab until they are exported, so replacing them asks first.
+  const unsaved = () => { if (!checks.steps.length) return false; try { const recipe = current(); return nextRevision(recipe, file) !== file; } catch { return true; } };
+  const open = async (chosen: File) => {
+    try {
+      const recipe = parseRecipe(await chosen.text());
+      if (!recipe.checks) throw new Error(tr({ ja: 'このファイルにはチェック手順がありません。', en: 'This file has no check steps.', 'zh-CN': '此文件中没有检查步骤。' }));
+      if (unsaved() && !window.confirm(tr({ ja: '書き出していない手順は失われます。「{name}」に置き換えますか？', en: 'Steps you have not exported will be lost. Replace them with “{name}”?', 'zh-CN': '尚未导出的步骤将丢失。要替换为“{name}”吗？' }, { name: recipe.name || chosen.name }))) return;
+      setName(recipe.name); setChecks(recipe.checks); setMessage(null); onOpen(recipe);
+    } catch (cause) { setMessage({ tone: 'error', text: cause instanceof Error ? cause.message : String(cause) }); }
   };
 
   const result = (item: StepResult | undefined) => {
@@ -119,7 +124,8 @@ export default function RecipeChecks({ session, opened, instruction, labels, api
     <section className="recipe-dialog" role="dialog" aria-modal="true" aria-labelledby="recipe-title" data-testid="recipe-checks">
       <header>
         <h2 id="recipe-title">{tr({ ja: 'チェック手順', en: 'Check steps', 'zh-CN': '检查步骤' })}</h2>
-        {saved.length > 0 && <select aria-label={tr({ ja: '保存した手順', en: 'Saved steps', 'zh-CN': '已保存的步骤' })} data-testid="recipe-saved" value={saved.some((item) => item.checks!.id === checks.id) ? checks.id : ''} onChange={(event) => load(event.target.value)}><option value="">{tr({ ja: '新しい手順', en: 'New steps', 'zh-CN': '新步骤' })}</option>{saved.map((item) => <option key={item.checks!.id} value={item.checks!.id}>{item.name} · v{item.checks!.revision}</option>)}</select>}
+        <button className="ocr-text-button" data-testid="recipe-import" onClick={() => fileRef.current?.click()}><Upload size={13} />{tr({ ja: '読み込む', en: 'Import', 'zh-CN': '导入' })}</button>
+        <input ref={fileRef} className="visually-hidden" tabIndex={-1} aria-hidden="true" data-testid="recipe-import-file" type="file" accept=".json,application/json" onChange={(event) => { const chosen = event.target.files?.[0]; event.target.value = ''; if (chosen) void open(chosen); }} />
         <button ref={closeRef} className="ocr-icon-button" aria-label={tr({ ja: '閉じる', en: 'Close', 'zh-CN': '关闭' })} onClick={close}><X size={16} /></button>
       </header>
       <div className="recipe-scope">
@@ -155,8 +161,7 @@ export default function RecipeChecks({ session, opened, instruction, labels, api
       </div>
       <footer>
         {message && <p role={message.tone === 'error' ? 'alert' : 'status'} className={`is-${message.tone}`}>{message.text}</p>}
-        <button className="ocr-text-button" disabled={!checks.steps.length} onClick={() => { try { onDownload(current()); } catch (cause) { setMessage({ tone: 'error', text: cause instanceof Error ? cause.message : String(cause) }); } }}><Download size={13} />{tr({ ja: 'ファイル', en: 'File', 'zh-CN': '文件' })}</button>
-        <button className="ocr-button" data-testid="recipe-save" disabled={!checks.steps.length} onClick={save}>{tr({ ja: '保存', en: 'Save', 'zh-CN': '保存' })}</button>
+        <button className="ocr-button" data-testid="recipe-save" disabled={!checks.steps.length} onClick={save}><Download size={13} />{tr({ ja: '書き出す', en: 'Export', 'zh-CN': '导出' })}</button>
         <button className="ocr-button ocr-dark" data-testid="recipe-apply" disabled={locked || !run || !canApply(run)} onClick={() => { if (!run) return; keep(); onApply(source.documentId, run.layout, planned); }}>{tr({ ja: '{count}件の注釈を付ける', en: 'Add {count} annotations', 'zh-CN': '添加 {count} 条注释' }, { count: planned.length })}{unresolved > 0 && planned.length > 0 && <small>{tr({ ja: '未解決 {count}', en: '{count} unresolved', 'zh-CN': '{count} 项未解决' }, { count: unresolved })}</small>}</button>
       </footer>
     </section>

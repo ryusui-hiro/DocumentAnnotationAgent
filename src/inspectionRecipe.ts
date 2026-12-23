@@ -36,6 +36,15 @@ export function createRecipe(input: { name?: string; instruction: string; labels
   };
 }
 
+const content = (recipe: InspectionRecipe) => JSON.stringify([recipe.name, recipe.instruction, recipe.labels, recipe.checks?.requires, recipe.checks?.steps]);
+
+/** The recipe to write to a file. Changed steps get the next revision after the file they came from, so two files never share a revision with different content. */
+export function nextRevision(recipe: InspectionRecipe, file: InspectionRecipe | null): InspectionRecipe {
+  if (!recipe.checks || !file?.checks || file.checks.id !== recipe.checks.id) return recipe;
+  if (content(recipe) === content(file)) return file;
+  return { ...recipe, checks: { ...recipe.checks, revision: file.checks.revision + 1 } };
+}
+
 export function recipeFileName(recipe: InspectionRecipe): string {
   const base = recipe.name.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'recipe';
   return `${base}.recipe.json`;

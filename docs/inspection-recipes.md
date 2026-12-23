@@ -18,7 +18,7 @@ Unresolved steps add no annotation. If a required text is missing, nothing can b
 
 Applying again replaces the step's own annotation. Annotations a person edited or confirmed are left as they are, and an AI run keeps annotations written by steps.
 
-**Save** keeps the recipe in this browser, apart from documents and run history. Changing a saved recipe creates the next version; earlier versions stay in storage. **File** exports it.
+**Export** writes the recipe to a file and **Import** reads one. Nothing is kept in the browser: steps stay in the open tab, across documents, until you reload it. Exporting a changed recipe raises its version by one, counted from the file it came from. Keep earlier files if you need earlier versions.
 
 ## Limits
 

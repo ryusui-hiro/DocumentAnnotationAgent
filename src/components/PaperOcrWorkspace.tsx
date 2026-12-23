@@ -5,7 +5,7 @@ import { apiFetch } from '../api';
 import { readResponseJson } from '../responseJson';
 import { runDocumentPagePool, type PagePoolProgress } from '../documentPagePool';
 import { humanLabelRuleLimits, prepareHumanLabelRules, type HumanLabelRule } from '../documentLabelRules';
-import { createRecipe, parseRecipe, recipeFileName, type InspectionRecipe } from '../inspectionRecipe';
+import { createRecipe, nextRevision, parseRecipe, recipeFileName, type InspectionRecipe } from '../inspectionRecipe';
 import { applyPlanned, layoutKey, type PlannedAnnotation } from '../recipeChecks';
 import { modelCatalog } from '../settings';
 import { assetUrl, usesBrowserRuntime } from '../runtime';
@@ -85,6 +85,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
   const [labelRuleDrafts, setLabelRuleDrafts] = useState<Array<HumanLabelRule & { id: string }>>([]);
   const [recipeMessage, setRecipeMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
   const [checkRecipe, setCheckRecipe] = useState<InspectionRecipe | null>(null);
+  const [recipeFile, setRecipeFile] = useState<InspectionRecipe | null>(null);
   const [checksOpen, setChecksOpen] = useState(false);
   const recipeFileRef = useRef<HTMLInputElement>(null);
   const [activities, setActivities] = useState<IntentActivity[]>([]);
@@ -161,6 +162,15 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
     updateSession(documentId, (previous) => ({ ...previous, pages: applyPlanned(previous.pages, planned, (number) => freshPage(previous, number)).pages.map((page) => page.status === 'unprocessed' ? { ...page, status: 'manual' as const } : page) }));
     setChecksOpen(false); setFilter('all'); setShowBoxes(true);
     setNotice(outcome.kept ? tr({ ja: '{added}件の注釈を付けました。人が直した{kept}件はそのままです。', en: 'Added {added} annotations. {kept} edited by a person were left as they are.', 'zh-CN': '已添加 {added} 条注释，保留了人工修改的 {kept} 条。' }, { added: outcome.added, kept: outcome.kept }) : tr({ ja: '{added}件の注釈を付けました。', en: 'Added {added} annotations.', 'zh-CN': '已添加 {added} 条注释。' }, { added: outcome.added }));
+  };
+  const saveRecipeFile = (recipe: InspectionRecipe) => {
+    if (recipe.checks) { setCheckRecipe(recipe); setRecipeFile(recipe); }
+    download(new Blob([`${JSON.stringify(recipe, null, 2)}\n`], { type: 'application/json' }), recipeFileName(recipe));
+  };
+  const loadRecipe = (recipe: InspectionRecipe) => {
+    if (recipe.checks) { setCheckRecipe(recipe); setRecipeFile(recipe); }
+    if (recipe.instruction || !recipe.checks) setInstruction(recipe.instruction);
+    setLabelRuleDrafts(recipe.labels.map((label) => ({ ...label, id: crypto.randomUUID() })));
   };
   const loadDemo = async () => {
     if (locked) return;
@@ -676,8 +686,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
             <button className="ocr-add-label" disabled={locked || labelRuleDrafts.length >= humanLabelRuleLimits.count} onClick={() => setLabelRuleDrafts((items) => [...items, { id: crypto.randomUUID(), name: '', description: '' }])}>+ {tr({ ja: 'ラベルを追加', en: 'Add label', 'zh-CN': '添加标签' })}</button>
             <div className="ocr-recipe-row">
               <button className="ocr-text-button" data-testid="save-recipe" disabled={!instruction.trim() || Boolean(preparedLabelRules.issue)} onClick={() => {
-                const recipe = createRecipe({ name: session.document.fileName.replace(/\.[^.]+$/, ''), instruction, labels: preparedLabelRules.rules, checks: checkRecipe?.checks });
-                download(new Blob([`${JSON.stringify(recipe, null, 2)}\n`], { type: 'application/json' }), recipeFileName(recipe));
+                saveRecipeFile(nextRevision(createRecipe({ name: checkRecipe?.name ?? session.document.fileName.replace(/\.[^.]+$/, ''), instruction, labels: preparedLabelRules.rules, checks: checkRecipe?.checks }), recipeFile));
                 setRecipeMessage({ tone: 'ok', text: tr({ ja: '指示とラベルをレシピとして保存しました', en: 'Saved the instruction and labels as a recipe.', 'zh-CN': '已将指令和标签保存为配方' }) });
               }}><Download size={12} />{tr({ ja: 'レシピとして保存', en: 'Save as recipe', 'zh-CN': '保存为配方' })}</button>
               <button className="ocr-text-button" data-testid="open-recipe" disabled={locked} onClick={() => recipeFileRef.current?.click()}><Upload size={12} />{tr({ ja: 'レシピを読み込む', en: 'Open recipe', 'zh-CN': '打开配方' })}</button>
@@ -686,9 +695,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
                 if (!file) return;
                 void file.text().then((text) => {
                   const recipe = parseRecipe(text);
-                  if (recipe.checks) { setCheckRecipe(recipe); setChecksOpen(true); }
-                  if (recipe.instruction || !recipe.checks) setInstruction(recipe.instruction);
-                  setLabelRuleDrafts(recipe.labels.map((label) => ({ ...label, id: crypto.randomUUID() })));
+                  loadRecipe(recipe); if (recipe.checks) setChecksOpen(true);
                   setRecipeMessage({ tone: 'ok', text: tr({ ja: '「{name}」の指示とラベルを読み込みました', en: 'Loaded the instruction and labels from “{name}”.', 'zh-CN': '已载入“{name}”的指令和标签' }, { name: recipe.name || file.name }) });
                 }).catch((error: unknown) => setRecipeMessage({ tone: 'error', text: error instanceof Error ? error.message : String(error) }));
               }} />
@@ -743,8 +750,8 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
         {(activities.length > 0 || conversionWarnings.length > 0 || (pageResult?.warnings.length ?? 0) > 0 || pageResult?.generatedAt) && <div className="ocr-quality-note">{conversionWarnings.length > 0 && <details className="ocr-preview-warnings"><summary>{tr({ ja: 'プレビューの警告（{count}件）', en: 'Preview warnings ({count})', 'zh-CN': '预览警告（{count} 条）' }, { count: conversionWarnings.length })}</summary>{conversionWarnings.map((warning, index) => <p key={index}>{warning}</p>)}</details>}{pageResult?.warnings.map((warning, index) => <p key={index}>{warning}</p>)}{activities.length > 0 && <details><summary>{tr({ ja: '実行ログ', en: 'Run activity', 'zh-CN': '运行记录' })}</summary>{activities.map((item, index) => <p key={index}>P.{item.pageNumber} · {item.phase}: {item.message}</p>)}</details>}{pageResult?.generatedAt && <small>{new Date(pageResult.generatedAt).toLocaleString(language)}{pageResult.usage ? ` · ${pageResult.usage.totalTokens.toLocaleString(language)} tokens` : ''}</small>}</div>}
       </aside>}
     </div>
-    {checksOpen && session && <Suspense fallback={null}><RecipeChecks key={session.document.documentId} session={session} opened={checkRecipe} instruction={instructionDraft ?? ''} labels={preparedLabelRules.issue ? [] : preparedLabelRules.rules} apiServerUrl={settings.apiServerUrl} locked={locked}
-      onLoad={setCheckRecipe} onApply={applyRecipe} onDownload={(recipe) => download(new Blob([`${JSON.stringify(recipe, null, 2)}\n`], { type: 'application/json' }), recipeFileName(recipe))}
+    {checksOpen && session && <Suspense fallback={null}><RecipeChecks key={session.document.documentId} session={session} opened={checkRecipe} file={recipeFile} instruction={instructionDraft ?? ''} labels={preparedLabelRules.issue ? [] : preparedLabelRules.rules} apiServerUrl={settings.apiServerUrl} locked={locked}
+      onLoad={setCheckRecipe} onOpen={loadRecipe} onApply={applyRecipe} onSave={saveRecipeFile}
       onShow={(number) => { movePage(number); }} onClose={() => setChecksOpen(false)} /></Suspense>}
     {!error && !notice && lastUndo && <div className="ocr-notice" role="status"><span>{lastUndo.kind === 'delete' ? tr({ ja: '「{label}」を削除しました。', en: 'Deleted “{label}”.', 'zh-CN': '已删除“{label}”。' }, { label: blockLabel(lastUndo.block) }) : tr({ ja: 'P.{page}の{count}件を確定しました。', en: 'Confirmed {count} on page {page}.', 'zh-CN': '已确认第 {page} 页的 {count} 条。' }, { page: lastUndo.pageNumber, count: lastUndo.before.length })}</span><button className="ocr-notice-action" disabled={locked} onClick={undoLast}><Undo2 size={14} />{tr({ ja: '元に戻す', en: 'Undo', 'zh-CN': '撤销' })}</button><button aria-label={tr({ ja: '閉じる', en: 'Close', 'zh-CN': '关闭' })} onClick={() => setLastUndo(null)}><X size={15} /></button></div>}
     {(error || notice) && <div className={`ocr-notice${error ? ' is-error' : ''}`} role={error ? 'alert' : 'status'}><span>{error || notice}</span><button aria-label={tr({ ja: '閉じる', en: 'Close', 'zh-CN': '关闭' })} onClick={() => { setError(''); setNotice(''); }}><X size={15} /></button></div>}

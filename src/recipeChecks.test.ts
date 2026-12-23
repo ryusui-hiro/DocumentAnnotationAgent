@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { reconcileIntentPage } from './documentWorkspaceState';
-import { createRecipe, parseRecipe } from './inspectionRecipe';
+import { createRecipe, nextRevision, parseRecipe } from './inspectionRecipe';
 import type { PaperBlock, PaperPageResult } from './paperOcrTypes';
 import { applyPlanned, canApply, convertUnit, dryRun, parseDate, parseQuantity, plannedAnnotations, stepFromAnnotation, type CheckPage, type RecipeChecks, type RecipeStep } from './recipeChecks';
-import { latestRecipes, readRecipes, saveRecipe } from './recipeLibrary';
 import { extractPositionedTextBlocks } from './textTarget';
 
 type Line = [x: number, y: number, text: string];
@@ -103,15 +102,14 @@ test('a recipe file keeps its steps, and broken steps are refused', () => {
   assert.throws(() => parseRecipe(broken({ steps: [checks.steps[0], checks.steps[0]] })), /same id/);
 });
 
-test('the library keeps every saved version and adds one only when the recipe changed', () => {
-  let data: string | null = null;
-  const store = { getItem: () => data, setItem: (_key: string, value: string) => { data = value; } };
-  const first = saveRecipe(store, createRecipe({ name: 'Check', instruction: '', labels: [], checks }));
-  assert.equal(saveRecipe(store, { ...first, createdAt: 'later' }).checks!.revision, 1);
-  const second = saveRecipe(store, { ...first, checks: { ...checks, requires: ['点検報告書'] } });
-  assert.equal(second.checks!.revision, 2);
-  assert.deepEqual(readRecipes(store).map((item) => item.checks!.requires.length), [2, 1]);
-  assert.deepEqual(latestRecipes(readRecipes(store)).map((item) => item.checks!.revision), [2]);
-  data = 'broken';
-  assert.throws(() => saveRecipe(store, first), /nothing was overwritten/);
+test('an exported file gets the next revision only when the recipe changed', () => {
+  const recipe = createRecipe({ name: 'Check', instruction: '', labels: [], checks });
+  assert.equal(nextRevision(recipe, null).checks!.revision, 1);
+  const file = parseRecipe(JSON.stringify(recipe));
+  assert.equal(nextRevision({ ...recipe, createdAt: 'later' }, file), file);
+  const changed = { ...recipe, checks: { ...checks, requires: ['点検報告書'] } };
+  assert.equal(nextRevision(changed, file).checks!.revision, 2);
+  assert.equal(nextRevision(changed, { ...file, checks: { ...file.checks!, revision: 4 } }).checks!.revision, 5);
+  // Another recipe's file says nothing about this one.
+  assert.equal(nextRevision(changed, { ...file, checks: { ...file.checks!, id: 'other', revision: 4 } }).checks!.revision, 1);
 });
