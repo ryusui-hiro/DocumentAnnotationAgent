@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 360">
+  <rect id="floor" width="600" height="360" fill="#fbfbf9"/>
+  <g id="outer-wall" fill="#4c4c47"><rect id="wall-north" x="0" y="0" width="600" height="8"/><rect id="wall-south" x="0" y="352" width="600" height="8"/><rect id="wall-west" x="0" y="0" width="8" height="360"/><rect id="wall-east" x="592" y="0" width="8" height="360"/></g>
+  <rect id="shelf-a" x="190" y="8" width="24" height="200" fill="#8b8b84"/>
+  <rect id="shelf-b" x="370" y="150" width="24" height="202" fill="#8b8b84"/>
+  <rect id="workbench" x="490" y="60" width="70" height="40" fill="#d9e6e2" stroke="#7fb3a8"/>
+  <g fill="none" stroke="#b9b8b1"><path id="dim-line" d="M8 340 H592"/></g>
+  <g id="marks" fill="#b4532a"><circle cx="20" cy="332" r="3"/><circle cx="580" cy="332" r="3"/><circle cx="20" cy="28" r="3"/></g>
+  <g font-size="12" fill="#56564f"><text x="222" y="24">Shelf A</text><text x="402" y="346">Shelf B</text><text x="494" y="54">Workbench</text><text x="28" y="328">P1</text><text x="560" y="328">P2</text><text x="28" y="34">P3</text></g>
+</svg>
