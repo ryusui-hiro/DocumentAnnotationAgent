@@ -5,11 +5,15 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import test from 'node:test';
+import test, { after } from 'node:test';
 import { BlenderSimulation, findBlender, simulationLimits } from './blenderSimulation';
 import { buildScene, exampleEvaluation, generateVariants, specOf } from '../src/evaluation/evaluation';
 import { comparePlacements, simulateTabletop, type TabletopInput, type TabletopSample } from '../src/runs/tabletop';
 
+// A temporary folder of its own: another run of these tests on this computer must not count as something left behind.
+const temporary = await mkdtemp(join(tmpdir(), 'astra-test-'));
+process.env.TMPDIR = process.env.TEMP = process.env.TMP = temporary;
+after(() => rm(temporary, { recursive: true, force: true }));
 const blender = await findBlender();
 const skip = blender ? false : 'Blender is not installed here, so the physics is not checked.';
 const object = (id: string, x: number, y = 0) => ({ id, shape: 'box' as const, width: 40, depth: 40, height: 30, mass: 0.1, friction: 0.5, x, y, yaw: 0 });
