@@ -234,6 +234,10 @@
 .ocr-search-body { display: flex; min-width: 0; flex: 1 1 auto; flex-direction: column; gap: 3px; }
 .ocr-search-body b { display: flex; align-items: center; gap: 6px; color: var(--ocr-ink); font-size: 13px; font-weight: 600; }
 .ocr-search-body b .ocr-result-number { min-width: 18px; height: 18px; font-size: 10px; }
+.ocr-search-results h4 { display: flex; gap: 8px; margin: 8px 8px 2px; color: var(--ocr-muted); font-size: 12px; font-weight: 600; }
+.ocr-search-body b i { overflow: hidden; color: var(--ocr-muted); font-size: 12px; font-style: normal; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
+.ocr-region-crop { flex: 0 0 auto; border: 1px solid var(--ocr-line); border-radius: 4px; background: #fff no-repeat; }
+.ocr-region-none { margin: 10px 8px; color: var(--ocr-muted); font-size: 12px; }
 .ocr-source-elements { display: flex; gap: 8px; margin: 0; color: var(--ocr-text); font-size: 12px; overflow-wrap: anywhere; }
 .ocr-source-elements span { flex: 0 0 auto; color: var(--ocr-muted); }
 .ocr-search-body small { overflow: hidden; color: var(--ocr-muted); font-size: 12px; line-height: 1.5; text-overflow: ellipsis; white-space: nowrap; }

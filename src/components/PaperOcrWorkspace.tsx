@@ -32,6 +32,7 @@ import PageSurface, { type SurfaceTool } from './PageSurface';
 import './paper-ocr.css';
 
 const RecipeChecks = lazy(() => import('./RecipeChecks'));
+const RegionResults = lazy(() => import('./RegionResults'));
 const SourceElements = lazy(() => import('./SourceElements'));
 
 const kinds: PaperBlockType[] = ['region', 'title', 'heading', 'text', 'figure', 'table', 'equation', 'caption'];
@@ -103,6 +104,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
   const [searchQuery, setSearchQuery] = useState('');
   /** Text elements of the open document, by page. Filled while the previews load. */
   const [elements, setElements] = useState<ReadonlyMap<number, PageElements>>(new Map());
+  const [spot, setSpot] = useState<{ pageNumber: number; bbox: NormalizedTextBox } | null>(null);
   const [shapesOpen, setShapesOpen] = useState(false);
   const annotationFileRef = useRef<HTMLInputElement>(null);
   const [lastUndo, setLastUndo] = useState<UndoAction | null>(null);
@@ -227,7 +229,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
     return found;
   };
   useEffect(() => {
-    setPreviewUrls({}); setPreviewErrors({}); setElements(new Map());
+    setPreviewUrls({}); setPreviewErrors({}); setElements(new Map()); setSpot(null);
     if (!session) return;
     const abort = new AbortController();
     const urls: string[] = [];
@@ -250,9 +252,9 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
     return () => { abort.abort(); urls.forEach(revokeSvgPreviewUrl); };
   }, [session?.document.documentId, settings.apiServerUrl]);
 
-  const movePage = (value: number) => { if (!session) return; setPageNumber(Math.max(1, Math.min(session.document.pageCount, value))); setSelectedId(null); setZoom(1); };
+  const movePage = (value: number) => { if (!session) return; setPageNumber(Math.max(1, Math.min(session.document.pageCount, value))); setSelectedId(null); setSpot(null); setZoom(1); };
   const selectBlock = (block: PaperBlock) => {
-    setSelectedId(block.id);
+    setSelectedId(block.id); setSpot(null);
     requestAnimationFrame(() => resultListRef.current?.querySelector(`[data-block-id="${CSS.escape(block.id)}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
   };
   const updateBlock = (id: string, patch: Partial<PaperBlock>) => {
@@ -511,6 +513,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
     if (match.pageNumber !== pageNumber) movePage(match.pageNumber);
     setSearchQuery(''); setFilter('all'); setShowBoxes(true); setActiveTool('select'); focusBlock(match.block.id);
   };
+  const openRegion = (match: { pageNumber: number; bbox: NormalizedTextBox }) => { if (navigationLocked) return; movePage(match.pageNumber); setActiveTool('select'); setSpot({ pageNumber: match.pageNumber, bbox: match.bbox }); };
   const hasAiResults = allBlocks.some((block) => block.source === 'ai');
   const aiRunning = busy && operation === 'ai';
   const composerOpen = composerPinned || (!hasAiResults && !aiRunning);
@@ -527,7 +530,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
     setFilter('all'); setShowBoxes(true); focusBlock(next.id);
   };
   const confirmBlock = (block: PaperBlock) => updateBlock(block.id, { uncertain: false, provisional: false, uncertaintyReason: '' });
-  const chooseTool = (tool: ManualTool) => { setActiveTool(tool); setShapesOpen(false); };
+  const chooseTool = (tool: ManualTool) => { setActiveTool(tool); setShapesOpen(false); setSpot(null); };
   const stepAnnotation = (direction: 1 | -1) => {
     if (!visibleBlocks.length) return;
     const current = visibleBlocks.findIndex((block) => block.id === selectedId);
@@ -550,7 +553,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
       updateBlock(selected.id, { bbox: moveBox(selected.bbox, nudge[0] * .005, nudge[1] * .005) }); event.preventDefault(); return;
     }
     if (key === 'Escape') {
-      if (activeTool !== 'select') chooseTool('select');  else if (selectedId) setSelectedId(null); else return;
+      if (activeTool !== 'select') chooseTool('select'); else if (spot) setSpot(null); else if (selectedId) setSelectedId(null); else return;
     } else if ((key === 'v' || key === 'r' || key === 'n' || key === 'e' && pageElements.length) && activePage && !locked) chooseTool(key === 'v' ? 'select' : key === 'r' ? 'rectangle' : key === 'n' ? 'note' : 'element');
     else if ((key === 'ArrowLeft' || key === 'PageUp') && !navigationLocked) movePage(pageNumber - 1);
     else if ((key === 'ArrowRight' || key === 'PageDown') && !navigationLocked) movePage(pageNumber + 1);
@@ -577,6 +580,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
   const activeShape = shapeKinds.find((kind) => kind === activeTool);
   const pageElements = elements.get(pageNumber) ?? noElements;
   const capabilities = session ? documentCapabilities(session.document) : null;
+  const readText = session?.document.pages.every((page) => elements.has(page.pageNumber)) ? [...elements.values()].some((page) => page.length > 0) : null;
   const runStatus = operation === 'ai' && runProgress ? (() => {
     const finished = runProgress.completedPages.length + runProgress.failedPages.length + runProgress.cancelledPages.length;
     const percent = runProgress.total ? Math.round((finished / runProgress.total) * 100) : 0;
@@ -645,7 +649,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
           <p className="ocr-file-meta">{session.document.fileType.toUpperCase()} · {pageCountLabel(session.document.pageCount)}{session.paper.sourceUrl && <> · <a className="ocr-source" href={session.paper.sourceUrl} target="_blank" rel="noreferrer">{tr({ ja: '原文', en: 'Source', 'zh-CN': '原文' })}<ExternalLink size={11} /></a></>}</p>
           {capabilities && <details className="ocr-capabilities"><summary>{tr({ ja: 'この表示について', en: 'About this view', 'zh-CN': '关于此显示' })}</summary><dl data-testid="document-capabilities">
             <dt>{tr({ ja: '配置', en: 'Layout', 'zh-CN': '版式' })}</dt><dd>{{ original: tr({ ja: '元のまま', en: 'Original', 'zh-CN': '原样' }), reflowed: tr({ ja: '組み直し', en: 'Reflowed', 'zh-CN': '重新排版' }), picture: tr({ ja: '画像', en: 'Picture', 'zh-CN': '图片' }) }[capabilities.layout]}</dd>
-            <dt>{tr({ ja: '元の要素', en: 'Source', 'zh-CN': '源元素' })}</dt><dd>{capabilities.elements === 'none' || activePage && elements.has(pageNumber) && !pageElements.length ? tr({ ja: '位置のみ', en: 'Position only', 'zh-CN': '仅位置' }) : capabilities.elements === 'ids' ? tr({ ja: '文字とID', en: 'Text and IDs', 'zh-CN': '文字和 ID' }) : tr({ ja: '文字', en: 'Text', 'zh-CN': '文字' })}</dd>
+            <dt>{tr({ ja: '元の要素', en: 'Source', 'zh-CN': '源元素' })}</dt><dd>{readText === false || capabilities.elements === 'none' ? tr({ ja: '位置のみ', en: 'Position only', 'zh-CN': '仅位置' }) : capabilities.elements === 'ids' ? tr({ ja: '文字とID', en: 'Text and IDs', 'zh-CN': '文字和 ID' }) : tr({ ja: '文字', en: 'Text', 'zh-CN': '文字' })}</dd>
             <dt>{tr({ ja: '動き', en: 'Motion', 'zh-CN': '动态' })}</dt><dd>{tr({ ja: '静止', en: 'Still', 'zh-CN': '静止' })}</dd>
           </dl></details>}
         </div>
@@ -704,7 +708,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
             <a className="ocr-welcome-source" href={REPOSITORY_URL} target="_blank" rel="noreferrer"><GitFork size={13} /><span>github.com/ryusui-hiro/DocumentAnnotationAgent</span><ExternalLink size={11} /></a>
           </div> : activePage && previewUrls[pageNumber] ? <PageSurface key={`${session.document.documentId}:${pageNumber}`} image={previewUrls[pageNumber]!} alt={`${session.document.fileName} — ${tr({ ja: 'ページ', en: 'Page', 'zh-CN': '页面' })} ${sourcePage}`} width={activePage.width} height={activePage.height}
             blocks={visibleBlocks} showBoxes={showBoxes} selectedId={selectedId} hoveredId={hoveredId} tool={activeTool} editable={!locked} zoom={zoom} fit={fitMode} language={language}
-            onSelect={selectBlock} onHover={setHoveredId} onDrawStart={() => { setSelectedId(null); setShowBoxes(true); }} onCreate={createBlock} onMove={(id, bbox) => updateBlock(id, { bbox })} elements={pageElements} onPick={(element) => createBlock(element.boundingBox, undefined, element.text)} /> : <div className="ocr-loading">{previewErrors[pageNumber] ? <><FileText size={25} /><span>{previewErrors[pageNumber]}</span></> : <><LoaderCircle className="spin" size={25} /><span>{tr({ ja: 'ページを準備しています', en: 'Preparing page', 'zh-CN': '正在准备页面' })}</span></>}</div>}
+            onSelect={selectBlock} onHover={setHoveredId} onDrawStart={() => { setSelectedId(null); setShowBoxes(true); }} onCreate={createBlock} onMove={(id, bbox) => updateBlock(id, { bbox })} elements={pageElements} onPick={(element) => createBlock(element.boundingBox, undefined, element.text)} spot={spot?.pageNumber === pageNumber ? spot.bbox : null} /> : <div className="ocr-loading">{previewErrors[pageNumber] ? <><FileText size={25} /><span>{previewErrors[pageNumber]}</span></> : <><LoaderCircle className="spin" size={25} /><span>{tr({ ja: 'ページを準備しています', en: 'Preparing page', 'zh-CN': '正在准备页面' })}</span></>}</div>}
         </div>
       </main>}
       {session && <aside className="ocr-inspector" aria-label={tr({ ja: '指示と注釈', en: 'Instruction and annotations', 'zh-CN': '指令与注释' })}>
@@ -754,8 +758,8 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
           {reviewCount > 0 ? <div className="ocr-review-bar"><span><CircleAlert size={15} />{tr({ ja: '要確認', en: 'To review', 'zh-CN': '待审核' })}<b>{reviewCount}</b></span><span className="ocr-review-actions">{pagePendingCount > 0 && <button className="ocr-button" disabled={locked} onClick={confirmPage} title={tr({ ja: 'このページで要確認の注釈をまとめて確定します（元に戻せます）', en: 'Confirm every annotation on this page that needs review (you can undo)', 'zh-CN': '一次确认本页所有待审核的注释（可撤销）' })}><Check size={14} />{tr({ ja: 'このページを確定 ({count})', en: 'Confirm page ({count})', 'zh-CN': '确认本页 ({count})' }, { count: pagePendingCount })}</button>}<button className={`ocr-button${composerOpen ? '' : ' ocr-dark'}`} disabled={navigationLocked} onClick={goToNextReview}>{tr({ ja: '次の要確認へ', en: 'Next to review', 'zh-CN': '下一条待审核' })}<ArrowRight size={14} /></button></span></div>
             : allBlocks.length > 0 && <div className="ocr-review-bar is-done"><span><CircleCheck size={15} />{tr({ ja: 'すべて確定', en: 'All confirmed', 'zh-CN': '全部已确认' })}<b>{confirmedCount}</b></span></div>}
           <div className="ocr-results-heading"><h3>{tr({ ja: '注釈', en: 'Annotations', 'zh-CN': '注释' })}<span>{searching ? searchMatches.length : pageResult?.blocks.length ?? 0}</span></h3><small>{searching ? tr({ ja: '文書全体', en: 'Whole document', 'zh-CN': '整个文档' }) : tr({ ja: 'このページ', en: 'This page', 'zh-CN': '本页' })}</small><button className="ocr-text-button" data-testid="open-checks" disabled={locked} onClick={() => setChecksOpen(true)}>{tr({ ja: 'チェック手順', en: 'Check steps', 'zh-CN': '检查步骤' })}</button><button className="ocr-icon-button" disabled={locked} title={tr({ ja: '注釈を読み込む', en: 'Load annotations', 'zh-CN': '载入注释' })} aria-label={tr({ ja: '注釈を読み込む', en: 'Load annotations', 'zh-CN': '载入注释' })} onClick={() => annotationFileRef.current?.click()}><FolderInput size={15} /></button><input ref={annotationFileRef} className="visually-hidden" data-testid="annotation-file-input" type="file" accept=".json,.jsonl" aria-label={tr({ ja: '注釈ファイル', en: 'Annotation file', 'zh-CN': '注释文件' })} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void openAnnotations(file); }} /></div>
-          {allBlocks.length > 0 && <div className="ocr-search"><Search size={14} aria-hidden="true" /><input ref={searchRef} type="search" value={searchQuery} placeholder={tr({ ja: 'すべてのページの注釈を検索', en: 'Search annotations on every page', 'zh-CN': '搜索所有页面的注释' })} aria-label={tr({ ja: '注釈を検索', en: 'Search annotations', 'zh-CN': '搜索注释' })} onChange={(event) => setSearchQuery(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && searchMatches[0]) { event.preventDefault(); openMatch(searchMatches[0]); } else if (event.key === 'Escape') { event.preventDefault(); setSearchQuery(''); event.currentTarget.blur(); } }} /><kbd aria-hidden="true">/</kbd></div>}
-          {searching ? <div className="ocr-search-results" role="list">{searchMatches.length ? searchMatches.map((match) => <button key={`${match.pageNumber}:${match.block.id}`} role="listitem" className="ocr-search-result" disabled={navigationLocked} style={{ '--block-color': paperBlockColors[match.block.type] } as CSSProperties} onClick={() => openMatch(match)}><span className="ocr-search-page">P.{match.pageNumber}</span><span className="ocr-search-body"><b><span className="ocr-result-number">{match.index + 1}</span>{match.block.label || tr(kindNames[match.block.type])}</b><small>{match.snippet}</small></span>{needsReview(match.block) && <span className="ocr-review-badge">{tr({ ja: '要確認', en: 'Review', 'zh-CN': '待审核' })}</span>}</button>) : <div className="ocr-no-results"><Search size={20} /><p>{tr({ ja: '一致する注釈はありません。ラベル、メモ、原文の抜粋、LaTeXを検索します。', en: 'No matching annotations. Search covers labels, notes, source excerpts and LaTeX.', 'zh-CN': '没有匹配的注释。搜索范围包括标签、备注、原文摘录和 LaTeX。' })}</p></div>}</div> : <>
+          {(allBlocks.length > 0 || readText) && <div className="ocr-search"><Search size={14} aria-hidden="true" /><input ref={searchRef} type="search" value={searchQuery} placeholder={tr({ ja: '注釈と本文を検索', en: 'Search annotations and text', 'zh-CN': '搜索注释和正文' })} aria-label={tr({ ja: '注釈と本文を検索', en: 'Search annotations and text', 'zh-CN': '搜索注释和正文' })} onChange={(event) => setSearchQuery(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && searchMatches[0]) { event.preventDefault(); openMatch(searchMatches[0]); } else if (event.key === 'Enter') event.currentTarget.closest('.ocr-review')?.querySelector<HTMLButtonElement>('.is-region')?.click(); else if (event.key === 'Escape') { event.preventDefault(); setSearchQuery(''); event.currentTarget.blur(); } }} /><kbd aria-hidden="true">/</kbd></div>}
+          {searching ? <div className="ocr-search-results" role="list">{searchMatches.length ? searchMatches.map((match) => <button key={`${match.pageNumber}:${match.block.id}`} role="listitem" className="ocr-search-result" disabled={navigationLocked} style={{ '--block-color': paperBlockColors[match.block.type] } as CSSProperties} onClick={() => openMatch(match)}><span className="ocr-search-page">P.{match.pageNumber}</span><span className="ocr-search-body"><b><span className="ocr-result-number">{match.index + 1}</span>{match.block.label || tr(kindNames[match.block.type])}</b><small>{match.snippet}</small></span>{needsReview(match.block) && <span className="ocr-review-badge">{tr({ ja: '要確認', en: 'Review', 'zh-CN': '待审核' })}</span>}</button>) : null}<Suspense fallback={null}><RegionResults query={searchQuery} elements={elements} pages={session.document.pages} images={previewUrls} disabled={navigationLocked} onOpen={openRegion} /></Suspense></div> : <>
           {(pageResult?.blocks.length ?? 0) > 0 && <div className="ocr-filters" role="group" aria-label={tr({ ja: '結果を絞り込み', en: 'Filter results', 'zh-CN': '筛选结果' })}><button className={filter === 'all' ? 'is-selected' : ''} aria-pressed={filter === 'all'} onClick={() => { setFilter('all'); setSelectedId(null); }}>{tr({ ja: 'すべて', en: 'All', 'zh-CN': '全部' })}</button>{kinds.filter((kind) => pageResult?.blocks.some((block) => block.type === kind)).map((kind) => <button key={kind} className={filter === kind ? 'is-selected' : ''} onClick={() => { setFilter(kind); setSelectedId(null); }} aria-pressed={filter === kind}><i style={{ background: paperBlockColors[kind] }} />{tr(kindNames[kind])}</button>)}</div>}
           <div className="ocr-results" ref={resultListRef}>{visibleBlocks.length ? visibleBlocks.map((block, index) => {
             const open = selectedId === block.id; const pending = needsReview(block);
