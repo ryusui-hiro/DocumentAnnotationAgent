@@ -85,6 +85,10 @@ See [docs/agent-integration.md](docs/agent-integration.md) for the tools, which 
 
 Open the app with `?view=widgets` to tie parts of an SVG to JSON values and save the result as a small embeddable widget for price boards, scoreboards or status displays. See [docs/widgets.md](docs/widgets.md).
 
+## Runs and simulated tests
+
+Open the app with `?view=scenarios` to place sensor faults on a drawing, run them on a simulated controller and compare the results. See [docs/runs.md](docs/runs.md).
+
 ## Verification and limitations
 
 The recorded three-page run returned **60 AI annotations plus one preserved manual note** in about **124 seconds**. Every AI label matched the seven supplied names. Two model findings remained uncertain. This demonstrates the workflow, not a benchmark of OCR accuracy: small lettering, mathematical glyphs and complex tables still need review.

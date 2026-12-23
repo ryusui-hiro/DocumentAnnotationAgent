@@ -1,0 +1,21 @@
+.scn-main { align-content: start; gap: 16px; }
+.scn-result { width: 100%; max-width: 900px; padding: 12px 16px; background: #fff; }
+.scn-time { display: flex; align-items: center; gap: 12px; }
+.scn-time input { flex: 1; }
+.scn-time output { min-width: 132px; font-variant-numeric: tabular-nums; }
+.scn-result table { width: 100%; margin-top: 8px; border-collapse: collapse; table-layout: fixed; }
+.scn-result :is(th, td) { padding: 5px 8px; border-top: 1px solid #eeede8; overflow-wrap: anywhere; text-align: left; font-variant-numeric: tabular-nums; }
+.scn-result tr > th:first-child { width: 110px; color: #63635d; font-weight: 400; }
+.scn-result thead i { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 50%; }
+.scn-result .is-different td { background: #fdf9ee; }
+.scn-result .is-uncertain { color: #8a5a12; }
+.scn-scale, .scn-scale label { display: grid; gap: 8px; }
+.scn-scale label { gap: 2px; }
+.scn-scale input { width: 100%; box-sizing: border-box; min-height: 32px; padding: 4px 8px; border: 1px solid #d6d5cf; border-radius: 6px; }
+.scn-problem, .scn-actions { grid-column: 1 / -1; }
+.scn-problem { color: #8a5a12; }
+.scn-actions { display: flex; gap: 6px; }
+.scn-runs li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; padding: 6px 10px; }
+.scn-runs label, .scn-runs span { display: flex; align-items: center; gap: 6px; }
+.wst-shell aside .wst-row:has(> b + span:last-child) { grid-template-columns: minmax(0, 1fr); gap: 0; }
+.scn-result .run-badge { display: inline-block; white-space: normal; }
