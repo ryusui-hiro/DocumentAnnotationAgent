@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 300">
+  <rect id="table" width="480" height="300" fill="#f7f7f4"/>
+  <rect id="tray" x="280" y="60" width="170" height="180" fill="#fff" stroke="#8f8e86" stroke-width="2"/>
+  <rect id="A-101" x="300" y="80" width="50" height="50" fill="#cfe3df" stroke="#1f6f66"/>
+  <circle id="B-202" cx="405" cy="105" r="22" fill="#dbe6f3" stroke="#4a78a8"/>
+  <rect id="C-303" x="330" y="165" width="70" height="40" fill="#f6e4c6" stroke="#a87626"/>
+  <text id="label-tray" x="280" y="50" font-size="13" fill="#56564f">Tray</text>
+</svg>

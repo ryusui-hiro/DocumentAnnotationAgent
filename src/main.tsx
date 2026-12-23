@@ -12,6 +12,7 @@ const views: Record<string, React.LazyExoticComponent<React.ComponentType>> = {
   performance: React.lazy(() => import('./performance/PerformanceView')),
   trace: React.lazy(() => import('./trace/TraceDebugger')),
   plotter: React.lazy(() => import('./plotter/PlotterStudio')),
+  storyboard: React.lazy(() => import('./storyboard/StoryWorkspace')),
 };
 const View = views[new URLSearchParams(window.location.search).get('view') ?? ''];
 

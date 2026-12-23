@@ -1,0 +1,35 @@
+.tt-main { align-content: start; gap: 16px; }
+.wst-preview.tt-main > div { max-width: 1100px; box-sizing: border-box; cursor: default; }
+.wst-preview.tt-main > .tt-panels { background: none; }
+.tt-panels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.tt-panel { display: grid; min-width: 0; align-content: start; background: #fff; }
+.tt-panel > header { display: flex; min-height: 34px; align-items: center; gap: 8px; padding: 4px 6px 4px 12px; }
+.tt-panel > header b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tt-panel > header span { color: #63635d; white-space: nowrap; }
+.wst-shell .tt-panel > header button { min-height: 28px; padding: 3px 8px; }
+.tt-panel .run-stage { cursor: pointer; }
+.tt-block { padding: 12px 16px; background: #fff; }
+.tt-block > header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 6px; }
+.tt-block > header h2 { flex: 1; }
+.tt-scroll { overflow-x: auto; }
+.tt-block table { width: 100%; border-collapse: collapse; }
+.tt-block :is(th, td) { padding: 5px 8px; border-top: 1px solid #eeede8; text-align: left; vertical-align: top; font-variant-numeric: tabular-nums; }
+.tt-block thead th { border-top: 0; color: #63635d; font-weight: 400; white-space: nowrap; }
+.tt-block tbody th { font-weight: 400; }
+.tt-block td input { width: 72px; min-height: 28px; box-sizing: border-box; padding: 2px 6px; border: 1px solid #d6d5cf; border-radius: 6px; }
+.tt-block .is-open, .tt-problem { color: #8a5a12; }
+.tt-block .run-badge { display: inline-block; }
+.tt-form { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.tt-form label { display: grid; min-width: 0; align-content: end; gap: 2px; }
+.tt-form :is(input, select) { width: 100%; min-width: 0; box-sizing: border-box; min-height: 32px; padding: 4px 8px; border: 1px solid #d6d5cf; border-radius: 6px; background: #fff; }
+.tt-wide, .tt-problem { grid-column: 1 / -1; }
+.tt-actions { display: flex; flex-wrap: wrap; gap: 6px; grid-column: 1 / -1; }
+.tt-checks { display: flex; flex-wrap: wrap; gap: 4px 12px; grid-column: 1 / -1; margin: 0; padding: 0; border: 0; }
+.tt-checks legend { padding: 0; }
+.wst-shell .tt-checks label { display: inline-flex; align-items: center; gap: 5px; }
+.wst-shell .tt-checks input { width: auto; min-height: 0; }
+.tt-runs li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; padding: 6px 10px; }
+.tt-runs :is(label, span) { display: flex; min-width: 0; align-items: center; gap: 6px; }
+.wst-shell aside > ul { flex: none; }
+.wst-shell aside .wst-row.tt-row { grid-template-columns: minmax(0, 1fr) auto; }
+@media (max-width: 760px) { .tt-panels { grid-template-columns: 1fr; } .wst-preview.tt-main { padding: 12px; } .tt-block { padding: 10px 12px; } }
