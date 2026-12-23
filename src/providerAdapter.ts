@@ -168,14 +168,17 @@ function chatUsage(usage: { prompt_tokens?: number; completion_tokens?: number; 
   return { inputTokens: usage.prompt_tokens ?? 0, outputTokens: usage.completion_tokens ?? 0, reasoningTokens: usage.completion_tokens_details?.reasoning_tokens ?? 0, cachedInputTokens: usage.prompt_tokens_details?.cached_tokens ?? 0, totalTokens: usage.total_tokens ?? 0 };
 }
 
-function chatResponseFormat(mode: StructuredOutputMode, schema: Record<string, unknown>) {
-  if (mode === 'json_schema') return { type: 'json_schema' as const, json_schema: { name: 'intent_annotation', strict: true, schema } };
+function chatResponseFormat(mode: StructuredOutputMode, schema: Record<string, unknown>, name = 'intent_annotation') {
+  if (mode === 'json_schema') return { type: 'json_schema' as const, json_schema: { name, strict: true, schema } };
   if (mode === 'json_object') return { type: 'json_object' as const };
   return undefined;
 }
 
 function chatInstructions(args: IntentAnnotationInput, mode: StructuredOutputMode, schema: Record<string, unknown>) {
-  const prompt = intentAnnotationPrompt(args.instruction, args.labelRules);
+  return withSchemaText(intentAnnotationPrompt(args.instruction, args.labelRules), mode, schema);
+}
+
+function withSchemaText(prompt: string, mode: StructuredOutputMode, schema: Record<string, unknown>) {
   if (mode === 'json_schema') return prompt;
   return `${prompt}\n\nOutput format: respond with exactly one JSON object that matches this JSON Schema, with no prose, no Markdown fences and no explanations before or after it:\n${JSON.stringify(schema)}`;
 }
@@ -249,6 +252,38 @@ export async function runIntentAnnotation(args: AdapterArgs): Promise<IntentAnno
       ? runIntentAnnotationWithOpenAI({ ...args, client: args.client as OpenAI, reasoning: profile.reasoning })
       : runIntentAnnotationWithChat({ ...args, profile }),
   });
+  return result;
+}
+
+/** One text-only request with a JSON answer. The caller validates the returned text. OpenAI and Azure always use the Responses API. */
+export async function runStructuredPrompt(args: { client: ProviderClient; baseURL?: string; model: string; provider: ApiProviderId; reasoningEffort?: string; name: string; instructions: string; message: string; schema: Record<string, unknown>; maxOutputTokens: number; signal?: AbortSignal }): Promise<{ text: string; usage: IntentAnnotationUsage }> {
+  const { client, model, name, schema, signal } = args;
+  const transport = args.provider === 'openai-compatible' ? 'auto' : 'responses';
+  const truncated = () => Object.assign(new Error('The model ran out of output tokens before finishing its answer.'), { status: 502 });
+  const { result } = await withProviderDegradation({
+    key: profileCacheKey(args.baseURL, model), transport, signal, profile: defaultProfile(args.provider, transport),
+    attempt: async (profile) => {
+      if (profile.transport === 'responses') {
+        const response = await client.responses.create({
+          model, store: false, max_output_tokens: args.maxOutputTokens, instructions: args.instructions, input: args.message,
+          ...(profile.reasoning ? { reasoning: { effort: (args.reasoningEffort || 'medium') as 'low' | 'medium' | 'high' } } : {}),
+          text: { format: { type: 'json_schema', name, strict: true, schema } },
+        }, { signal });
+        if (response.status === 'incomplete') throw truncated();
+        const usage = response.usage;
+        return { text: cleanModelJson(response.output_text ?? ''), usage: usage ? { inputTokens: usage.input_tokens, outputTokens: usage.output_tokens, reasoningTokens: usage.output_tokens_details?.reasoning_tokens ?? 0, cachedInputTokens: usage.input_tokens_details?.cached_tokens ?? 0, totalTokens: usage.total_tokens } : zeroUsage() };
+      }
+      const format = chatResponseFormat(profile.structuredOutput, schema, name);
+      const completion = await client.chat.completions.create({
+        model, ...(profile.temperature ? { temperature: 0 } : {}), ...(profile.maxTokens ? { max_tokens: args.maxOutputTokens } : {}), ...(format ? { response_format: format } : {}),
+        messages: [{ role: 'system', content: withSchemaText(args.instructions, profile.structuredOutput, schema) }, { role: 'user', content: args.message }],
+      }, { signal });
+      const choice = completion.choices?.[0];
+      if (choice?.finish_reason === 'length') throw truncated();
+      return { text: cleanModelJson(typeof choice?.message?.content === 'string' ? choice.message.content : ''), usage: chatUsage(completion.usage) };
+    },
+  });
+  signal?.throwIfAborted();
   return result;
 }
 

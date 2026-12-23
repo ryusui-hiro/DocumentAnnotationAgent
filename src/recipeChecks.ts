@@ -42,7 +42,8 @@ export type RecipeChecks = {
 export type TextBlock = { text: string; boundingBox: NormalizedTextBox; fontSize?: number };
 export type CheckPage = { pageNumber: number; layoutHash?: string; blocks: TextBlock[] };
 
-export type StepStatus = 'pass' | 'fail' | 'found' | 'skipped' | 'missing' | 'ambiguous' | 'type_mismatch' | 'unit_mismatch' | 'reference_unresolved' | 'invalid_check';
+export const stepStatuses = ['pass', 'fail', 'found', 'skipped', 'missing', 'ambiguous', 'type_mismatch', 'unit_mismatch', 'reference_unresolved', 'invalid_check'] as const;
+export type StepStatus = (typeof stepStatuses)[number];
 export type StepResult = {
   step: RecipeStep;
   status: StepStatus;
@@ -64,8 +65,8 @@ export type DryRun = {
   results: StepResult[];
 };
 
-const plain = (value: string) => value.normalize('NFKC').replace(/[−‐‑–]/gu, '-').replace(/\s+/gu, ' ').trim();
-const searchable = (value: string) => plain(value).toLocaleLowerCase();
+export const plain = (value: string) => value.normalize('NFKC').replace(/[−‐‑–]/gu, '-').replace(/\s+/gu, ' ').trim();
+export const searchable = (value: string) => plain(value).toLocaleLowerCase();
 const withoutColon = (value: string) => value.replace(/\s*:$/u, '');
 
 /** Factors to the base unit of each dimension. Units outside the table must match exactly. */
@@ -116,7 +117,7 @@ export function parseDate(text: string): string | null {
 
 const right = (box: NormalizedTextBox) => box.x + box.width;
 const bottom = (box: NormalizedTextBox) => box.y + box.height;
-const sameRow = (a: NormalizedTextBox, b: NormalizedTextBox) => Math.abs(a.y + a.height / 2 - b.y - b.height / 2) < Math.max(a.height, b.height) * 0.6;
+export const sameRow = (a: NormalizedTextBox, b: NormalizedTextBox) => Math.abs(a.y + a.height / 2 - b.y - b.height / 2) < Math.max(a.height, b.height) * 0.6;
 function union(a: NormalizedTextBox, b: NormalizedTextBox): NormalizedTextBox {
   const x = Math.min(a.x, b.x); const y = Math.min(a.y, b.y);
   return { x, y, width: Math.max(right(a), right(b)) - x, height: Math.max(bottom(a), bottom(b)) - y };
@@ -208,8 +209,13 @@ export function dryRun(checks: RecipeChecks, documentId: string, pages: CheckPag
   const pageText = pages.map((page) => page.blocks.map((block) => searchable(block.text)).join(' '));
   const missingRequirements = checks.requires.filter((text) => searchable(text) && !pageText.some((page) => page.includes(searchable(text))));
   const values = new Map<string, Value>();
+  const labels = checks.steps.map((step) => withoutColon(searchable(step.anchor)));
   const located = checks.steps.map((step): StepResult => {
-    const { found, anchors } = locate(step, pages);
+    const { found: nearest, anchors } = locate(step, pages);
+    // A label is never a value: on a form that prints values elsewhere, the neighbour can be the next item's label.
+    const near = searchable(nearest?.text ?? '');
+    const isLabel = step.relation !== 'same' && (near.endsWith(':') || labels.some((label) => label && (near === label || (near.startsWith(label) && /^\s*:/u.test(near.slice(label.length))))));
+    const found = isLabel ? null : nearest;
     if (anchors.length && !found && anchorsAreRepeated(step, pages)) return { step, status: 'ambiguous', candidatePages: anchors };
     if (!found) return { step, status: step.required ? 'missing' : 'skipped' };
     const place = { text: found.text, pageNumber: found.pageNumber, bbox: found.bbox };
@@ -280,6 +286,11 @@ export function applyPlanned<T extends PageBlocks>(pages: T[], planned: PlannedA
   return { pages: [...next.values()].sort((a, b) => a.pageNumber - b.pageNumber), added: writes.length, kept: planned.length - writes.length };
 }
 
+/** Applies a preview, or returns null when the pages were laid out again after it: its boxes only fit the layout it was made from. */
+export function applyPreview<T extends PageBlocks>(target: { document: { pages: Array<{ pageNumber: number; layoutHash?: string }> }; pages: T[] }, layout: string, planned: PlannedAnnotation[], fresh: (pageNumber: number) => T) {
+  return layoutKey(target.document.pages) === layout ? applyPlanned(target.pages, planned, fresh) : null;
+}
+
 /** Proposes a step from one annotation. The value itself is never stored; it changes with each document. */
 export function stepFromAnnotation(annotation: PaperBlock, pageNumber: number, pages: CheckPage[], id: string): RecipeStep | null {
   const page = pages.find((item) => item.pageNumber === pageNumber);
@@ -332,7 +343,7 @@ function field(record: Record<string, unknown>, name: string, limit: number): st
   return value;
 }
 
-/** Validates checks read from a file or from browser storage. */
+/** Validates checks read from a file. */
 export function parseChecks(value: unknown): RecipeChecks {
   if (!isRecord(value)) throw new Error('The recipe has no check steps.');
   const id = field(value, 'id', 100);

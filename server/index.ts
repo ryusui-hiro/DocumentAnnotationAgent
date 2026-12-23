@@ -14,10 +14,12 @@ import { PageAnnotationConcurrency } from './pageAnnotationConcurrency';
 import { runPaperOcrWithCodex, runPaperOcrWithOpenAI } from './paperOcr';
 import { createAnnotationTaskPlan } from './taskPlanner';
 import { parseTaskPlan } from '../src/taskPlan';
-import { annotateWithCodexAppServer, draftCorrectionRuleWithCodexAppServer, listCodexModels, planTaskWithCodexAppServer, proposeWorkbookChangesWithCodexAppServer, readCodexAppServerAuthStatus, validateAnnotationsWithCodexAppServer } from './codexAppServer';
+import { annotateWithCodexAppServer, draftCorrectionRuleWithCodexAppServer, listCodexModels, planTaskWithCodexAppServer, proposeWorkbookChangesWithCodexAppServer, readCodexAppServerAuthStatus, runStructuredPromptWithCodexAppServer, validateAnnotationsWithCodexAppServer } from './codexAppServer';
 import { getPendingAgentDocumentIds, getPendingAgentRunInfo, hasLivePendingAgentRun, pendingAgentRunMatchesProviderIdentity, prunePersistedPendingAgentRuns, restorePendingAgentRun, resumeDocumentAgentRun, runDocumentAgent, type ExistingAnnotation } from './documentAgent';
 import { runAnnotationValidator, sanitizeValidatorFindings, type ValidatorAnnotation } from './annotationValidator';
 import { createCorrectionRuleDraft, parseCorrectionRuleDraft, type CorrectionRuleInput } from './correctionRulePlanner';
+import { cleanModelJson, runStructuredPrompt, type ApiProviderId } from '../src/providerAdapter';
+import { parseStepProposalInput, parseStepProposals, proposalLimits, stepProposalInstructions, stepProposalJsonSchema, stepProposalMessage } from '../src/stepProposals';
 import { SpreadsheetDocumentAdapter } from './spreadsheetAdapter';
 import { PagedDocumentAdapter, type DocumentAdapter } from './documentAdapter';
 import { documentExportStore } from './documentExportStore';
@@ -1295,6 +1297,37 @@ app.post('/api/ai/correction-rule', async (request, response, next) => {
     }
     next(error);
   }
+});
+
+app.post('/api/ai/step-proposals', aiRequestRateLimit, async (request, response, next) => {
+  const body = (request.body ?? {}) as Record<string, unknown>;
+  const abort = new AbortController();
+  const onClose = () => { if (!response.writableEnded) abort.abort(); };
+  response.on('close', onClose);
+  try {
+    const { settings, model, effort } = readAIRequest(body);
+    const input = parseStepProposalInput(body.input);
+    const message = stepProposalMessage(input);
+    const codex = settings.provider === 'codex-app-server';
+    const config = codex ? null : configuredModel(model, settings);
+    if (!codex && !config) { response.status(503).json({ error: 'APIキー、エンドポイント、またはAzure deploymentを設定してください。', aiConfigured: false }); return; }
+    const { text, usage } = config
+      ? await runStructuredPrompt({
+        client: config.client, baseURL: config.client.baseURL, model: config.deployment, provider: config.provider as ApiProviderId, reasoningEffort: effort, name: 'check_step_proposals',
+        instructions: stepProposalInstructions, message, schema: stepProposalJsonSchema, maxOutputTokens: proposalLimits.maxOutputTokens, signal: abort.signal,
+      })
+      : await runStructuredPromptWithCodexAppServer({ prompt: `${stepProposalInstructions}\n\n${message}`, schema: stepProposalJsonSchema, model, reasoningEffort: effort, signal: abort.signal })
+        .then((result) => ({ text: cleanModelJson(result.outputText), usage: result.usage }));
+    response.set('Cache-Control', 'no-store').json({ steps: parseStepProposals(text, input), provider: config?.provider ?? 'codex-app-server', model, usage });
+  } catch (error) {
+    if (abort.signal.aborted) return;
+    const status = error && typeof error === 'object' && 'status' in error ? Number(error.status) : 0;
+    const codex = (body.settings as Record<string, unknown> | undefined)?.provider === 'codex-app-server';
+    // Only our own validation errors are quoted; provider errors go through the shared handler.
+    if ((status === 400 || status === 502) && !(error instanceof OpenAI.APIError)) response.status(status).json({ error: error instanceof Error ? error.message : 'Invalid request.' });
+    else if (codex) response.status(502).json({ error: safeCodexAppServerError(error) });
+    else next(error);
+  } finally { response.off('close', onClose); }
 });
 
 app.post('/api/ai/validate', async (request, response, next) => {
