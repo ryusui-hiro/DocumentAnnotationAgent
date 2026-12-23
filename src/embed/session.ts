@@ -65,7 +65,7 @@ export function parseAnnotation(value: unknown): SessionAnnotation {
     extractedText: optionalText(value.extractedText, sessionLimits.text, 'extractedText') ?? '', latex: optionalText(value.latex, sessionLimits.note, 'latex') ?? null,
     uncertain: value.uncertain === true, uncertaintyReason: optionalText(value.uncertaintyReason, sessionLimits.note, 'uncertaintyReason') ?? '',
     provisional: value.provisional === true, editedByHuman: value.editedByHuman === true,
-    ...(value.source === 'manual' || value.source === 'ai' ? { source: value.source } : {}),
+    ...(value.source === 'manual' || value.source === 'ai' || value.source === 'recipe' ? { source: value.source } : {}),
     ...(label === undefined ? {} : { label }), ...(note === undefined ? {} : { note }), ...(layoutHash === undefined ? {} : { layoutHash }),
   };
 }
@@ -178,7 +178,7 @@ export const confirmAnnotation = (annotation: SessionAnnotation, page: SessionPa
 /** Adds model suggestions on the host's side. A suggestion never replaces an annotation a person made, edited or confirmed. */
 export function mergeSuggestions(session: AnnotationSession, suggestions: SessionAnnotation[], layoutHash: string): AnnotationSession {
   if (layoutHash !== session.page.layoutHash) return session;
-  const human = new Set(session.annotations.filter((item) => item.source === 'manual' || item.editedByHuman).map((item) => item.id));
+  const human = new Set(session.annotations.filter((item) => item.source === 'manual' || item.source === 'recipe' || item.editedByHuman).map((item) => item.id));
   const incoming = suggestions.map(parseAnnotation).filter((item) => !human.has(item.id)).map((item) => ({ ...item, source: 'ai' as const, editedByHuman: false, uncertain: true, layoutHash }));
   if (!incoming.length) return session;
   const ids = new Set(incoming.map((item) => item.id));

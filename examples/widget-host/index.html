@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ja">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>店頭の価格表</title>
+  <style>body { max-width: 1100px; margin: 24px auto; padding: 0 16px; font-family: system-ui, sans-serif; } main { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 24px; } astra-widget { border: 1px solid #ddd; }</style>
+  <h1>店頭の価格表</h1>
+  <main>
+    <section><h2>東店</h2><astra-widget id="east" stale-after-ms="5000"></astra-widget><button data-stop="east">通信を切る</button> <output id="east-state"></output></section>
+    <section><h2>西店</h2><astra-widget id="west" stale-after-ms="5000"></astra-widget><button data-stop="west">通信を切る</button> <output id="west-state"></output></section>
+  </main>
+  <!-- This page uses no Astra app code: only the built module, a saved widget and a made-up feed. -->
+  <script type="module">
+    import { connectFeed, defineWidgetElement } from '../../dist-embed/astra-widget.js';
+
+    defineWidgetElement();
+    const [scene, data] = await Promise.all(['widget-price-board.json', 'widget-price-board.data.json'].map(async (name) => (await fetch(`../../public/demos/${name}`)).json()));
+    const fakeFeed = (offset) => ({ next, lost }) => {
+      let sequence = 0;
+      const timer = setInterval(() => {
+        sequence += 1;
+        const value = structuredClone(data);
+        value.items[0].price.value = offset + sequence * 10; value.sold = (sequence * 40) % 800;
+        next(value, { sequence });
+        if (sequence % 5 === 0) next(data, { sequence: sequence - 3 }); // arrives late and is refused
+      }, 1000);
+      return () => { clearInterval(timer); lost(); };
+    };
+    for (const [id, offset] of [['east', 1000], ['west', 2000]]) {
+      const element = document.getElementById(id);
+      element.addEventListener('astra-widget-state', ({ detail }) => { document.getElementById(`${id}-state`).textContent = `${detail.connection} · ${detail.sequence} · ${detail.outOfOrder}`; });
+      element.scene = scene;
+      const stop = connectFeed(element.widget, fakeFeed(offset));
+      document.querySelector(`[data-stop=${id}]`).onclick = stop;
+    }
+  </script>
+</html>

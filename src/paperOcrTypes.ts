@@ -11,10 +11,14 @@ export interface PaperBlock {
   uncertaintyReason: string;
   label?: string;
   note?: string;
-  source?: 'manual' | 'ai';
+  source?: 'manual' | 'ai' | 'recipe';
+  /** The recipe version whose deterministic check wrote this annotation. */
+  recipe?: { id: string; revision: number };
   /** Streamed findings remain provisional until a successful final result or explicit human confirmation. */
   provisional?: boolean;
   editedByHuman?: boolean;
+  /** Added by an agent through MCP while the document was shared, not by a run in the app. */
+  agent?: boolean;
 }
 export interface PaperPageResult {
   pageNumber: number;
