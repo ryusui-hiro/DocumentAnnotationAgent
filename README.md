@@ -95,6 +95,8 @@ Open `?view=observations` to see equipment observations on a drawing, check the 
 
 Open `?view=performance` to compare the time, output error and predicted cycles of two saved reports on the drawing they were made from. See [docs/performance-view.md](docs/performance-view.md).
 
+`?view=trace` follows a recorded run between the drawing, its operations, the sensors and the disassembly. See [docs/trace-debugger.md](docs/trace-debugger.md).
+
 ## Asset studio
 
 Open the app with `?view=assets` to take figures, text and images out of SVGs and documents, arrange them on a canvas and export SVG, PNG or PDF in several sizes. See [docs/asset-studio.md](docs/asset-studio.md). A small browser extension can send it one SVG from a web page: [docs/svg-extension.md](docs/svg-extension.md).
