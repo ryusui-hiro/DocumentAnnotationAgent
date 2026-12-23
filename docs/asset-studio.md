@@ -4,7 +4,7 @@ Open the app with `?view=assets` (it also works on GitHub Pages). It takes parts
 
 ## Take a part out
 
-Open an SVG, PDF, Word, PowerPoint, Excel or image file. Click a part to take its group, use **Enclosing group** to widen the choice, or drag a rectangle. With the keyboard, ← and → step through the parts, ↑ widens and Esc clears.
+Open an SVG, PDF, Word, PowerPoint, Excel or image file. An SVG on a web page can come through the [browser extension](svg-extension.md). Click a part to take its group, use **Enclosing group** to widen the choice, or drag a rectangle. With the keyboard, ← and → step through the parts, ↑ widens and Esc clears.
 
 **Add to canvas** copies the part with the groups around it and everything it refers to: gradients, clips, masks, patterns, markers, filters, images and nested `use`. Style sheets are turned into the values the browser computed, so a part looks the same without them. It keeps the place and proportions it had on its page.
 

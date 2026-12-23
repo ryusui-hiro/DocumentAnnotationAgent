@@ -6,7 +6,8 @@ import { requestModel } from '../settings';
 import type { AppSettings, ConvertedDocument } from '../types';
 import type { ProposalAdapter } from './proposals';
 import type { AssetSource } from './project';
-import { AssetError, assetLimits } from './svgAsset';
+import { AssetError, assetLimits, browserDom } from './svgAsset';
+import { isTrustedSender, packageSource, parsePackage, receivedMessage, receiverMessage } from './svgPackage';
 
 export type Converter = 'browser' | 'server';
 /** An opened file. `file` keeps the original bytes; only copies are ever edited. */
@@ -48,6 +49,26 @@ export async function openSource(file: File, converter: Converter, settings: App
   const { importStaticDocument, STATIC_CONVERTER } = await import('../staticDocuments');
   const { document, svgs } = await importStaticDocument(file);
   return { ...base, converter: `browser ${STATIC_CONVERTER.name} ${STATIC_CONVERTER.version}`, pageCount: svgs.length, notes: document.warnings, page: async (index) => svgs[index]! };
+}
+
+/** Waits for the one drawing a browser extension hands over when it opened this window. Returns a function that stops waiting. */
+export function receivePackage(onSource: (source: OpenSource) => void, onError: (cause: unknown) => void): () => void {
+  const opener = window.opener as Window | null;
+  if (new URLSearchParams(location.search).get('receive') !== '1' || !opener) return () => {};
+  const listen = (event: MessageEvent) => {
+    if (!isTrustedSender(event, opener)) return;
+    window.removeEventListener('message', listen);
+    const answer = (ok: boolean) => opener.postMessage({ kind: receivedMessage, ok }, event.origin);
+    void (async () => {
+      const value = parsePackage(event.data, browserDom()); const file = new Blob([value.svg], { type: 'image/svg+xml' });
+      onSource({ id: `source-${crypto.randomUUID().slice(0, 8)}`, name: value.name, sha256: await sha256(file), bytes: file.size, file, converter: 'extension', pageCount: 1, page: async () => value.svg, notes: [], ...packageSource(value) });
+      answer(true);
+    })().catch((cause) => { answer(false); onError(cause); });
+  };
+  window.addEventListener('message', listen);
+  // Says only that this page can receive; it holds nothing worth protecting.
+  opener.postMessage({ kind: receiverMessage, version: 1 }, '*');
+  return () => window.removeEventListener('message', listen);
 }
 
 /** The provider chosen in Settings, reached the same way page annotation reaches it: directly, or through the document server. */

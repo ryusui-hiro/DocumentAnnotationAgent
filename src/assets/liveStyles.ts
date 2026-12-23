@@ -16,6 +16,9 @@ const properties = [...inheritedProperties, ...Object.keys(own)];
 const geometry: Record<string, string[]> = { rect: ['x', 'y', 'width', 'height', 'rx', 'ry'], circle: ['cx', 'cy', 'r'], ellipse: ['cx', 'cy', 'rx', 'ry'], image: ['x', 'y', 'width', 'height'], path: ['d'] };
 const isElement = (node: Node): node is Element => node.nodeType === 1;
 
+/** What an element hands down to its children, as an inline style. */
+export const inheritedStyle = (element: Element) => { const style = getComputedStyle(element); return inheritedProperties.filter((name) => style.getPropertyValue(name) !== inherited[name]).map((name) => `${name}: ${style.getPropertyValue(name)}`).join('; '); };
+
 type Declared = (element: Element, name: string) => string;
 /** Values set by an attribute, inline style or readable rule. Only needed inside defs, where `use` decides what is inherited. */
 function declarations(root: Element): Declared {
@@ -51,9 +54,10 @@ function cssTransform(element: Element, style: CSSStyleDeclaration): string | nu
 
 /**
  * Writes what the browser computed for `live` onto `target`, a copy with the same structure (or the same element),
- * so the picture no longer needs a style sheet. Returns the CSS it could not carry over.
+ * so the picture no longer needs a style sheet. Returns the CSS it could not carry over. With `parent`, values that only
+ * come from there are left to the new surroundings.
  */
-export function inlineStyles(live: Element, target: Element = live): string[] {
+export function inlineStyles(live: Element, target: Element = live, parent: CSSStyleDeclaration | null = null): string[] {
   const declared = declarations(live);
   const issues = new Set<string>();
   const page = live.ownerDocument.baseURI.split('#')[0]!;
@@ -67,14 +71,14 @@ export function inlineStyles(live: Element, target: Element = live): string[] {
       const value = local(style.getPropertyValue(name));
       const raw = declared(source, name);
       const base = name in inherited && parent ? parent.getPropertyValue(name) : inherited[name] ?? own[name];
-      if (!value || (value === base && !raw) || (name === 'display' && source === live)) continue;
+      if (!value || (value === base && !raw) || (name === 'display' && (!parent || value !== 'none'))) continue;
       lines.push(`${name}: ${/^currentcolor$/iu.test(raw) && value === style.color ? 'currentColor' : value}`);
     }
     const masked = local(style.getPropertyValue('mask-image') || style.getPropertyValue('mask'));
     const mask = /^url\("?#[^)]*\)/u.exec(masked)?.[0];
     if (mask) lines.push(`mask: ${mask}`); else if (masked && !masked.startsWith('none')) issues.add('mask-image');
     for (const name of ['translate', 'rotate', 'scale', 'offset-path']) if (!['', 'none'].includes(style.getPropertyValue(name))) issues.add(name);
-    const transform = source === live ? null : cssTransform(source, style);
+    const transform = !parent ? null : cssTransform(source, style);
     const sizes = (geometry[source.localName] ?? []).flatMap((name) => {
       const value = name === 'd' ? /^path\("(.*)"\)$/u.exec(style.getPropertyValue('d'))?.[1] ?? '' : style.getPropertyValue(name).replace(/px$/u, '');
       const attribute = source.getAttribute(name);
@@ -90,7 +94,7 @@ export function inlineStyles(live: Element, target: Element = live): string[] {
       for (const [name, value] of sizes) copy.setAttribute(name, value);
     });
   };
-  visit(live, target, null);
+  visit(live, target, parent);
   for (const write of writes) write();
   for (const sheet of [...target.getElementsByTagName('style')]) sheet.remove();
   return [...issues].sort();

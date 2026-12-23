@@ -33,7 +33,7 @@ export function svgBox(root: Element): Box {
   return { x: 0, y: 0, width: length(root.getAttribute('width')) || 300, height: length(root.getAttribute('height')) || 150 };
 }
 
-const references = (element: Element) => Array.from(element.attributes).flatMap(({ name, value }) => [
+export const references = (element: Element) => Array.from(element.attributes).flatMap(({ name, value }) => [
   ...[...value.matchAll(/url\(\s*['"]?#(.*?)['"]?\s*\)/gu)].map((match) => match[1]!), ...(/(^|:)href$/u.test(name) && value.trim().startsWith('#') ? [value.trim().slice(1)] : []),
 ]);
 
