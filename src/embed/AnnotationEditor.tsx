@@ -3,6 +3,7 @@ import { Check, CircleAlert, MousePointer2, Square, Trash2, ZoomIn, ZoomOut } fr
 import { moveBox } from '../annotationEditing';
 import PageSurface, { type SurfaceTool } from '../components/PageSurface';
 import { kindNames, needsReview, paperBlockColors } from '../paperOcrTypes';
+import { withBox } from '../shapes';
 import type { NormalizedTextBox } from '../types';
 import { confirmAnnotation, conflicts, edit, isSettled, needsPlacement, resolveConflict, saveRequest, sessionLimits, settleEdits, visibleAnnotations, type AnnotationSession, type Edits, type SaveRequest, type SaveResult, type SessionAnnotation } from './session';
 import './annotation-editor.css';
@@ -113,7 +114,7 @@ export default function AnnotationEditor({ session: hostSession, language = 'en'
     if ((event.target as HTMLElement).closest('input, textarea') || event.metaKey || event.ctrlKey || event.altKey) return;
     const nudge = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
     if (event.key === 'Escape') { if (tool !== 'select') setTool('select'); else select(null); }
-    else if (selected && editable(selected) && event.shiftKey && nudge) update(selected, { bbox: moveBox(selected.bbox, nudge[0]! * .005, nudge[1]! * .005) });
+    else if (selected && editable(selected) && event.shiftKey && nudge) update(withBox(selected, moveBox(selected.bbox, nudge[0]! * .005, nudge[1]! * .005)), {});
     else if (selected && editable(selected) && (event.key === 'Delete' || event.key === 'Backspace')) remove(selected);
     else if (event.key.toLowerCase() === 'j' || event.key.toLowerCase() === 'k') {
       if (!annotations.length) return;
@@ -137,7 +138,7 @@ export default function AnnotationEditor({ session: hostSession, language = 'en'
     <div className="astra-editor-page">
       <PageSurface key={page.layoutHash} image={session.image} alt={`${session.title} ${page.pageNumber}`} width={page.width} height={page.height} blocks={shown} selectedId={selectedId} hoveredId={hoveredId} tool={tool} editable={tool === 'select' && selected ? editable(selected) : Boolean(capabilities.edit)} zoom={zoom} fit="width" language={language}
         onSelect={(block) => select(annotations.find((item) => item.id === block.id) ?? null)} onHover={setHoveredId} onDrawStart={() => select(null)} onCreate={create}
-        onMove={(id, bbox) => { const item = annotations.find((candidate) => candidate.id === id); if (item) update(item, { bbox, ...(needsPlacement(item, page) ? { layoutHash: page.layoutHash } : {}) }); }} />
+        onMove={(id, bbox) => { const item = annotations.find((candidate) => candidate.id === id); if (item) update(withBox(item, bbox), { ...(needsPlacement(item, page) ? { layoutHash: page.layoutHash } : {}) }); }} />
     </div>
     <div className="astra-editor-list" ref={listRef} aria-label={say('annotations')}>
       {annotations.map((item, index) => {

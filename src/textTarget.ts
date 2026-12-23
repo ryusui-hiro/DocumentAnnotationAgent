@@ -8,6 +8,9 @@ export type PositionedTextBlock = {
   lineNumber: number;
   fontSize?: number;
   bold?: boolean;
+  /** The element's own id, and the converter's name for its place in the original, such as `Sheet1!B2`. Never made up here. */
+  elementId?: string;
+  sourceId?: string;
 };
 export type PositionedTextTarget = {
   excerpt: string;
@@ -294,7 +297,9 @@ function normalizeSvgTextElement(element: XmlElement, page: { x: number; y: numb
   }
   const normalized = normalizeVisibleText(sourceText, characterBoxes);
   if (!normalized.text) return null;
-  return { text: normalized.text, boundingBox: lineBounds, characterBoxes: normalized.boxes, lineNumber, fontSize: textFontSize, bold };
+  const elementId = attr(element, 'id'); let sourceId = '';
+  for (let node: XmlNode | null = element; node && node.nodeType === 1 && !sourceId; node = node.parentNode) sourceId = attr(node as XmlElement, 'data-source-id');
+  return { text: normalized.text, boundingBox: lineBounds, characterBoxes: normalized.boxes, lineNumber, fontSize: textFontSize, bold, ...(elementId ? { elementId } : {}), ...(sourceId ? { sourceId } : {}) };
 }
 
 export function extractPositionedTextBlocks(svg: string, maxLines = 600): PositionedTextBlock[] {

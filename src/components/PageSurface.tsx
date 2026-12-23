@@ -1,13 +1,17 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
 import { moveBox, resizeBox, type ResizeHandle } from '../annotationEditing';
+import type { PageElements } from '../pageElements';
 import { kindNames, needsReview, paperBlockColors, type PaperBlock } from '../paperOcrTypes';
+import { canFinish, shapeBox, shapeKinds, withBox, type AnnotationShape, type ShapeKind, type ShapePoint } from '../shapes';
 import type { NormalizedTextBox } from '../types';
 import './page-surface.css';
 
-export type SurfaceTool = 'select' | 'rectangle' | 'note';
+export type SurfaceTool = 'select' | 'rectangle' | 'note' | 'element' | ShapeKind;
 const resizeHandles: ResizeHandle[] = ['nw', 'ne', 'sw', 'se'];
 const minimumDraw = 0.008;
 const clamp = (value: number) => Math.min(1, Math.max(0, value));
+const finishText = { ja: '完了', en: 'Done', 'zh-CN': '完成' };
+const shapeTool = (tool: SurfaceTool) => shapeKinds.find((kind) => kind === tool);
 const editHint = { ja: 'ドラッグで移動、角でサイズ変更（Shift+矢印で微調整）', en: 'Drag to move, drag a corner to resize (Shift+arrows to nudge)', 'zh-CN': '拖动以移动，拖动角以调整大小（Shift+方向键微调）' };
 
 type SurfaceProps = {
@@ -17,8 +21,13 @@ type SurfaceProps = {
   onSelect: (block: PaperBlock) => void;
   onHover?: (id: string | null) => void;
   onDrawStart?: () => void;
-  onCreate: (bbox: NormalizedTextBox) => void;
+  onCreate: (bbox: NormalizedTextBox, shape?: AnnotationShape) => void;
   onMove: (id: string, bbox: NormalizedTextBox) => void;
+  /** What the `element` tool can pick. */
+  elements?: PageElements;
+  onPick?: (element: PageElements[number]) => void;
+  /** A place to point out without making an annotation, such as a search result. */
+  spot?: NormalizedTextBox | null;
 };
 
 /**
@@ -26,13 +35,15 @@ type SurfaceProps = {
  * coordinates. It holds only the gesture in progress; whoever renders it owns the
  * annotations. The app and the embedded editor both use this component.
  */
-export default function PageSurface({ image, alt, width, height, blocks, showBoxes = true, selectedId, hoveredId = null, tool, editable, zoom, fit, language, onSelect, onHover, onDrawStart, onCreate, onMove }: SurfaceProps) {
+export default function PageSurface({ image, alt, width, height, blocks, showBoxes = true, selectedId, hoveredId = null, tool, editable, zoom, fit, language, onSelect, onHover, onDrawStart, onCreate, onMove, elements = [], onPick, spot = null }: SurfaceProps) {
   const pageRef = useRef<HTMLDivElement>(null);
   const drawing = useRef<{ x: number; y: number; pointerId: number } | null>(null);
   const boxDrag = useRef<{ id: string; mode: 'move' | ResizeHandle; pointerId: number; x: number; y: number; bbox: NormalizedTextBox; moved: boolean } | null>(null);
   const [draft, setDraft] = useState<NormalizedTextBox | null>(null);
   const [boxEdit, setBoxEdit] = useState<{ id: string; bbox: NormalizedTextBox } | null>(null);
-  useEffect(() => { drawing.current = null; setDraft(null); }, [tool]);
+  const [points, setPoints] = useState<ShapePoint[]>([]); const [pointer, setPointer] = useState<ShapePoint | null>(null);
+  const kind = shapeTool(tool);
+  useEffect(() => { drawing.current = null; setDraft(null); setPoints([]); setPointer(null); }, [tool]);
   // Keep the selected box in view when it was chosen from the list, a search result or Next to review.
   useEffect(() => {
     if (!selectedId) return;
@@ -40,13 +51,33 @@ export default function PageSurface({ image, alt, width, height, blocks, showBox
     return () => cancelAnimationFrame(frame);
   }, [selectedId]);
 
+  useEffect(() => { if (spot) pageRef.current?.querySelector('.ocr-spot')?.scrollIntoView({ block: 'center', inline: 'nearest' }); }, [spot]);
+
   const pointOnPage = (event: PointerEvent<HTMLElement>) => {
     const rect = pageRef.current!.getBoundingClientRect();
     return { x: clamp((event.clientX - rect.left) / rect.width), y: clamp((event.clientY - rect.top) / rect.height) };
   };
+  const finishShape = (path: ShapePoint[]) => {
+    setPoints([]); setPointer(null);
+    if (kind && canFinish(kind, path)) onCreate(shapeBox(path), { kind, points: path });
+  };
+  /** Lines and areas are clicked point by point, so they also work by touch. */
+  const addPoint = (point: ShapePoint) => {
+    const rect = pageRef.current!.getBoundingClientRect(); const close = (other?: ShapePoint) => Boolean(other) && Math.hypot((other!.x - point.x) * rect.width, (other!.y - point.y) * rect.height) < 10;
+    if (points.length > 1 && (close(points.at(-1)) || kind === 'polygon' && close(points[0]))) { if (canFinish(kind!, points)) finishShape(points); return; }
+    if (!points.length) onDrawStart?.();
+    setPoints([...points, point]);
+  };
+  useEffect(() => {
+    if (!points.length) return;
+    const keys = (event: KeyboardEvent) => { if (event.key !== 'Enter' && event.key !== 'Backspace') return; event.preventDefault(); event.stopPropagation(); if (event.key === 'Backspace') setPoints(points.slice(0, -1)); else if (canFinish(kind!, points)) finishShape(points); };
+    window.addEventListener('keydown', keys, true); return () => window.removeEventListener('keydown', keys, true);
+  });
   const beginDraw = (event: PointerEvent<HTMLDivElement>) => {
-    if (!editable || tool === 'select' || event.button !== 0) return;
+    if (!editable || tool === 'select' || tool === 'element' || event.button !== 0) return;
     event.preventDefault();
+    if (kind === 'point') { onCreate(shapeBox([pointOnPage(event)]), { kind, points: [pointOnPage(event)] }); return; }
+    if (kind === 'polyline' || kind === 'polygon') { addPoint(pointOnPage(event)); return; }
     const point = pointOnPage(event); drawing.current = { ...point, pointerId: event.pointerId };
     event.currentTarget.setPointerCapture(event.pointerId); setDraft({ ...point, width: 0, height: 0 }); onDrawStart?.();
   };
@@ -58,8 +89,9 @@ export default function PageSurface({ image, alt, width, height, blocks, showBox
   const finishDraw = (event: PointerEvent<HTMLDivElement>) => {
     const start = drawing.current; let bbox = drawBounds(event);
     if (!start || !bbox) return;
-    drawing.current = null; setDraft(null);
+    drawing.current = null; setDraft(null); setPointer(null);
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+    if (kind === 'arrow') { const path = [{ x: start.x, y: start.y }, pointOnPage(event)]; if (bbox.width >= minimumDraw || bbox.height >= minimumDraw) onCreate(shapeBox(path), { kind, points: path }); return; }
     if (tool === 'note' && bbox.width < minimumDraw && bbox.height < minimumDraw) bbox = { x: Math.min(.76, start.x), y: Math.min(.88, start.y), width: .24, height: .12 };
     if (bbox.width < minimumDraw || bbox.height < minimumDraw) return;
     onCreate(bbox);
@@ -91,13 +123,24 @@ export default function PageSurface({ image, alt, width, height, blocks, showBox
   };
   const cancelBoxEdit = () => { boxDrag.current = null; setBoxEdit(null); };
 
-  return <div ref={pageRef} className={`ocr-page is-fit-${fit}${zoom >= 1.6 ? ' has-labels' : ''}${tool !== 'select' ? ' is-drawing' : ''}`} style={{ '--ratio': width / height, '--ocr-zoom': zoom } as CSSProperties} onPointerDown={beginDraw} onPointerMove={(event) => { const next = drawBounds(event); if (next) setDraft(next); }} onPointerUp={finishDraw} onPointerCancel={() => { drawing.current = null; setDraft(null); }}>
+  const drawnShape = (shape: AnnotationShape, key: string, className: string, color?: string) => {
+    const at = shape.points.map((point) => [point.x * width, point.y * height] as const); const path = at.map((point) => point.join(',')).join(' ');
+    const [x, y] = at.at(-1)!; const [fromX, fromY] = at.at(-2) ?? [x, y]; const angle = Math.atan2(y - fromY, x - fromX); const unit = Math.max(width, height) / 100;
+    const wing = (turn: number) => `${x - Math.cos(angle + turn) * unit * 1.8},${y - Math.sin(angle + turn) * unit * 1.8}`;
+    return <g key={key} className={className} style={color ? { '--block-color': color } as CSSProperties : undefined}>
+      {shape.kind === 'point' ? <circle cx={x} cy={y} r={unit * .7} /> : shape.kind === 'polygon' ? <polygon points={path} /> : <polyline points={path} />}
+      {shape.kind === 'arrow' && <polyline points={`${wing(.45)} ${x},${y} ${wing(-.45)}`} />}
+    </g>;
+  };
+  const pending = kind && kind !== 'point' ? kind === 'arrow' ? drawing.current && pointer ? [drawing.current, pointer] : [] : [...points, ...(points.length && pointer ? [pointer] : [])] : [];
+
+  return <div ref={pageRef} className={`ocr-page is-fit-${fit}${zoom >= 1.6 ? ' has-labels' : ''}${tool !== 'select' ? ' is-drawing' : ''}`} style={{ '--ratio': width / height, '--ocr-zoom': zoom } as CSSProperties} onPointerDown={beginDraw} onPointerMove={(event) => { if (points.length || kind === 'arrow' && drawing.current) setPointer(pointOnPage(event)); const next = drawBounds(event); if (next) setDraft(next); }} onPointerUp={finishDraw} onPointerCancel={() => { drawing.current = null; setDraft(null); setPointer(null); }}>
     <img src={image} draggable={false} alt={alt} />
     {showBoxes && blocks.map((block, index) => {
       const editing = boxEdit?.id === block.id; const bbox = editing ? boxEdit.bbox : block.bbox;
       const selected = block.id === selectedId; const canEdit = selected && tool === 'select' && editable;
       const name = block.label || kindNames[block.type][language];
-      return <button key={block.id} data-region-id={block.id} type="button" className={`ocr-region${selected ? ' is-selected' : ''}${block.id === hoveredId ? ' is-hovered' : ''}${needsReview(block) ? ' is-uncertain' : ''}${canEdit ? ' is-editable' : ''}${editing ? ' is-editing' : ''}`}
+      return <button key={block.id} data-region-id={block.id} type="button" className={`ocr-region${block.shape ? ' has-shape' : ''}${selected ? ' is-selected' : ''}${block.id === hoveredId ? ' is-hovered' : ''}${needsReview(block) ? ' is-uncertain' : ''}${canEdit ? ' is-editable' : ''}${editing ? ' is-editing' : ''}`}
         aria-label={`${name} ${index + 1}`} aria-pressed={selected} title={canEdit ? editHint[language] : undefined}
         style={{ left: `${bbox.x * 100}%`, top: `${bbox.y * 100}%`, width: `${bbox.width * 100}%`, height: `${bbox.height * 100}%`, '--block-color': paperBlockColors[block.type] } as CSSProperties}
         onClick={() => onSelect(block)} onMouseEnter={() => onHover?.(block.id)} onMouseLeave={() => onHover?.(null)}
@@ -106,6 +149,13 @@ export default function PageSurface({ image, alt, width, height, blocks, showBox
         {canEdit && resizeHandles.map((handle) => <i key={handle} className={`ocr-handle is-${handle}`} aria-hidden="true" onPointerDown={(event) => beginBoxEdit(event, block, handle)} />)}
       </button>;
     })}
-    {draft && <div className="ocr-draft-region" style={{ left: `${draft.x * 100}%`, top: `${draft.y * 100}%`, width: `${draft.width * 100}%`, height: `${draft.height * 100}%` }} />}
+    {(pending.length > 0 || showBoxes && blocks.some((block) => block.shape)) && <svg className="ocr-shapes" viewBox={`0 0 ${width} ${height}`} aria-hidden="true">
+      {showBoxes && blocks.map((block) => { const shown = boxEdit?.id === block.id ? withBox(block, boxEdit.bbox) : block; return shown.shape && drawnShape(shown.shape, block.id, `${block.id === selectedId || block.id === hoveredId ? 'is-selected' : ''}${needsReview(block) ? ' is-uncertain' : ''}`, paperBlockColors[block.type]); })}
+      {pending.length > 0 && drawnShape({ kind: pending.length < 3 && kind === 'polygon' ? 'polyline' : kind!, points: pending }, 'draft', 'is-draft')}
+    </svg>}
+    {kind && canFinish(kind, points) && <button type="button" className="ocr-shape-done" style={{ left: `${points.at(-1)!.x * 100}%`, top: `${points.at(-1)!.y * 100}%` }} onPointerDown={(event) => event.stopPropagation()} onClick={() => finishShape(points)}>{finishText[language]}</button>}
+    {tool === 'element' && editable && elements.map(({ boundingBox: box, text }, index) => <button key={index} type="button" className="ocr-element" aria-label={text.slice(0, 80)} style={{ left: `${box.x * 100}%`, top: `${box.y * 100}%`, width: `${box.width * 100}%`, height: `${box.height * 100}%` }} onClick={() => onPick?.(elements[index]!)} />)}
+    {spot && <div className="ocr-spot" style={{ left: `${spot.x * 100}%`, top: `${spot.y * 100}%`, width: `${spot.width * 100}%`, height: `${spot.height * 100}%` }} />}
+    {draft && kind !== 'arrow' && <div className="ocr-draft-region" style={{ left: `${draft.x * 100}%`, top: `${draft.y * 100}%`, width: `${draft.width * 100}%`, height: `${draft.height * 100}%` }} />}
   </div>;
 }

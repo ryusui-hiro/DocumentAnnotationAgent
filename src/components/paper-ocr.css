@@ -108,6 +108,9 @@
 .ocr-viewer-toolbar i { width: 1px; height: 18px; margin: 0 4px; background: var(--ocr-line); }
 .ocr-manual-toolbar { display: flex; align-items: center; gap: 2px; justify-self: start; }
 .ocr-manual-toolbar button.is-active, .ocr-manual-toolbar button[aria-pressed="true"] { border-color: #cfe1dc; background: var(--ocr-accent-soft); color: var(--ocr-accent); font-weight: 600; }
+.ocr-shape-menu { position: relative; }
+.ocr-shape-menu [role='menu'] { position: absolute; z-index: 20; top: 36px; left: 0; display: grid; min-width: 130px; padding: 5px; border: 1px solid var(--ocr-line); border-radius: 9px; background: var(--ocr-surface); box-shadow: 0 10px 30px #0002; }
+.ocr-shape-menu [role='menu'] button { justify-content: flex-start; color: var(--ocr-text); }
 .ocr-pager { display: flex; align-items: center; gap: 4px; color: var(--ocr-muted); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ocr-pager b { color: var(--ocr-ink); font-weight: 600; }
 .ocr-pager small { font-size: 12px; }
@@ -204,6 +207,7 @@
 .ocr-results-heading h3 { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--ocr-ink); font-size: 15px; font-weight: 600; }
 .ocr-results-heading h3 > span { display: inline-grid; min-width: 22px; height: 20px; place-items: center; padding: 0 6px; border-radius: 10px; background: #f0f0ec; color: var(--ocr-muted); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .ocr-results-heading small { color: var(--ocr-muted); font-size: 12px; }
+.ocr-results-heading :is(small, .ocr-text-button) { white-space: nowrap; }
 .ocr-review-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 12px 16px 0; padding: 8px 8px 8px 12px; border: 1px solid var(--ocr-warn-line); border-radius: 8px; background: var(--ocr-warn-soft); color: var(--ocr-warn); font-size: 13px; }
 .ocr-review-bar > span { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
 .ocr-review-bar b { font-variant-numeric: tabular-nums; }
@@ -292,17 +296,20 @@
 .ocr-notice.is-error button:hover { background: var(--ocr-danger-soft); }
 
 @media (min-width: 1600px) { .ocr-workspace { grid-template-columns: 236px minmax(0, 1fr) 420px; } }
+@media (max-width: 1279px) { .ocr-manual-toolbar button span { display: none; } }
 @media (max-width: 1280px) {
   .ocr-workspace { grid-template-columns: 196px minmax(0, 1fr) 344px; }
   .ocr-page-list { padding-inline: 22px; }
   .ocr-github-link span { display: none; }
 }
 @media (max-width: 1100px) {
+  .ocr-viewer-toolbar { display: flex; height: auto; flex-wrap: wrap; justify-content: space-between; }
   .ocr-manual-toolbar button span { display: none; }
   .ocr-model { display: none; }
   .ocr-page-viewport { padding: 18px; }
 }
 @media (max-width: 960px) {
+  .ocr-results-heading small { display: none; }
   .ocr-workspace { grid-template-columns: 132px minmax(300px, 1fr) 312px; }
   .ocr-documents { padding-inline: 10px; }
   .ocr-documents h1 { font-size: 13px; }

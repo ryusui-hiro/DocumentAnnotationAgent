@@ -28,3 +28,15 @@
 .ocr-draft-region::before, .ocr-draft-region::after { position: absolute; width: 5px; height: 5px; border: 1px solid #fff; background: var(--ocr-accent, #1f6f66); content: ''; }
 .ocr-draft-region::before { top: -3px; left: -3px; }
 .ocr-draft-region::after { right: -3px; bottom: -3px; }
+.ocr-shapes { position: absolute; z-index: 2; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.ocr-shapes :is(circle, polygon, polyline) { fill: none; stroke: var(--block-color, #1f6f66); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.ocr-shapes circle { fill: var(--block-color, #1f6f66); stroke: #fff; }
+.ocr-shapes polygon { fill: color-mix(in srgb, var(--block-color, #1f6f66) 10%, transparent); }
+.ocr-shapes .is-selected :is(polygon, polyline) { stroke-width: 3.5; }
+.ocr-shapes .is-uncertain :is(polygon, polyline) { stroke-dasharray: 6 4; }
+.ocr-region.has-shape:not(.is-selected, .is-hovered, :hover, :focus-visible) { border-color: transparent; background: none; }
+.ocr-region.has-shape:is(.is-selected, .is-hovered, :hover) { border-width: 1px; background: none; }
+.ocr-shape-done { position: absolute; z-index: 9; min-height: 30px; margin: 10px; padding: 4px 12px; border: 0; border-radius: 15px; background: #1f1f1d; color: #fff; font-size: 12px; cursor: pointer; white-space: nowrap; }
+.ocr-element { position: absolute; z-index: 5; padding: 0; border: 1px solid #1f6f6666; border-radius: 2px; background: transparent; cursor: pointer; }
+.ocr-element:is(:hover, :focus-visible) { border-color: #1f6f66; background: #1f6f6622; outline: none; }
+.ocr-spot { position: absolute; z-index: 6; margin: -3px; padding: 3px; box-sizing: content-box; border-radius: 3px; box-shadow: 0 0 0 2px #1f1f1d, 0 0 0 5px #ffd54a; pointer-events: none; }

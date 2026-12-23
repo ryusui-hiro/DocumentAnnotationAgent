@@ -1,3 +1,4 @@
+import type { AnnotationShape } from './shapes';
 import type { ConvertedDocument, TokenUsage } from './types';
 
 export type PaperBlockType = 'region' | 'title' | 'heading' | 'text' | 'figure' | 'table' | 'equation' | 'caption';
@@ -5,6 +6,8 @@ export interface PaperBlock {
   id: string;
   type: PaperBlockType;
   bbox: { x: number; y: number; width: number; height: number };
+  /** Drawn instead of the box. Absent for a plain rectangle, as in everything saved before shapes existed. */
+  shape?: AnnotationShape;
   extractedText: string;
   latex: string | null;
   uncertain: boolean;
@@ -17,6 +20,8 @@ export interface PaperBlock {
   /** Streamed findings remain provisional until a successful final result or explicit human confirmation. */
   provisional?: boolean;
   editedByHuman?: boolean;
+  /** The run that suggested it, kept when a later run replaces the details of its page. */
+  run?: { provider: string; model: string; generatedAt: string };
   /** Added by an agent through MCP while the document was shared, not by a run in the app. */
   agent?: boolean;
 }
