@@ -7,9 +7,9 @@ export function scopeIntentResult(result: PaperPageResult, runId: string): Paper
   return { ...result, blocks: result.blocks.map((block) => ({ ...block, id: `${runId}:${block.id}` })) };
 }
 
-/** A successful final model response replaces provisional/old AI output, while human work and annotations a connected agent added are kept. */
+/** A successful final model response replaces provisional/old AI output, while human work and annotations added by check steps or a connected agent are kept. */
 export function reconcileIntentPage(previous: PaperPageResult | undefined, result: PaperPageResult): PaperPageResult {
-  const keptBlocks = (previous?.blocks ?? []).filter((block) => block.source === 'manual' || block.editedByHuman || block.agent);
+  const keptBlocks = (previous?.blocks ?? []).filter((block) => block.source === 'manual' || block.source === 'recipe' || block.editedByHuman || block.agent);
   const keptIds = new Set(keptBlocks.map((block) => block.id));
   return { ...result, status: 'complete', blocks: [...keptBlocks, ...result.blocks.filter((block) => !keptIds.has(block.id)).map((block) => ({ ...block, source: 'ai' as const, provisional: false }))] };
 }
