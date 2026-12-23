@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import JSZip from 'jszip';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdtemp, mkdir, readFile, rm, writeFile, stat } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, readFile, rm, writeFile, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,6 +21,11 @@ const session = `static-pages-${process.pid}-${Date.now()}`;
 const cliPath = join(root, 'node_modules/@playwright/cli/playwright-cli.js');
 const serverRequests = [];
 const mime = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.pdf': 'application/pdf', '.wasm': 'application/wasm', '.ttf': 'font/ttf', '.woff2': 'font/woff2' };
+// The page can't load document-svg's Node binding, so neither the binding nor its loader may end up in the build.
+for (const name of await readdir(builtDirectory, { recursive: true })) {
+  assert.doesNotMatch(name, /\.node$/u, 'The static build contains a native module.');
+  if (/\.m?js$/u.test(name)) assert.doesNotMatch(await readFile(join(builtDirectory, name), 'utf8'), /document-svg-(?:darwin|linux|win32)/u, `${name} contains the native binding loader.`);
+}
 const server = createServer(async (request, response) => {
   const pathname = new URL(request.url, 'http://localhost').pathname;
   serverRequests.push({ pathname, method: request.method, authorization: request.headers.authorization });

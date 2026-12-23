@@ -40,4 +40,38 @@ Measured with `server/textTarget.ts` on the same files; boxes are normalized pag
 
 Each converted document now carries `converter` (name and version), and each page a `layoutHash` (the first 32 hex digits of the page SVG's SHA-256). The browser importer reports itself as `astra-browser-preview` version 1 and hashes pages the same way. Annotation JSON exports include both under `document`, so a later import can see that an annotation was placed on a different rendering of the same file instead of assuming it lines up.
 
-Re-binding annotations across renderings is still open in #53.
+When a saved workspace is reopened and a page now has another `layoutHash`, its annotations go back to review with a reason. Their text, evidence and earlier human decision stay (`src/layoutRebinding.ts`). A page is never re-approved automatically.
+
+## Which converter runs where
+
+| Where the app runs | API used (`src/api.ts`) | Converter | Not available there |
+| --- | --- | --- | --- |
+| Local server (`npm run dev`, `npm start`) | same origin | document-svg 2.3.0, native module | – |
+| Desktop app | the bundled Node API on a local port | document-svg 2.3.0, native module for that system | – |
+| Web page with a server address set | that server | document-svg 2.3.0 on the server | – |
+| GitHub Pages without a server | `src/staticApi.ts` in the page | PDF.js for PDF, the browser for images, reflowed text for Word, PowerPoint and Excel | Office layout, images and charts; native Office annotations beyond what the browser exporters support |
+
+There is no in-browser document-svg path. The npm package `document-svg@2.3.0` contains only the Node binding and `preview-ui`: no WebAssembly file and no worker. Until a published build exists, the page does not offer it. `npm run test:static-pages` checks that the static build contains no native module or binding loader, and opens PDFs through the PDF.js worker it ships.
+
+## When the usual converter can't be used
+
+- **No server:** the browser converters above are used and each page carries their warning. `converter` says `astra-browser-preview`, and pages get their own `layoutHash`, so an annotation placed on one rendering is not taken as settled on the other.
+- **Conversion fails:** the error is shown and the open document, its annotations and the original file stay as they were. Try the local app, or save the file as PDF and open that.
+- **Rolling back:** see above; pin `document-svg@0.1.1`.
+
+## Moving an older workspace
+
+Nothing has to be converted. Sessions stored before `converter` and `layoutHash` existed open as they are; an unknown layout is not reported as a change. To move to the new rendering, open the original file again and review the annotations that ask for it.
+
+## What was checked
+
+| Check | Where it ran |
+| --- | --- |
+| Annotation fields, decisions and evidence through save and reopen, changed pages going back to review | unit tests (`src/layoutRebinding.test.ts`, `src/workspaceState.test.ts`, `server/layoutIdentity.test.ts`) |
+| Separate text fragments stay separate in PDF and PowerPoint exports | unit tests (`src/staticPdfExport.test.ts`, `server/pptxAnnotationExporter.test.ts`) |
+| Open, select, correct, save and export through the Node API | `npm run test:browser-e2e` in Chromium, macOS arm64 and CI Linux x64 |
+| The same in the static page, without a server | `npm run test:static-pages` in Chromium, macOS arm64 and CI Linux x64 |
+| Streaming, cancel, resume and kept human changes with a fake provider | unit and API tests |
+| Bundled Node API and native module start and stop | `npm run test:desktop-runtime` on CI Linux x64 |
+
+Not checked: starting the bundled API on Windows, macOS or Linux arm64 (CI only builds those installers), browsers other than Chromium, and large real-world documents. No accuracy or speed claims are made.
