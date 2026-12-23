@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 300" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#56564f">
+  <rect id="desk" width="480" height="300" fill="#f7f7f4"/>
+  <rect id="slot" x="345" y="125" width="50" height="50" fill="#fff" stroke="#8f8e86" stroke-dasharray="5 4"/>
+  <rect id="bin" x="40" y="60" width="60" height="52" fill="#e4e3dd" stroke="#8f8e86"/>
+  <rect id="post-top" x="215" y="30" width="20" height="84" fill="#d9d8d1" stroke="#77766f"/>
+  <rect id="post-bottom" x="215" y="186" width="20" height="84" fill="#d9d8d1" stroke="#77766f"/>
+  <rect id="cup-a" x="50" y="130" width="40" height="40" fill="#cfe3df" stroke="#1f6f66"/>
+  <rect id="cup-b" x="50" y="200" width="40" height="40" fill="#dbe6f3" stroke="#4a78a8"/>
+  <text id="label-a" x="50" y="188">cup-a</text>
+  <text id="label-b" x="50" y="257">cup-b</text>
+  <text id="label-bin" x="40" y="52">bin</text>
+  <text id="label-top" x="243" y="76">post-top</text>
+  <text id="label-bottom" x="243" y="232">post-bottom</text>
+  <text id="label-slot" x="345" y="118">slot</text>
+</svg>
