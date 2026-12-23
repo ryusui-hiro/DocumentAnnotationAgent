@@ -112,7 +112,7 @@ export async function packSvg(live: SVGSVGElement): Promise<SvgPackage> {
     picture = document.createElementNS(svgNamespace, 'svg'); picture.setAttribute('viewBox', `0 0 ${width} ${height}`); picture.append(root);
     for (const [name, value] of [['width', width], ['height', height]] as const) picture.setAttribute(name, String(value));
   }
-  const page = new URL(document.location.href); page.hash = ''; page.username = ''; page.password = '';
+  const page = new URL(document.location.href); page.hash = ''; page.search = ''; page.username = ''; page.password = '';
   const title = childElements(live).find((element) => element.localName === 'title')?.textContent?.trim();
   return parsePackage({
     kind: 'astra-svg-package', version: 1, name: (live.getAttribute('aria-label') || title || live.id || 'svg').slice(0, 200), svg: new XMLSerializer().serializeToString(picture),

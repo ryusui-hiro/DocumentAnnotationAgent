@@ -18,10 +18,10 @@ It is a copy of that moment and does not follow later changes to the page. The r
 ## What is taken
 
 - The chosen SVG with the values its styles resolve to, and the gradients, clips, masks and symbols it uses, even when they are elsewhere on the page.
-- The page address without its `#` part, the time, the size, the `viewBox`, the original units, and whether the original structure is complete.
+- The page address without its `?` and `#` parts, the time, the size, the `viewBox`, the original units, and whether the original structure is complete.
 - Images the page itself may read.
 
-Hidden parts, comments, `data-` attributes, links, scripts and event handlers are left out. Nothing else on the page, in frames or in other tabs is read. The page address can contain private words after `?`; it is shown before you send.
+Hidden parts, comments, `data-` attributes, links, scripts and event handlers are left out. Nothing else on the page, in frames or in other tabs is read. What follows `?` in the address can hold private words, so it is not recorded.
 
 ## What is listed as missing
 

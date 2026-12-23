@@ -131,13 +131,13 @@ try {
   assert.equal(complete.missing.length + complete.removed.length, 0, JSON.stringify([complete.missing, complete.removed]));
   const difference = await pictureDifference(join(evidence, 'page.png'), join(evidence, 'package.png')); assert.ok(difference < 0.002, `The package looks different from the page (${difference}).`);
   assert.deepEqual([complete.structure, partial.structure], ['complete', 'partial']);
-  assert.deepEqual([partial.name, partial.source.url, partial.source.viewBox, partial.source.units, Math.round(partial.source.width)], ['Quarter chart', `${site.origin}/report?id=7`, '0 0 320 160', ['20em', ''], 320]);
+  assert.deepEqual([partial.name, partial.source.url, partial.source.viewBox, partial.source.units, Math.round(partial.source.width)], ['Quarter chart', `${site.origin}/report`, '0 0 320 160', ['20em', ''], 320]);
   assert.deepEqual(partial.missing.map(({ kind, name, reason }) => [kind, name, reason]).sort(), [['font', 'Brand', 'not-copied'], ['html', 'HTML label', 'unsupported'], ['image', `${other.origin}/far.png`, 'blocked'], ['reference', `${other.origin}/paint.svg#a`, 'not-copied']]);
   assert.match(partial.svg, /d="M200 120h40" style="stroke: none; stroke-width: 4px"|stroke-width: 4px; stroke: none/);
   assert.ok(partial.removed.includes('<script>') && partial.removed.includes('svg[onclick]') && partial.removed.includes('rect[onmouseover]'), partial.removed.join());
   assert.match(partial.svg, /Linked words/); assert.match(partial.svg, /rgb\(176, 74, 154\)/); assert.match(partial.svg, /rgb\(10, 125, 60\)/); assert.match(partial.svg, /fill: currentColor/); assert.match(partial.svg, /data:image\/png/);
   assert.match(partial.svg, /translate\(10 10\).*rotate\(5\)/s); assert.equal(partial.svg.match(/stroke-dasharray: 4/g).length, 2);
-  for (const value of [partial, complete]) assert.doesNotMatch(JSON.stringify({ ...value, removed: [] }), /OUTSIDE-SECRET|COMMENT-SECRET|DATA-SECRET|FRAME-SECRET|UNUSED-SYMBOL|HIDDEN-PART|Private report|onclick=|<script|shop\.example/);
+  for (const value of [partial, complete]) assert.doesNotMatch(JSON.stringify({ ...value, removed: [] }), /OUTSIDE-SECRET|id=7|COMMENT-SECRET|DATA-SECRET|FRAME-SECRET|UNUSED-SYMBOL|HIDDEN-PART|Private report|onclick=|<script|shop\.example/);
   assert.deepEqual([page.untouched, page.ran, page.closed, page.hugeRefused, page.byKey], [true, false, true, true, 'complete']); assert.deepEqual(page.refused, { canvas: true, frame: true, image: true });
   console.log(`Picker in a page passed: ${(difference * 100).toFixed(3)}% of pixels differ from the page.`);
 
@@ -148,9 +148,9 @@ try {
     await run('open', 'about:blank', '--config', path);
     const loaded = await flow('extension', extensionFlow, { ...configuration, picker: '', package: partial });
     assert.equal(loaded.before, 'refused', 'Without a click the extension must have no access.');
-    for (const text of ['Quarter chart', '/report?id=7', 'far.png — blocked by the site', 'Brand — another font is shown', 'Partial', 'HTML label', 'Editable (1)']) assert.ok(loaded.review.includes(text), `${text} is not in the review: ${loaded.review}`);
-    assert.match(loaded.studio, /Extension[\s\S]*\/report\?id=7[\s\S]*far\.png/);
-    const project = JSON.parse(await readFile(join(evidence, 'project.json'), 'utf8')); assert.equal(project.sources[0].url, `${site.origin}/report?id=7`); assert.equal(project.sources[0].missing.length, partial.missing.length + partial.removed.length);
+    for (const text of ['Quarter chart', '/report', 'far.png — blocked by the site', 'Brand — another font is shown', 'Partial', 'HTML label', 'Editable (1)']) assert.ok(loaded.review.includes(text), `${text} is not in the review: ${loaded.review}`);
+    assert.match(loaded.studio, /Extension[\s\S]*\/report[\s\S]*far\.png/);
+    const project = JSON.parse(await readFile(join(evidence, 'project.json'), 'utf8')); assert.equal(project.sources[0].url, `${site.origin}/report`); assert.equal(project.sources[0].missing.length, partial.missing.length + partial.removed.length);
     assert.equal(await readFile(join(evidence, 'first.svg'), 'utf8'), await readFile(join(evidence, 'second.svg'), 'utf8'), 'Saving and opening changed the drawing.');
     assert.deepEqual(loaded.forged, [['astra-asset-receiver'], 1]);
     console.log(`Loaded extension passed. Unsupported pages: ${JSON.stringify({ browserPage: loaded['chrome://version'], pdf: loaded['/file.pdf'] })}`);
