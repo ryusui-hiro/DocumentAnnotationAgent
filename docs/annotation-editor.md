@@ -58,4 +58,4 @@ After `npm run build:annotator`, serve the repository root with any static file 
 
 ## Limits
 
-One page per session, rectangles only, and no undo inside the editor.
+One page per session, new annotations are rectangles only, and no undo inside the editor. Points, arrows, lines and polygons drawn in Astra are shown and move with their box.

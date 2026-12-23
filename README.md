@@ -109,6 +109,12 @@ Open it with `?view=evaluation` to vary conditions on a drawing, run up to a cho
 
 Open the app with `?view=assets` to take figures, text and images out of SVGs and documents, arrange them on a canvas and export SVG, PNG or PDF in several sizes. See [docs/asset-studio.md](docs/asset-studio.md). A small browser extension can send it one SVG from a web page: [docs/svg-extension.md](docs/svg-extension.md).
 
+`?view=partial-edit` changes a few chosen parts of an SVG, lists every difference and asks before accepting one outside them. See [docs/partial-edit.md](docs/partial-edit.md).
+
+## Annotations as data
+
+Saved annotations can be opened again on their document, and the search field also finds the document's own text. See [docs/annotation-contract.md](docs/annotation-contract.md). **Export → Training data** writes COCO, YOLO and JSON Lines, split by document: [docs/dataset-export.md](docs/dataset-export.md). What works over time is in [docs/time-axis.md](docs/time-axis.md).
+
 ## Verification and limitations
 
 The recorded three-page run returned **60 AI annotations plus one preserved manual note** in about **124 seconds**. Every AI label matched the seven supplied names. Two model findings remained uncertain. This demonstrates the workflow, not a benchmark of OCR accuracy: small lettering, mathematical glyphs and complex tables still need review.
