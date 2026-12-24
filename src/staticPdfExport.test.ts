@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream, decodePDFRawStream, degrees } from 'pdf-lib';
+import { loadEditablePdf } from './pdfAnnotation';
 import { exportStaticPdf } from './staticPdfExport';
 import type { ConvertedDocument, DocumentAnnotationRecord } from './types';
 
@@ -61,4 +62,19 @@ test('browser export falls back only for absent or empty fragments and rejects i
   await assert.rejects(exportStaticPdf(source, [{
     ...annotation, target: { kind: 'page', page: 1, boundingBox, fragments: [{ ...fragments[0], width: NaN }] },
   }]), { message: /text fragment is invalid/ });
+});
+
+test('a PDF that restricts changes is not exported, and the message says what to do instead', async () => {
+  const pdf = await PDFDocument.create();
+  pdf.addPage([200, 100]);
+  // Any /Encrypt entry marks the file as protected, whatever it allows.
+  const bytes = Buffer.from(Buffer.from(await pdf.save({ useObjectStreams: false })).toString('latin1')
+    .replace(/trailer\s*<</, 'trailer\n<<\n/Encrypt << /Filter /Standard /V 1 /R 2 /P -44 >>'), 'latin1');
+  await assert.rejects(loadEditablePdf(bytes), (error: Error & { status?: number }) => {
+    assert.equal(error.status, 422);
+    assert.match(error.message, /変更が制限.*JSON か CSV.*restricts changes/);
+    return true;
+  });
+  // Broken files keep their own error.
+  await assert.rejects(loadEditablePdf(Buffer.from('%PDF-1.7 nothing')), (error: Error & { status?: number }) => error.status === undefined);
 });
