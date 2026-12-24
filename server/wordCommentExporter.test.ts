@@ -340,8 +340,10 @@ test('anchors an excerpt whose full-width characters the page text normalized', 
   const exported = await exportWordComments(source, [{ id: 'wide', label: '確認', note: '', excerpt: '業務課題一覧(サンプル&ガイド)' }]);
   assert.deepEqual(exported.skipped, []);
   assert.equal(exported.annotationsAnchored, 1);
-  const document = await JSZip.loadAsync(exported.buffer).then((zip) => zip.file('word/document.xml')!.async('string'));
-  const anchored = document.slice(document.indexOf('commentRangeStart'), document.indexOf('commentRangeEnd')).replace(/<[^>]*>/g, '');
+  const xml = await JSZip.loadAsync(exported.buffer).then((zip) => zip.file('word/document.xml')!.async('string'));
+  const rangeStart = new DOMParser().parseFromString(xml, 'application/xml').getElementsByTagNameNS(W, 'commentRangeStart')[0]!;
+  let anchored = '';
+  for (let node = rangeStart.nextSibling; node && node.nodeName !== 'w:commentRangeEnd'; node = node.nextSibling) anchored += node.textContent ?? '';
   assert.ok(anchored.includes('業務課題一覧（サンプル＆ｶﾞｲﾄﾞ）'), anchored);
   assert.ok(!anchored.includes('の説明'), anchored);
 });
