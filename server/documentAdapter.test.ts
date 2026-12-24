@@ -72,16 +72,46 @@ test('PDF search reads only converter-marked text outlines in page order, not ar
   assert.deepEqual(adapter.search('край').map((match) => match.excerpt), ['Отметка: краи\u0306']);
   assert.equal(adapter.getPositionedPageTextBlocks(1).some((block) => block.text.includes('Отметка')), false);
   const slides = new PagedDocumentAdapter('slides.pptx', { ...report, sourceFormat: 'pptx' });
-  assert.deepEqual(slides.getPageText(1), ['Reference: first', 'Reference: Cafe']);
+  assert.deepEqual(slides.getPageText(1), adapter.getPageText(1));
 });
 
-test('a decomposed search query finds composed source text without compatibility folding', () => {
+test('a search reads Japanese words across runs, spacing, ways of writing and wrapped lines', () => {
+  const line = (y: number, content: string, x = 10) => `<text x="${x}" y="${y}" font-size="10">${content}</text>`;
+  const adapter = new PagedDocumentAdapter('contract.docx', {
+    sourceFormat: 'docx', pageCount: 1,
+    pages: [{ number: 1, widthPoints: 200, heightPoints: 200, warningCount: 0, warnings: [],
+      svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">${[
+        line(20, '<tspan>第1条 </tspan><tspan font-weight="700">契約</tspan><tspan>期間</tspan>'),
+        line(40, '注　意　事　項'),
+        line(60, 'ｶﾞｲﾄﾞﾗｲﾝ ＡＢＣ ㍻'),
+        line(80, '⻑野県 葛\u{e0100}城市'),
+        line(100, 'この文書は、個人情報の保'),
+        line(112, '護に関する規程を定める。'),
+        line(150, '品名'), line(150, '数量', 120),
+      ].join('')}</svg>` }],
+  } as unknown as PreviewReport);
+  const found = (query: string) => adapter.search(query).map((match) => match.excerpt);
+  assert.deepEqual(found('契約期間'), ['第1条 契約期間']);
+  assert.deepEqual(found('注意事項'), ['注 意 事 項']);
+  assert.deepEqual(found('ガイドライン'), ['ｶﾞｲﾄﾞﾗｲﾝ ＡＢＣ ㍻']);
+  assert.deepEqual(found('abc'), ['ｶﾞｲﾄﾞﾗｲﾝ ＡＢＣ ㍻']);
+  assert.deepEqual(found('平成'), ['ｶﾞｲﾄﾞﾗｲﾝ ＡＢＣ ㍻']);
+  assert.deepEqual(found('長野県'), ['⻑野県 葛\u{e0100}城市']);
+  assert.deepEqual(found('葛城市'), ['⻑野県 葛\u{e0100}城市']);
+  // Cut by the end of a line.
+  assert.deepEqual(found('個人情報の保護'), ['個人情報の保護']);
+  // Side by side in a table is not one word.
+  assert.deepEqual(found('品名数量'), []);
+});
+
+test('a search finds a word however its letters are written, but not one with other accents', () => {
   const adapter = new PagedDocumentAdapter('ordinary.pdf', {
     sourceFormat: 'PDF', pageCount: 1,
     pages: [{ number: 1, widthPoints: 200, heightPoints: 100, warningCount: 0, warnings: [],
       svg: '<svg><text>Café</text><text>Ｃａｆé</text></svg>' }],
   } as unknown as PreviewReport);
-  assert.deepEqual(adapter.search(' Cafe\u0301 ').map((match) => match.excerpt), ['Café']);
+  assert.deepEqual(adapter.search(' Cafe\u0301 ').map((match) => match.excerpt), ['Café', 'Ｃａｆé']);
+  assert.deepEqual(adapter.search('Cafe'), []);
 });
 
 test('PDF search reads words across per-glyph tspans in the document-svg preview', async () => {

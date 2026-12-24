@@ -2014,7 +2014,7 @@ test('search_page_text includes late hits in the original script without changin
     ...[319, 341, 600].map((n) => '測'.repeat(n) + query + '。'),
     'İ'.repeat(400) + query + '。'.repeat(500), // Lowercasing the prefix can change its length.
     '🌸'.repeat(201) + '値' + query + '🌸'.repeat(200),
-    '測'.repeat(450) + query + '\u0301'.repeat(400),
+    '測'.repeat(450) + query + ' ' + '\u0301'.repeat(400),
     '最初' + query + '測'.repeat(700) + '次' + query,
     ...Array.from({ length: 2 }, (_, i) => '欄' + i + query),
   ];

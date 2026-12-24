@@ -11,6 +11,7 @@ import { documentExportStore } from './documentExportStore';
 import { SpreadsheetDocumentAdapter, type SpreadsheetCellChange, type SpreadsheetValue } from './spreadsheetAdapter';
 import { PagedDocumentAdapter, type DocumentAdapter, type DocumentOutline } from './documentAdapter';
 import { pageSearchExcerpt } from './searchExcerpt';
+import { foldForSearch } from '../src/searchText';
 import { privateRecordStore } from './privateRecordStore';
 import { findPositionedTextTargets, parsePositionedTextLines, type PositionedTextBlock, type PositionedTextTarget } from './textTarget';
 import { runAnnotationValidator, type ValidatedFinding, type ValidatorAnnotation } from './annotationValidator';
@@ -1335,15 +1336,15 @@ export async function runDocumentAgent(args: {
     description: 'Search extracted text on the currently open page for a phrase or topic. Match text is returned in short snippets to keep long document runs within context. Scanned content may only appear in the supplied page image.',
     parameters: z.object({ query: z.string().min(1).max(200) }).strict(),
     execute: async ({ query }) => {
-      const normalizedQuery = query.trim().toLocaleLowerCase();
+      const { text: foldedQuery } = foldForSearch(query);
       let totalMatches = 0;
       const matches: string[] = [];
       for (const line of navigation.currentPageTextLines) {
-        const lower = line.toLocaleLowerCase();
-        const index = lower.indexOf(normalizedQuery);
+        const folded = foldForSearch(line);
+        const index = foldedQuery ? folded.text.indexOf(foldedQuery) : -1;
         if (index < 0) continue;
         totalMatches++;
-        if (matches.length < 8) matches.push(pageSearchExcerpt(line, lower, index, normalizedQuery.length, 320));
+        if (matches.length < 8) matches.push(pageSearchExcerpt(line, folded.starts[index]!, folded.ends[index + foldedQuery.length - 1]!, 320));
       }
       recordToolActivity({ toolName: 'search_page_text', phase: 'Searching', detail: `Searched page ${navigation.currentPage} for “${query.trim()}”; ${matches.length} text match${matches.length === 1 ? '' : 'es'}.`, status: 'complete', pageNumber: navigation.currentPage });
       return JSON.stringify({ pageNumber: navigation.currentPage, query: query.trim(), matches, totalMatches, note: navigation.currentPageTextLines.length ? undefined : 'No extractable text; inspect the page image.' });
