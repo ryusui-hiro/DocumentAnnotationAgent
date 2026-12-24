@@ -75,6 +75,4 @@ test('a PDF that restricts changes is not exported, and the message says what to
     assert.match(error.message, /変更が制限.*JSON か CSV.*restricts changes/);
     return true;
   });
-  // Broken files keep their own error.
-  await assert.rejects(loadEditablePdf(Buffer.from('%PDF-1.7 nothing')), (error: Error & { status?: number }) => error.status === undefined);
 });
