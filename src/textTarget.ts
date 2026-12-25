@@ -1,4 +1,5 @@
 import { DOMParser, type Element as XmlElement, type Node as XmlNode } from '@xmldom/xmldom';
+import { foldForSearch, isCjk } from './searchText';
 import type { NormalizedTextBox, TextAnchor } from './types';
 
 export type PositionedTextBlock = {
@@ -162,6 +163,11 @@ function unionBoxes(boxes: NormalizedTextBox[]): NormalizedTextBox | null {
   return { x: left, y: top, width: right - left, height: bottom - top };
 }
 
+/** The dakuten or handakuten that follows a kana as a character of its own. */
+function isVoicingMark(character: string) {
+  return character === '\u3099' || character === '\u309a';
+}
+
 function normalizeVisibleText(value: string, boxes: Array<NormalizedTextBox | undefined>) {
   const output: string[] = [];
   const characterBoxes: Array<NormalizedTextBox | undefined> = [];
@@ -183,6 +189,14 @@ function normalizeVisibleText(value: string, boxes: Array<NormalizedTextBox | un
         characterBoxes.push(boxes[sourceIndex]);
         sourceStarts.push(sourceIndex);
         sourceEnds.push(sourceIndex + 1);
+        continue;
+      }
+      if (isVoicingMark(character) && output.length && output.at(-1) !== ' ') {
+        // `ｶﾞ` is one kana written with two characters.
+        output[output.length - 1] = (output.at(-1)! + character).normalize('NFC');
+        const merged = unionBoxes([characterBoxes.at(-1), boxes[sourceIndex]].filter((box): box is NormalizedTextBox => Boolean(box)));
+        if (merged) characterBoxes[characterBoxes.length - 1] = merged;
+        sourceEnds[sourceEnds.length - 1] = sourceIndex + 1;
         continue;
       }
       output.push(character);
@@ -373,6 +387,11 @@ function normalizeForSearch(line: PositionedTextBlock): NormalizedLine {
         boxes.push(line.characterBoxes?.[sourceIndex]);
         sourceStarts.push(sourceIndex);
         sourceEnds.push(sourceIndex + 1);
+      } else if (isVoicingMark(character) && text.length && text.at(-1) !== ' ') {
+        text[text.length - 1] = (text.at(-1)! + character).normalize('NFC');
+        const merged = unionBoxes([boxes.at(-1), line.characterBoxes?.[sourceIndex]].filter((box): box is NormalizedTextBox => Boolean(box)));
+        if (merged) boxes[boxes.length - 1] = merged;
+        sourceEnds[sourceEnds.length - 1] = sourceIndex + 1;
       } else {
         text.push(character);
         boxes.push(line.characterBoxes?.[sourceIndex]);
@@ -426,6 +445,45 @@ export function findPositionedTextTargets(lines: Array<string | PositionedTextBl
   }
   fullText = fullText.trimEnd();
   const targets = new Map<number, PositionedTextTarget>();
+  // The match runs over `parts`: a stretch of each line, counted in the normalized line.
+  const addTarget = (parts: Array<{ line: number; start: number; end: number }>) => {
+    const fragments: NormalizedTextBox[] = [];
+    let exact = '';
+    for (const part of parts) {
+      const line = normalizedLines[part.line]!;
+      const fragment = boxForMatchedCharacters(positioned[part.line]!, line, part.start, part.end);
+      if (fragment) fragments.push(fragment);
+      const sourceStart = line.sourceStarts[part.start] ?? 0;
+      const sourceEnd = line.sourceEnds[part.end - 1] ?? sourceStart + 1;
+      const excerpt = sliceCodePoints(positioned[part.line]!.text, sourceStart, sourceEnd);
+      const wrapped = isCjk(Array.from(exact).at(-1)) && isCjk(Array.from(excerpt)[0]);
+      exact += exact && !wrapped ? ` ${excerpt}` : excerpt;
+    }
+    const boundingBox = unionBoxes(fragments);
+    const first = parts[0];
+    const last = parts.at(-1);
+    if (!boundingBox || !first || !last) return;
+    const globalStart = pageOffsets[first.line]! + first.start;
+    const globalEnd = pageOffsets[last.line]! + last.end;
+    if (targets.has(globalStart)) return;
+    exact = exact.replace(/\s+/gu, ' ').trim() || query.trim();
+    targets.set(globalStart, {
+      excerpt: exact,
+      boundingBox,
+      fragments,
+      textAnchor: {
+        quote: {
+          exact,
+          prefix: fullText.slice(Math.max(0, globalStart - 40), globalStart),
+          suffix: fullText.slice(globalEnd, Math.min(fullText.length, globalEnd + 40)),
+        },
+        position: { start: globalStart, end: globalEnd, unit: 'normalized-page-text' },
+      },
+      lineStart: positioned[first.line]!.lineNumber,
+      lineEnd: positioned[last.line]!.lineNumber,
+      occurrences: 0,
+    });
+  };
 
   for (let start = 0; start < normalizedLines.length && targets.size < boundedLimit; start += 1) {
     const group = normalizedLines.slice(start, Math.min(normalizedLines.length, start + 4));
@@ -439,51 +497,84 @@ export function findPositionedTextTargets(lines: Array<string | PositionedTextBl
     let matchStart = 0;
     while (targets.size < boundedLimit && (matchStart = groupText.indexOf(normalizedQuery, matchStart)) >= 0) {
       const matchEnd = matchStart + normalizedQuery.length;
-      const fragments: NormalizedTextBox[] = [];
-      const excerpts: string[] = [];
-      let firstMatchedLine = -1;
-      let lastMatchedLine = -1;
+      const parts: Array<{ line: number; start: number; end: number }> = [];
       for (let index = 0; index < group.length; index += 1) {
-        const line = group[index]!;
         const lineStart = groupOffsets[index]!;
-        const lineEnd = lineStart + line.text.length;
         const localStart = Math.max(matchStart, lineStart) - lineStart;
-        const localEnd = Math.min(matchEnd, lineEnd) - lineStart;
-        if (localStart >= localEnd) continue;
-        const fragment = boxForMatchedCharacters(positioned[start + index]!, line, localStart, localEnd);
-        if (fragment) fragments.push(fragment);
-        const sourceStart = line.sourceStarts[localStart] ?? 0;
-        const sourceEnd = line.sourceEnds[localEnd - 1] ?? sourceStart + 1;
-        excerpts.push(sliceCodePoints(positioned[start + index]!.text, sourceStart, sourceEnd));
-        if (firstMatchedLine < 0) firstMatchedLine = start + index;
-        lastMatchedLine = start + index;
+        const localEnd = Math.min(matchEnd, lineStart + group[index]!.text.length) - lineStart;
+        if (localStart < localEnd) parts.push({ line: start + index, start: localStart, end: localEnd });
       }
-      const boundingBox = unionBoxes(fragments);
-      if (boundingBox && firstMatchedLine >= 0 && lastMatchedLine >= firstMatchedLine) {
-        const globalStart = pageOffsets[start]! + matchStart;
-        const globalEnd = pageOffsets[start]! + matchEnd;
-        const exact = excerpts.join(' ').replace(/\s+/gu, ' ').trim() || query.trim();
-        if (!targets.has(globalStart)) {
-          targets.set(globalStart, {
-            excerpt: exact,
-            boundingBox,
-            fragments,
-            textAnchor: {
-              quote: {
-                exact,
-                prefix: fullText.slice(Math.max(0, globalStart - 40), globalStart),
-                suffix: fullText.slice(globalEnd, Math.min(fullText.length, globalEnd + 40)),
-              },
-              position: { start: globalStart, end: globalEnd, unit: 'normalized-page-text' },
-            },
-            lineStart: positioned[firstMatchedLine]!.lineNumber,
-            lineEnd: positioned[lastMatchedLine]!.lineNumber,
-            occurrences: countOccurrences(fullText, normalizedQuery),
-          });
-        }
-      }
+      addTarget(parts);
       matchStart = matchEnd;
     }
   }
-  return [...targets.values()];
+  if (targets.size) {
+    const occurrences = countOccurrences(fullText, normalizedQuery);
+    return [...targets.values()].map((target) => ({ ...target, occurrences }));
+  }
+
+  // Not written as asked for: look again with the ways of writing folded, and
+  // with lines that continue one another read as one.
+  const { text: foldedQuery } = foldForSearch(query);
+  if (!foldedQuery) return [];
+  const foldedLines = positioned.map((line) => foldForSearch(line.text));
+  let occurrences = 0;
+  for (let first = 0; first < positioned.length; first += 1) {
+    if (!foldedLines[first]!.text) continue;
+    let text = '';
+    const origins: Array<{ line: number; unit: number }> = [];
+    for (let line = first; line < Math.min(positioned.length, first + 4); line += 1) {
+      const folded = foldedLines[line]!;
+      if (!folded.text) continue;
+      if (text) {
+        if (!continuesLine(positioned[origins.at(-1)!.line]!, positioned[line]!)) break;
+        if (!isCjk(Array.from(text).at(-1)) && !isCjk(Array.from(folded.text)[0])) {
+          text += ' ';
+          origins.push({ line, unit: -1 });
+        }
+      }
+      text += folded.text;
+      for (let unit = 0; unit < folded.text.length; unit += 1) origins.push({ line, unit });
+    }
+    for (let index = text.indexOf(foldedQuery); index >= 0; index = text.indexOf(foldedQuery, index + foldedQuery.length)) {
+      // A match that starts on a later line is found when that line is first.
+      if (origins[index]!.line !== first) break;
+      occurrences += 1;
+      if (targets.size >= boundedLimit) continue;
+      const parts: Array<{ line: number; start: number; end: number }> = [];
+      for (const { line, unit } of origins.slice(index, index + foldedQuery.length)) {
+        if (unit < 0) continue;
+        const { start, end } = normalizedRange(positioned[line]!.text, normalizedLines[line]!, foldedLines[line]!.starts[unit]!, foldedLines[line]!.ends[unit]!);
+        const part = parts.at(-1);
+        if (part?.line === line) part.end = Math.max(part.end, end);
+        else parts.push({ line, start, end });
+      }
+      addTarget(parts);
+    }
+  }
+  return [...targets.values()].map((target) => ({ ...target, occurrences }));
+}
+
+/** Where a stretch of the original line, in UTF-16 units, is in the normalized one. */
+function normalizedRange(source: string, line: NormalizedLine, from: number, to: number) {
+  const first = Array.from(source.slice(0, from)).length;
+  const last = Array.from(source.slice(0, to)).length;
+  const start = line.sourceEnds.findIndex((end) => end > first);
+  const next = line.sourceStarts.findIndex((value) => value >= last);
+  const end = next < 0 ? line.sourceStarts.length : next;
+  return { start: Math.max(0, start), end: Math.max(end, Math.max(0, start) + 1) };
+}
+
+/** Whether `next` goes on where `line` ends: the line below it, or the piece right after it. */
+function continuesLine(line: PositionedTextBlock, next: PositionedTextBlock) {
+  const a = line.boundingBox;
+  const b = next.boundingBox;
+  const height = Math.min(a.height, b.height);
+  const characterWidth = a.width / Math.max(1, Array.from(line.text).length);
+  if (Math.abs(a.y - b.y) < height * 0.5) {
+    const gap = b.x - (a.x + a.width);
+    return Math.abs(gap) < characterWidth;
+  }
+  const below = b.y - (a.y + a.height);
+  return b.y > a.y && below < height * 1.5 && b.x < a.x + a.width && a.x < b.x + b.width;
 }
