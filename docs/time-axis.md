@@ -14,6 +14,6 @@ In the video workspace a person can add a range, set its start and end, confirm 
 
 ## Open
 
-- A document element can't be marked *at a time*: document-svg 2.3.0 describes no layers or timing. Later versions define experimental `TimeRangeSelector` and `LayerSelector`; Astra does not read them.
+- A document element can't be marked *at a time*: document-svg defines experimental `TimeRangeSelector` and `LayerSelector` since 2.4.0; Astra does not read them yet.
 - Subtitles can't be edited.
 - Time ranges are not part of the [annotation contract](annotation-contract.md), so training data doesn't include them.

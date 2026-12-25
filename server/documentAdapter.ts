@@ -6,7 +6,8 @@ import { appendPdfTextComment } from '../src/pdfAnnotation';
 import { documentAnnotationsToCsv } from './annotationCsv';
 import { documentLayout } from './layoutIdentity';
 import { pageSearchExcerpt } from './searchExcerpt';
-import { extractPositionedTextBlocks, type PositionedTextBlock } from './textTarget';
+import { extractPositionedTextBlocks, findPositionedTextTargets, type PositionedTextBlock } from './textTarget';
+import { foldForSearch } from '../src/searchText';
 
 export type DocumentLocation =
   | { kind: 'page'; pageNumber: number }
@@ -96,26 +97,7 @@ function fail(message: string, status = 404): Error & { status: number } {
   return Object.assign(new Error(message), { status });
 }
 
-function decodeXml(value: string) {
-  return value.replace(/&(#x[\da-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (entity, code: string) => {
-    if (code.toLowerCase() === 'amp') return '&';
-    if (code.toLowerCase() === 'lt') return '<';
-    if (code.toLowerCase() === 'gt') return '>';
-    if (code.toLowerCase() === 'quot') return '"';
-    if (code.toLowerCase() === 'apos') return "'";
-    const hexadecimal = code.toLowerCase().startsWith('#x');
-    const numeric = hexadecimal ? Number.parseInt(code.slice(2), 16) : Number.parseInt(code.slice(1), 10);
-    try { return Number.isFinite(numeric) ? String.fromCodePoint(numeric) : entity; } catch { return entity; }
-  });
-}
-
-function extractSvgText(svg: string) {
-  return [...svg.matchAll(/<text\b[^>]*>([\s\S]*?)<\/text\s*>/gi)]
-    .map((match) => decodeXml(match[1]!.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()))
-    .filter(Boolean);
-}
-
-function extractPdfSearchText(svg: string) {
+function extractSearchText(svg: string) {
   // Read mixed pages once in source order. An outline label is a navigation
   // hint, not character geometry: never synthesize selectable text from it.
   const elements = new DOMParser().parseFromString(svg, 'image/svg+xml').getElementsByTagName('*');
@@ -241,7 +223,7 @@ export class PagedDocumentAdapter implements DocumentAdapter {
     if (cached) return [...cached];
     const view = this.inspect({ kind: 'page', pageNumber });
     if (view.kind !== 'page') return [];
-    const lines = this.report.sourceFormat.toLowerCase() === 'pdf' ? extractPdfSearchText(view.svg) : extractSvgText(view.svg);
+    const lines = extractSearchText(view.svg);
     this.textCache.set(pageNumber, lines);
     return [...lines];
   }
@@ -282,23 +264,26 @@ export class PagedDocumentAdapter implements DocumentAdapter {
   }
 
   search(query: string, limit = 20, excerptLimit: 200 | 300 = 300): DocumentSearchResult[] {
-    const pdf = this.report.sourceFormat.toLowerCase() === 'pdf';
-    const searchKey = (value: string) => (pdf ? value.normalize('NFC').replace(/\s+/gu, ' ') : value).toLocaleLowerCase();
-    const normalizedQuery = searchKey(query.trim());
-    if (normalizedQuery.length < 2) return [];
+    const { text: foldedQuery } = foldForSearch(query);
+    if (foldedQuery.length < 2) return [];
     const boundedLimit = Math.min(Math.max(Math.floor(limit), 1), 50);
     const results: DocumentSearchResult[] = [];
     for (const page of this.report.pages) {
       if (results.length >= boundedLimit) break;
-      const lines = this.getPageText(page.number);
-      for (const line of lines) {
-        const key = searchKey(line);
-        const index = key.indexOf(normalizedQuery);
-        if (index >= 0) {
-          const excerpt = pageSearchExcerpt(line, key, index, normalizedQuery.length, excerptLimit === 200 ? 200 : 300, pdf);
-          results.push({ location: { kind: 'page', pageNumber: page.number }, excerpt, matchType: 'text' });
-          if (results.length >= boundedLimit) break;
-        }
+      const found = results.length;
+      const location = { kind: 'page' as const, pageNumber: page.number };
+      for (const line of this.getPageText(page.number)) {
+        const folded = foldForSearch(line);
+        const index = folded.text.indexOf(foldedQuery);
+        if (index < 0) continue;
+        const excerpt = pageSearchExcerpt(line, folded.starts[index]!, folded.ends[index + foldedQuery.length - 1]!, excerptLimit === 200 ? 200 : 300);
+        results.push({ location, excerpt, matchType: 'text' });
+        if (results.length >= boundedLimit) break;
+      }
+      if (results.length > found) continue;
+      // Words the page breaks across lines, or draws in several pieces.
+      for (const target of findPositionedTextTargets(this.getPositionedPageTextBlocks(page.number), query, Math.min(20, boundedLimit - results.length))) {
+        results.push({ location, excerpt: target.excerpt.slice(0, excerptLimit === 200 ? 200 : 300), matchType: 'text' });
       }
     }
     return results;
