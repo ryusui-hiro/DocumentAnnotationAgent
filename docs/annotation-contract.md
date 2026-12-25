@@ -21,11 +21,11 @@ Coordinates in a record are page points from the top-left corner. Inside the app
 - **The rectangle is always there.** Shapes, elements and quotes add to it, so a reader that knows only rectangles can still place every annotation.
 - **Element links are worked out, not stored in the workspace.** They follow from the box and the elements of the page when a record is made. An ID that the converter did not write is never made up; such an annotation says *Position only*.
 - **`proposed` is not `accepted`.** A model that reports no doubt has not been checked by a person. Training data can be limited to `human: true`.
-- **document-svg converts, Astra annotates.** Page geometry, element IDs and `data-source-id` come from document-svg 2.3.0. Astra reads them and does not recalculate them.
+- **document-svg converts, Astra annotates.** Page geometry, element IDs and `data-source-id` come from document-svg 2.4.0. Astra reads them and does not recalculate them.
 
 ## The same words as document-svg
 
-document-svg closed issue #120 and publishes an annotation schema 1.0. It came after release 2.3.0, which Astra uses, so Astra reads and writes the format itself and calls none of the SDK's functions. Compared with commit `f2edacd`:
+document-svg closed issue #120 and publishes an annotation schema 1.0. Astra was written against release 2.3.0, which did not have it, so Astra reads and writes the format itself and calls none of the SDK's functions, also now that it uses 2.4.0. Compared with commit `f2edacd`:
 
 | | document-svg 1.0 | Astra 1.1 |
 |---|---|---|
