@@ -71,3 +71,23 @@ test('keeps repeated text matches as separate ambiguous targets', () => {
 test('does not offer text selection when no positioned text is available', () => {
   assert.deepEqual(findPositionedTextTargets(['Scanned page with no extracted positions.'], 'scanned page'), []);
 });
+
+test('places a word that a line break or a way of writing keeps apart', () => {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">
+    <text x="10" y="100" font-size="10">個人情報の保</text>
+    <text x="10" y="112" font-size="10">護に関する規程</text>
+    <text x="10" y="150" font-size="10">ｶﾞｲﾄﾞ</text>
+  </svg>`;
+  const blocks = extractPositionedTextBlocks(svg);
+  const [wrapped] = findPositionedTextTargets(blocks, '保護に');
+  assert.equal(wrapped?.excerpt, '保護に');
+  assert.equal(wrapped?.fragments.length, 2);
+  assert.equal(wrapped?.occurrences, 1);
+  assert.deepEqual([wrapped?.lineStart, wrapped?.lineEnd], [0, 1]);
+  assert.ok(wrapped!.fragments[0]!.x > wrapped!.fragments[1]!.x);
+  // The quote kept with an annotation finds the same place again.
+  assert.deepEqual(findPositionedTextTargets(blocks, wrapped!.textAnchor.quote.exact)[0]?.boundingBox, wrapped!.boundingBox);
+  const [halfWidth] = findPositionedTextTargets(blocks, 'ガイド');
+  assert.equal(halfWidth?.excerpt, 'ガイド');
+  assert.equal(halfWidth?.fragments.length, 1);
+});
