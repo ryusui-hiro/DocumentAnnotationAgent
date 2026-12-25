@@ -1,4 +1,4 @@
-import { PDFHexString, PDFName, PDFString, type PDFPage } from 'pdf-lib';
+import { PDFDocument, PDFHexString, PDFName, PDFString, type PDFPage } from 'pdf-lib';
 
 export interface PdfTextCommentInput {
   id: string;
@@ -42,4 +42,18 @@ export function appendPdfTextComment(page: PDFPage, input: PdfTextCommentInput):
     M: PDFString.fromDate(new Date()),
   });
   page.node.addAnnot(page.doc.context.register(comment));
+}
+
+/**
+ * Open a PDF to write annotations into it. A PDF can be readable and still
+ * restrict changes; such a file is left as its author protected it.
+ */
+export async function loadEditablePdf(source: Uint8Array): Promise<PDFDocument> {
+  try {
+    return await PDFDocument.load(source);
+  } catch (error) {
+    // pdf-lib's error classes do not survive `instanceof`.
+    if (!(error instanceof Error) || !error.message.includes('is encrypted')) throw error;
+    throw Object.assign(new Error('このPDFは変更が制限されているため、注釈を書き込んだPDFを作れません。注釈は JSON か CSV で書き出せます。制限のない元のPDFがあれば、それを開いてください。 / This PDF restricts changes, so annotations cannot be written into it. Export them as JSON or CSV, or open an unrestricted original.'), { status: 422 });
+  }
 }

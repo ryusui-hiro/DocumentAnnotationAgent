@@ -1,5 +1,5 @@
-import { PDFDocument, rgb } from 'pdf-lib';
-import { appendPdfTextComment } from './pdfAnnotation';
+import { rgb } from 'pdf-lib';
+import { appendPdfTextComment, loadEditablePdf } from './pdfAnnotation';
 import type { ConvertedDocument, DocumentAnnotationRecord, NormalizedTextBox } from './types';
 
 type StaticPdfSource = {
@@ -20,7 +20,7 @@ function isValidBox(box: NormalizedTextBox): boolean {
 export async function exportStaticPdf(source: StaticPdfSource, records: DocumentAnnotationRecord[]): Promise<Response> {
   if (source.document.fileType !== 'pdf') throw failure('Native Office export requires a document API server. Use Annotated PDF, PNG or structured exports in browser mode.', 501);
   if (!Array.isArray(records) || records.length > 500) throw failure('The annotation list is invalid or too large.');
-  const pdf = await PDFDocument.load(source.sourceBuffer);
+  const pdf = await loadEditablePdf(source.sourceBuffer);
   for (const record of records) {
     if (record.documentId !== source.document.documentId || record.sourceHash && record.sourceHash !== source.document.sourceHash) throw failure('An annotation belongs to a different source document.', 409);
     if (['needs_review', 'rejected'].includes(record.status)) continue;

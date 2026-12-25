@@ -2,7 +2,7 @@ import { DOMParser } from '@xmldom/xmldom';
 import type { PreviewReport } from 'document-svg';
 import sharp from 'sharp';
 import type { Annotation, DocumentAnnotationRecord } from '../src/types';
-import { appendPdfTextComment } from '../src/pdfAnnotation';
+import { appendPdfTextComment, loadEditablePdf } from '../src/pdfAnnotation';
 import { documentAnnotationsToCsv } from './annotationCsv';
 import { documentLayout } from './layoutIdentity';
 import { pageSearchExcerpt } from './searchExcerpt';
@@ -421,7 +421,7 @@ export class PagedDocumentAdapter implements DocumentAdapter {
     const { PDFDocument, StandardFonts, degrees, rgb } = await import('pdf-lib');
     const preserveSourcePdf = this.report.sourceFormat.toLowerCase() === 'pdf' && this.sourceBuffer !== undefined;
     const pdf = preserveSourcePdf
-      ? await PDFDocument.load(Uint8Array.from(this.sourceBuffer!))
+      ? await loadEditablePdf(Uint8Array.from(this.sourceBuffer!))
       : await PDFDocument.create();
     if (!preserveSourcePdf) {
       pdf.setTitle(`${this.fileName} · Annotated`);
