@@ -333,3 +333,24 @@ test('removes XML 1.0-invalid control characters from Word comment text fields',
   assert.match(text, /Reason: reason text/u);
   assert.match(text, /Evidence: Either party may/u);
 });
+
+test('anchors an excerpt whose full-width characters the page text normalized', async () => {
+  const text = '・DG-101＿業務課題一覧（サンプル＆ｶﾞｲﾄﾞ）の説明';
+  const source = await makeDocx({ documentXml: `<w:document xmlns:w="${W}"><w:body><w:p><w:r><w:t>${text}</w:t></w:r></w:p><w:sectPr/></w:body></w:document>` });
+  const exported = await exportWordComments(source, [{ id: 'wide', label: '確認', note: '', excerpt: '業務課題一覧(サンプル&ガイド)' }]);
+  assert.deepEqual(exported.skipped, []);
+  assert.equal(exported.annotationsAnchored, 1);
+  const xml = await JSZip.loadAsync(exported.buffer).then((zip) => zip.file('word/document.xml')!.async('string'));
+  const rangeStart = new DOMParser().parseFromString(xml, 'application/xml').getElementsByTagNameNS(W, 'commentRangeStart')[0]!;
+  let anchored = '';
+  for (let node = rangeStart.nextSibling; node && node.nodeName !== 'w:commentRangeEnd'; node = node.nextSibling) anchored += node.textContent ?? '';
+  assert.ok(anchored.includes('業務課題一覧（サンプル＆ｶﾞｲﾄﾞ）'), anchored);
+  assert.ok(!anchored.includes('の説明'), anchored);
+});
+
+test('anchors text that holds the marks Word leaves at page breaks, bookmarks and spelling errors', async () => {
+  const source = await makeDocx({ documentXml: `<w:document xmlns:w="${W}"><w:body><w:p><w:r><w:lastRenderedPageBreak/><w:t>変更</w:t></w:r><w:bookmarkStart w:id="1" w:name="_Toc1"/><w:proofErr w:type="spellStart"/><w:r><w:t>履歴</w:t></w:r><w:proofErr w:type="spellEnd"/><w:bookmarkEnd w:id="1"/></w:p><w:sectPr/></w:body></w:document>` });
+  const exported = await exportWordComments(source, [{ id: 'heading', label: '確認', note: '', excerpt: '変更履歴' }]);
+  assert.deepEqual(exported.skipped, []);
+  assert.equal(exported.annotationsAnchored, 1);
+});

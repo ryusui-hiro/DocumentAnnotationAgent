@@ -37,9 +37,13 @@ function parseXml(xml: string, partName: string) {
   return document;
 }
 
+// Page text is NFKC-normalized before it reaches an annotation, so `（ア）＆Ｂ` in the
+// document is `(ア)&B` in the excerpt. Both sides are compared in that form.
 function normalizedText(value: string) {
-  return value.replace(/[\u00a0\u2007\u202f]/g, ' ').replace(/\s+/g, ' ').trim().toLocaleLowerCase();
+  return value.normalize('NFKC').replace(/\s+/g, ' ').trim().toLocaleLowerCase();
 }
+
+const graphemes = new Intl.Segmenter();
 
 interface WordCharacterPosition {
   startNode: XmlNode;
@@ -75,12 +79,10 @@ function paragraphTextIndex(paragraph: XmlElement): ParagraphTextIndex {
     if (!run) continue;
     for (let node = textElement.firstChild; node; node = node.nextSibling) {
       if (node.nodeType !== node.TEXT_NODE) continue;
-      const value = node.nodeValue ?? '';
-      for (let offset = 0; offset < value.length;) {
-        const codePoint = value.codePointAt(offset);
-        if (codePoint === undefined) break;
-        const character = String.fromCodePoint(codePoint);
-        const length = character.length;
+      // Whole graphemes, because half-width `ｶﾞ` becomes the one character `ガ`.
+      for (const { segment, index: offset } of graphemes.segment(node.nodeValue ?? '')) {
+        const character = segment.normalize('NFKC');
+        const length = segment.length;
         const source: WordCharacterPosition = {
           startNode: node as unknown as XmlNode,
           startOffset: offset,
@@ -89,7 +91,7 @@ function paragraphTextIndex(paragraph: XmlElement): ParagraphTextIndex {
           endOffset: offset + length,
           endRun: run,
         };
-        if (/\s/.test(character)) {
+        if (/^\s+$/.test(character)) {
           if (text.endsWith(' ')) {
             positions[positions.length - 1] = { ...positions[positions.length - 1]!, endNode: source.endNode, endOffset: source.endOffset, endRun: source.endRun };
           } else {
@@ -101,7 +103,6 @@ function paragraphTextIndex(paragraph: XmlElement): ParagraphTextIndex {
           text += lowered;
           for (let index = 0; index < lowered.length; index += 1) positions.push(source);
         }
-        offset += length;
       }
     }
   }
@@ -243,6 +244,11 @@ function insertExactCommentRange(document: XmlDocument, paragraph: XmlElement, m
   appendCommentReference(document, paragraph, endChild, id);
 }
 
+// Word leaves these in a run wherever a page, line or tab stop happens to fall.
+const layoutMarks = new Set(['lastRenderedPageBreak', 'tab', 'br', 'cr']);
+// Markers beside the runs of a paragraph; a comment range may hold them.
+const paragraphMarkers = new Set(['bookmarkStart', 'bookmarkEnd', 'proofErr']);
+
 function isSimpleTextRun(run: XmlElement) {
   let hasText = false;
   for (let child = run.firstChild; child; child = child.nextSibling) {
@@ -250,7 +256,7 @@ function isSimpleTextRun(run: XmlElement) {
     if (child.nodeType !== child.ELEMENT_NODE) return false;
     const element = child as XmlElement;
     if (element.namespaceURI !== wordNamespace) return false;
-    if (element.localName === 'rPr') continue;
+    if (element.localName === 'rPr' || layoutMarks.has(element.localName ?? '')) continue;
     if (element.localName !== 't') return false;
     hasText = true;
   }
@@ -279,6 +285,7 @@ function canInsertExactCommentRange(paragraph: XmlElement, match: MatchedWordExc
     if (isWhitespaceTextNode(child)) continue;
     if (!isElementNode(child)) return false;
     const element = child as XmlElement;
+    if (element.namespaceURI === wordNamespace && paragraphMarkers.has(element.localName ?? '')) continue;
     if (element.namespaceURI !== wordNamespace || element.localName !== 'r' || !isSimpleTextRun(element)) return false;
     if (child === endRun) {
       betweenEndRuns = true;
