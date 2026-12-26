@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
 import { preview, type PreviewReport } from 'document-svg';
+import { centerAcrossPreview, fitCenteredHeadings } from './centerAcross';
 import { previewRasterImage, rasterImageExtensions } from './imagePreview';
 
 export const documentExtensions = new Set(['.pdf', '.docx', '.pptx', '.xlsx']);
@@ -48,13 +49,23 @@ export async function convertDocumentBuffer(originalName: string, content: Buffe
       maxSvgBytes: 32 * 1024 * 1024,
       maxTotalSvgBytes: 128 * 1024 * 1024,
     };
+    let original: PreviewReport;
     try {
-      return await preview(inputPath, { ...limits, maxPages: maxOpenPages });
+      original = await preview(inputPath, { ...limits, maxPages: maxOpenPages });
     } catch (error) {
       if (!isPageLimitError(error)) throw error;
       // Long documents open at their first pages rather than not at all.
-      return firstPages(await preview(inputPath, { ...limits, maxPages: maxConvertedPages }), maxOpenPages);
+      original = firstPages(await preview(inputPath, { ...limits, maxPages: maxConvertedPages }), maxOpenPages);
     }
+    if (extension !== '.xlsx') return original;
+    const adjusted = await centerAcrossPreview(content);
+    if (adjusted === content || adjusted.length > limits.maxInputBytes) return original;
+    try {
+      await writeFile(inputPath, adjusted);
+      const result = await preview(inputPath, { ...limits, maxPages: maxConvertedPages });
+      for (const page of result.pages) page.svg = fitCenteredHeadings(page.svg);
+      return firstPages(result, maxOpenPages);
+    } catch { return original; }
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

@@ -328,3 +328,40 @@ test('reports annotations that point outside the slide list and leaves the sourc
   assert.equal(result.skipped[0]?.reason, 'slide_out_of_range');
   assert.equal(result.buffer, source);
 });
+
+test('sizes Japanese labels to fit their text for narrow regions and near the right edge', async () => {
+  const label = 'クレジットカード請求額';
+  const slideWidth = 9_144_000;
+  const requiredWidth = Array.from(label).length * 114_300 + 45_720 * 2;
+  const source = await makePptx();
+  const result = await exportPowerPointAnnotations(source, [
+    { id: 'narrow-amount', x: 0.53 },
+    { id: 'right-edge-amount', x: 0.9 },
+  ].map(({ id, x }) => ({
+    id, pageNumber: 1, x, y: 0.2, width: 0.08, height: 0.04,
+    label, note: '', reason: '請求額の確認が必要です。', excerpt: '50万円',
+    reviewPriority: 'medium' as const, color: '#4F81BD', source: 'ai' as const,
+  })));
+  assert.equal(result.annotationsAdded, 2);
+
+  const output = await JSZip.loadAsync(result.buffer);
+  const slide = new DOMParser().parseFromString(await output.file('ppt/slides/slide2.xml')!.async('string'), 'application/xml');
+  const labelBounds = (id: string) => {
+    const shape = Array.from(slide.getElementsByTagNameNS(P, 'sp')).find((item) =>
+      item.getElementsByTagNameNS(P, 'cNvPr').item(0)?.getAttribute('name') === `AS ${id} label`);
+    assert.ok(shape, `label shape for ${id} should exist`);
+    assert.equal(shape.getElementsByTagNameNS(A, 't').item(0)?.textContent, label);
+    return {
+      left: Number(shape.getElementsByTagNameNS(A, 'off').item(0)?.getAttribute('x')),
+      width: Number(shape.getElementsByTagNameNS(A, 'ext').item(0)?.getAttribute('cx')),
+    };
+  };
+
+  const narrow = labelBounds('narrow-amount');
+  assert.equal(narrow.left, Math.round(0.53 * slideWidth), 'label stays aligned with the region when it fits');
+  assert.ok(narrow.width >= requiredWidth, 'label fits all full-width glyphs and insets');
+
+  const rightEdge = labelBounds('right-edge-amount');
+  assert.ok(rightEdge.width >= requiredWidth, 'label is not squeezed at the right edge');
+  assert.ok(rightEdge.left >= 0 && rightEdge.left + rightEdge.width <= slideWidth, 'label stays on the slide');
+});
