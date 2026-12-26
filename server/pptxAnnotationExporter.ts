@@ -85,6 +85,17 @@ function clamp(value: number, minimum: number, maximum: number) {
   return Math.min(maximum, Math.max(minimum, Number.isFinite(value) ? value : minimum));
 }
 
+/** Estimates the width of a 9pt bold label, including its left and right insets. */
+function labelWidthEmu(label: string, slideWidth: number) {
+  const horizontalInsets = 45_720 * 2;
+  let textWidth = 0;
+  for (const character of xmlSafe(label).slice(0, 80)) {
+    // A full-width glyph is 1em (114,300 EMU at 9pt); allow slight font variation.
+    textWidth += (character.codePointAt(0) ?? 0) > 0x7f ? 120_000 : 100_000;
+  }
+  return Math.min(slideWidth, 3_000_000, Math.max(500_000, textWidth + horizontalInsets));
+}
+
 function safeHexColor(value?: string, priority?: Annotation['reviewPriority']) {
   const trimmed = value?.trim().replace(/^#/, '').toUpperCase();
   if (trimmed && /^[0-9A-F]{6}$/.test(trimmed)) return trimmed;
@@ -465,8 +476,9 @@ export async function exportPowerPointAnnotations(source: Buffer, annotations: A
       });
       const tagHeight = Math.min(280_000, slideHeight);
       const tagTop = top >= tagHeight ? top - tagHeight : top;
-      const tagWidth = Math.min(Math.max(1, slideWidth - left), Math.min(3_000_000, Math.max(500_000, item.annotation.label.length * 100_000)));
-      appendLabel(slide, shapeTree, item.annotation, nextId++, left, tagTop, tagWidth, tagHeight, item.color, namespaces);
+      const tagWidth = labelWidthEmu(item.annotation.label, slideWidth);
+      const tagLeft = Math.max(0, Math.min(left, slideWidth - tagWidth));
+      appendLabel(slide, shapeTree, item.annotation, nextId++, tagLeft, tagTop, tagWidth, tagHeight, item.color, namespaces);
       annotationsAdded += 1;
     }
     zip.file(slidePath, new XMLSerializer().serializeToString(slide));
