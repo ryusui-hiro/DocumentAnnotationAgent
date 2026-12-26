@@ -593,7 +593,14 @@ app.post('/api/ai/intent-stream', aiRequestRateLimit, async (request, response, 
   response.on('close', onClose);
   try {
     const body = request.body as Record<string, unknown>;
-    const { settings, model, effort } = readAIRequest(body);
+    const opus = body.settings && typeof body.settings === 'object' && 'provider' in body.settings && body.settings.provider === 'anthropic'
+      ? await import('./anthropicAnnotation') : null;
+    if (opus && (process.env.VITE_ASTRA_OPUS !== '1' || host !== '127.0.0.1' || body.model !== opus.opusModel)) {
+      response.status(400).json({ error: 'Use npm run dev:opus locally with Claude Opus 5.6.' }); return;
+    }
+    const standard = opus ? null : readAIRequest(body);
+    const model = standard?.model ?? opus!.opusModel;
+    const provider = standard?.settings.provider ?? (opus ? 'anthropic' : undefined);
     const { runIntentAnnotationWithCodex, runIntentAnnotationWithOpenAI, validateIntentLabelRules } = await import('./intentAnnotator');
     const labelRules = validateIntentLabelRules(body.labelRules);
     if (typeof body.documentId !== 'string' || !Number.isInteger(body.pageNumber) || Number(body.pageNumber) < 1
@@ -605,8 +612,8 @@ app.post('/api/ai/intent-stream', aiRequestRateLimit, async (request, response, 
     if (!session) { response.status(410).json({ error: 'Document session expired. Reopen the document.' }); return; }
     const pageNumber = Number(body.pageNumber);
     if (pageNumber > session.report.pageCount) { response.status(400).json({ error: 'The requested page is outside this document.' }); return; }
-    const config = settings.provider === 'codex-app-server' ? null : configuredModel(model, settings);
-    if (settings.provider !== 'codex-app-server' && !config) { response.status(503).json({ error: 'Connect an API in settings, or choose Codex App Server with an authenticated local CLI.' }); return; }
+    const config = standard ? configuredModel(standard.model, standard.settings) : null;
+    if (standard && provider !== 'codex-app-server' && !config) { response.status(503).json({ error: 'Connect an API in settings, or choose Codex App Server with an authenticated local CLI.' }); return; }
     releasePageRun = pageAnnotationRuns.acquire(session.id, pageNumber);
     let sourcePageNumber = pageNumber;
     try {
@@ -615,18 +622,18 @@ app.post('/api/ai/intent-stream', aiRequestRateLimit, async (request, response, 
     } catch { /* Custom documents retain their original page numbering. */ }
     response.status(200).set({ 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
     response.flushHeaders(); streaming = true;
-    emit('start', { pageNumber, sourcePageNumber, model, provider: settings.provider ?? config?.provider });
+    emit('start', { pageNumber, sourcePageNumber, model, provider: provider ?? config?.provider });
     emit('activity', { phase: 'analyzing', message: 'Preparing the document page.', pageNumber });
     const view = session.pageAdapter.inspect({ kind: 'page', pageNumber });
     if (view.kind !== 'page') throw new Error('This document has no visual page.');
     const { default: sharp } = await import('sharp');
     const png = await sharp(Buffer.from(view.svg), { density: 180 }).resize({ width: 1800, height: 2400, fit: 'inside' }).png().toBuffer();
     const input = {
-      imageDataUrl: `data:image/png;base64,${png.toString('base64')}`, model, reasoningEffort: effort, instruction: body.instruction, labelRules, pageNumber, sourcePageNumber, signal: abort.signal,
+      imageDataUrl: `data:image/png;base64,${png.toString('base64')}`, model, reasoningEffort: standard?.effort, instruction: body.instruction, labelRules, pageNumber, sourcePageNumber, signal: abort.signal,
       onBlock: (block: unknown) => emit('block', { block, pageNumber }),
       onActivity: (activity: { phase: string; message: string }) => emit('activity', { ...activity, pageNumber }),
     };
-    const result = settings.provider === 'codex-app-server'
+    const result = opus ? await opus.annotateWithOpus(input) : provider === 'codex-app-server'
       ? await runIntentAnnotationWithCodex(input)
       : await runIntentAnnotationWithOpenAI({ ...input, client: config!.client, deployment: config!.deployment, provider: config!.provider as 'openai-api' | 'azure-openai' | 'openai-compatible' });
     if (!abort.signal.aborted) emit('complete', result);

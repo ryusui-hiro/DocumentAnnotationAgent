@@ -118,7 +118,7 @@ export interface TokenUsage {
 }
 
 export interface UsageByModel {
-  provider: ProviderId;
+  provider: ProviderId | 'anthropic';
   model: string;
   requests: number;
   inputTokens: number;
