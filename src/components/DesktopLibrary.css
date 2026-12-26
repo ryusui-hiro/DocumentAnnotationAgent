@@ -1,0 +1,85 @@
+/* src/components/DesktopLibrary.css */
+.desktop-library-trigger,
+.desktop-library button {
+  padding: 6px 12px;
+  border: 1px solid #c6d0df;
+  border-radius: 7px;
+  background: #fff;
+  color: #30415c;
+  font: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.desktop-library-trigger:hover,
+.desktop-library button:hover:not(:disabled) { background: #eef3fa; }
+.desktop-library button:disabled { opacity: .5; cursor: not-allowed; }
+.desktop-library-trigger:focus-visible,
+.desktop-library :is(button, input):focus-visible { outline: 2px solid #3f61d7; outline-offset: 2px; }
+.desktop-library button.primary { border-color: #3f61d7; background: #3f61d7; color: #fff; }
+.desktop-library button.primary:hover:not(:disabled) { background: #324fb5; }
+.desktop-library button.danger { color: #b3372b; }
+
+.desktop-library {
+  box-sizing: border-box;
+  width: min(720px, calc(100vw - 32px));
+  max-height: min(760px, calc(100dvh - 32px));
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid #d3dbe7;
+  border-radius: 14px;
+  background: #fff;
+  color: #24324a;
+  color-scheme: light;
+  box-shadow: 0 20px 60px rgb(30 45 75 / 25%);
+}
+.desktop-library[open] { display: flex; flex-direction: column; }
+.desktop-library::backdrop { background: rgb(30 42 65 / 45%); }
+.desktop-library [hidden] { display: none; }
+.desktop-library :is(h2, h3) { margin: 0; font-size: 17px; }
+.desktop-library small { display: block; color: #61708a; font-size: 12px; }
+.desktop-library input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: #3f61d7; }
+
+.desktop-library > header,
+.desktop-library footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+}
+.desktop-library > header { border-bottom: 1px solid #e1e7f0; }
+.desktop-library-main { display: flex; flex-direction: column; min-height: 0; }
+.desktop-library-main > footer { border-top: 1px solid #e1e7f0; background: #f6f8fc; font-size: 14px; }
+.desktop-library-empty { margin: 0; padding: 40px 18px; color: #61708a; text-align: center; }
+.desktop-library-all { display: flex; align-items: center; gap: 12px; padding: 10px 18px; background: #f6f8fc; font-size: 13px; }
+
+.desktop-library ul { min-height: 0; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.desktop-library li { display: flex; align-items: center; gap: 8px; padding: 10px 18px; border-top: 1px solid #edf1f6; }
+.desktop-library li:hover { background: #f8faff; }
+.desktop-library li label { display: flex; flex: 1; align-items: center; gap: 12px; min-width: 0; cursor: pointer; }
+.desktop-library li label > span { min-width: 0; }
+.desktop-library strong { font-size: 14px; overflow-wrap: anywhere; }
+
+.desktop-library-confirm { min-height: 0; padding: 18px; overflow-y: auto; font-size: 14px; line-height: 1.6; }
+.desktop-library-confirm footer { justify-content: flex-end; padding: 8px 0 0; }
+.desktop-library dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; }
+.desktop-library dt { color: #61708a; }
+.desktop-library dd { margin: 0; overflow-wrap: anywhere; }
+.desktop-library-instruction { max-height: 160px; overflow-y: auto; white-space: pre-wrap; }
+.desktop-library-warning { padding: 10px 12px; border-left: 3px solid #bf811f; border-radius: 4px; background: #fff8e9; }
+
+@media (max-width: 560px) {
+  .desktop-library li { flex-wrap: wrap; justify-content: flex-end; }
+  .desktop-library li label { flex-basis: 100%; }
+  .desktop-library-main > footer { flex-direction: column; align-items: stretch; }
+}
+.desktop-save-bar { display: flex; align-items: center; padding: 5px 16px; font-size: 12px; gap: 12px; color: #41567c; background: #eef3ff; }
+.desktop-save-bar button { border: 0; color: #294ab0; background: transparent; margin-left: auto; }
+.ocr-topbar:has(.desktop-library-trigger) .ocr-github-link { display: none; }
+@media (max-width: 1240px) {
+  .ocr-topbar:has(.desktop-library-trigger) .ocr-model, .ocr-topbar:has(.ef-trigger) .ocr-github-link {display:none}
+  .ocr-topbar:has(.ef-trigger) .ocr-header-actions {gap:6px}
+}
+.desktop-library footer {flex-wrap:wrap;gap:8px}

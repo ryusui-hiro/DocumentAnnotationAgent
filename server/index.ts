@@ -539,6 +539,24 @@ app.get('/api/demo/paper-ocr', demoFileRateLimit, async (_request, response, nex
   } catch (error) { next(error); }
 });
 
+app.post('/api/ai/evidence-report', aiRequestRateLimit, async (request, response) => {
+  if (process.env.VITE_ASTRA_OPUS !== '1' || host !== '127.0.0.1') {
+    response.status(403).json({ error: 'Local Opus mode required.' }); return;
+  }
+  const controller = new AbortController();
+  response.on('close', () => { if (!response.writableEnded) controller.abort(); });
+  try {
+    const { analyzeEvidence } = await import('./evidenceReport');
+    const result = await analyzeEvidence(request.body, controller.signal);
+    response.set('Cache-Control', 'no-store').json(result);
+  } catch (error) {
+    if (!controller.signal.aborted) {
+      const invalid = error instanceof Error && 'code' in error && error.code === 'INVALID_INPUT';
+      response.status(invalid ? 400 : 502).json({error: invalid ? 'Invalid evidence.' : 'Report generation failed.'});
+    }
+  }
+});
+
 const pageAnnotationRuns = new PageAnnotationConcurrency(3);
 app.post('/api/ai/paper-ocr', aiRequestRateLimit, async (request, response, next) => {
   if (!request.body || typeof request.body !== 'object' || Array.isArray(request.body)) { response.status(400).json({ error: 'An OCR request body is required.' }); return; }

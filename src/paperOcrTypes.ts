@@ -43,6 +43,9 @@ export interface PaperPageResult {
   usage?: TokenUsage;
   status?: 'unprocessed' | 'manual' | 'running' | 'complete' | 'incomplete';
   error?: string;
+  /** Schema used for this page, so a later edit cannot relabel old results. */
+  extractionInstruction?: string;
+  extractionFields?: {name: string; description: string}[];
 }
 export interface PaperOcrDemo {
   document: ConvertedDocument;
