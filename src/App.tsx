@@ -1213,7 +1213,7 @@ function App() {
     setMessage(t("接続設定を保存しました。APIキーはこのセッションのメモリにのみ保持します。"));
   };
 
-  const recordUsage = (provider: ProviderId, modelName: string, usageValue?: Partial<TokenUsage>, requestCount = 1) => {
+  const recordUsage = (provider: ProviderId | 'anthropic', modelName: string, usageValue?: Partial<TokenUsage>, requestCount = 1) => {
     if (!usageValue) return;
     const increment: TokenUsage = {
       inputTokens: Number(usageValue.inputTokens ?? 0),

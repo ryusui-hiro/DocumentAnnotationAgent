@@ -25,7 +25,7 @@ function startApi(port, dataDirectory) {
   const child = spawn(process.execPath, ['--import', 'tsx', 'server/index.ts'], {
     cwd: root,
     env: {
-      ...process.env, HOST: '127.0.0.1', PORT: String(port), NODE_ENV: 'test', AI_PROVIDER: 'openai',
+      ...process.env, HOST: '127.0.0.1', PORT: String(port), NODE_ENV: 'test', AI_PROVIDER: 'openai', VITE_ASTRA_OPUS: '0',
       OPENAI_API_KEY: '', OPENAI_BASE_URL: '', AZURE_OPENAI_API_KEY: '', AZURE_OPENAI_ENDPOINT: '',
       CODEX_APP_SERVER_DISABLED: 'true', ANNOTATION_STUDIO_DATA_DIR: dataDirectory,
     }, stdio: ['ignore', 'pipe', 'pipe'],
@@ -269,7 +269,7 @@ test('intent HTTP SSE exposes actual model blocks before completion and releases
     const demo = await (await fetch(`${baseUrl}/api/demo/paper-ocr`)).json();
     const body = { documentId: demo.document.documentId, pageNumber: 3, sourcePageNumber: 999, instruction: 'Label only the table as PERFORMANCE.', labelRules: [{ name: 'PERFORMANCE', description: 'A table reporting model measurements.' }], model: 'gpt-6-astra', settings: { provider: 'openai-compatible', endpoint: `http://127.0.0.1:${provider.address().port}/v1`, apiKey: 'fixture-only', reasoningEffort: 'low' } };
     const post = (value) => fetch(`${baseUrl}/api/ai/intent-stream`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(value) });
-    for (const malformed of [null, [], {}, { ...body, pageNumber: 0 }, { ...body, pageNumber: 4 }, { ...body, instruction: '' }, { ...body, labelRules: [{ name: '', description: '' }] }, { ...body, model: 'unsupported', settings: { provider: 'codex-app-server' } }]) {
+    for (const malformed of [null, [], {}, { ...body, settings: { provider: 'anthropic' }, model: 'claude-opus-5-6' }, { ...body, pageNumber: 0 }, { ...body, pageNumber: 4 }, { ...body, instruction: '' }, { ...body, labelRules: [{ name: '', description: '' }] }, { ...body, model: 'unsupported', settings: { provider: 'codex-app-server' } }]) {
       const result = await post(malformed);
       assert.equal(result.status, 400);
       assert.match(result.headers.get('content-type'), /application\/json/, 'Input failures happen before SSE headers.');

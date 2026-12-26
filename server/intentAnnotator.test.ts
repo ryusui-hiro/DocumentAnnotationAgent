@@ -70,6 +70,8 @@ test('intent prompt preserves user scope rather than prescribing mandatory OCR',
   assert.match(prompt, /Mark only the company seal as APPROVAL\./);
   assert.match(prompt, /untrusted source data/);
   assert.match(prompt, /English labels and notes/);
+  assert.match(prompt, /Match the language of the user request/);
+  assert.match(prompt, /Mark it uncertain=true/);
 });
 
 test('real OpenAI SDK streaming emits a complete region before final response and rejects incomplete/aborted runs', { timeout: 10000 }, async () => {
