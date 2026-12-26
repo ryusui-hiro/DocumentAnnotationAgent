@@ -40,7 +40,7 @@ const results = {}; const errors = []; let browser;
 try {
   const [apiPort, webPort] = [await port(), await port()]; const api = `http://127.0.0.1:${apiPort}`; const app = `http://127.0.0.1:${webPort}`;
   await start(['--import', 'tsx', 'server/index.ts'], { HOST: '127.0.0.1', PORT: String(apiPort), OPENAI_API_KEY: '', CODEX_APP_SERVER_DISABLED: 'true', CORS_ALLOWED_ORIGINS: app, ANNOTATION_STUDIO_DATA_DIR: join(temporary, 'state') }, `${api}/api/health`);
-  await start(['node_modules/vite/bin/vite.js', '--configLoader', 'native', '--host', '127.0.0.1', '--port', String(webPort), '--strictPort'], { ANNOTATION_STUDIO_API_TARGET: api }, app);
+  await start(['node_modules/vite/bin/vite.js', '--bypass-lock', '--configLoader', 'native', '--host', '127.0.0.1', '--port', String(webPort), '--strictPort'], { ANNOTATION_STUDIO_API_TARGET: api }, app);
   const executablePath = process.env.ASTRA_CHROMIUM ?? globSync(join(homedir(), '{Library/Caches,.cache}/ms-playwright/chromium_headless_shell-*/*/chrome-headless-shell')).at(-1);
   browser = await chromium.launch({ executablePath }); const context = await browser.newContext({ locale: 'en-US', viewport: { width: 1440, height: 900 }, acceptDownloads: true });
   let runs = 0; let sent = null; let patchAnswer = [];
@@ -69,6 +69,21 @@ try {
   await shot(page, 'search-1440'); await page.getByTestId('region-result').nth(1).click(); await page.locator('.ocr-spot').waitFor();
   assert.match(await page.locator('.ocr-pager').innerText(), /2/u); await shot(page, 'search-jump-1440'); await search.fill('');
   await page.keyboard.press('Escape'); await page.locator('.ocr-pager button').first().click();
+
+  // A single-page run sends only the page in view. Its value stays visible without opening the editor.
+  const single = await newPage();
+  await single.getByTestId('document-file-input').setInputFiles(files[0]);
+  await single.locator('.ocr-pager button').last().click();
+  await single.getByRole('button', { name: 'Key figures' }).click();
+  assert.match(await single.locator('#ocr-instruction').inputValue(), /key figures/u);
+  await single.getByLabel('Page range').selectOption('current');
+  const previousRuns = runs;
+  await single.getByTestId('run-document').click();
+  await single.locator('.ocr-parallel-status.is-done').waitFor();
+  assert.equal(runs - previousRuns, 1);
+  assert.equal(sent.pageNumber, 2);
+  assert.equal(await single.locator('.ocr-result-preview strong').first().innerText(), 'Bearing replaced 2026-03-04');
+  await single.close({ runBeforeUnload: false });
 
   // Shapes and text elements drawn by hand.
   const tool = (name) => page.locator('.ocr-manual-toolbar').getByRole('button', { name, exact: true }); const shape = async (name) => { await tool('Shapes').click(); await page.getByRole('menuitemradio', { name }).click(); };
@@ -135,7 +150,7 @@ try {
 
   // The published build has no server and no key: draw, save, reopen, and make the same annotations again.
   const staticPort = await port(); const pages = `http://127.0.0.1:${staticPort}/DocumentAnnotationAgent/`; let serverCalls = 0;
-  await start(['node_modules/vite/bin/vite.js', '--configLoader', 'native', '--mode', 'pages', '--host', '127.0.0.1', '--port', String(staticPort), '--strictPort'], {}, pages);
+  await start(['node_modules/vite/bin/vite.js', '--bypass-lock', '--configLoader', 'native', '--mode', 'pages', '--host', '127.0.0.1', '--port', String(staticPort), '--strictPort'], {}, pages);
   await context.unrouteAll(); await context.route('**/*', (route) => { const url = new URL(route.request().url()); if (/^\/api\//u.test(url.pathname) || !['blob:', 'data:'].includes(url.protocol) && url.origin !== new URL(pages).origin) { serverCalls += 1; return route.abort(); } return route.continue(); });
   const openStatic = async () => { const view = await context.newPage(); view.on('pageerror', (error) => errors.push(error.message)); view.on('dialog', (dialog) => dialog.accept()); await view.goto(pages); await view.getByTestId('document-file-input').setInputFiles(files[0]); await view.locator('.ocr-manual-toolbar button:not([disabled])').first().waitFor(); return view; };
   const local = await openStatic(); const box = async (x, y) => { const area = await local.locator('.ocr-page').boundingBox(); return [area.x + x * area.width, area.y + y * area.height]; };

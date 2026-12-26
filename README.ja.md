@@ -60,7 +60,7 @@ npm run dev
 
 **Claude Opus 5.6 で文書に注釈を付ける（ローカルの macOS / Linux）**
 
-`ant auth login` 済みの端末で `npm run dev:opus` を実行し、通常の文書画面でファイルを開きます。「文書の注釈に Claude Opus 5.6 を使用」がオンの状態で指示を入力し、実行すると全ページの画像、指示、ラベル定義を Anthropic に送信します。API 利用料が発生します。認証はサーバーの Anthropic SDK が行うため、ブラウザへのキー入力は不要です。`ANTHROPIC_API_KEY` が設定されていればそちらが優先されます。チェックを外すと通常の接続設定に戻ります。チェック手順の提案、動画、詳細画面の接続設定は変わりません。
+`ant auth login` 済みの端末で `npm run dev:opus` を実行し、通常の文書画面でファイルを開きます。「文書の注釈に Claude Opus 5.6 を使用」がオンの状態で指示を入力し、処理範囲を選んで実行すると、対象ページの画像、指示、ラベル定義を Anthropic に送信します。初期設定は全ページです。複数ページの文書は「このページのみ」で試せます。API 利用料が発生します。認証はサーバーの Anthropic SDK が行うため、ブラウザへのキー入力は不要です。`ANTHROPIC_API_KEY` が設定されていればそちらが優先されます。チェックを外すと通常の接続設定に戻ります。チェック手順の提案、動画、詳細画面の接続設定は変わりません。
 
 設定画面でOpenAI API、Azure OpenAI、OpenAI互換APIを選び、endpoint、API key、モデル、推論レベルを入力します。GPT-6.3 Astra（既定）、GPT-6 Astra、GPT-5.6 Sol / Terra / Lunaに対応します。選べる推論レベルはモデルに合わせて変わり、GPT-6.3 AstraはLow〜Maxです。以前のバージョンで保存した設定のモデルはそのまま使います。Azureではendpoint、key、deployment名を入力します。サーバー環境変数 OPENAI_API_KEY / AZURE_OPENAI_* は、画面にAPIキーを入力しない場合のローカル用fallbackです。
 

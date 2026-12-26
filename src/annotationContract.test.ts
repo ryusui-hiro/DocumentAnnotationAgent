@@ -155,3 +155,16 @@ test('records written as version 1.0 still open', () => {
     body: { label: 'L', comment: '', category: 'region' }, origin: { type: 'agent' }, review: { status: 'proposed', requiresReview: true, human: false } };
   const [saved] = parseAnnotationFile(JSON.stringify(old)); assert.deepEqual([saved!.block.shape, saved!.block.agent, saved!.block.provisional], [{ kind: 'arrow', points: [{ x: 0.1, y: 0.1 }, { x: 0.3, y: 0.3 }] }, true, true]);
 });
+
+test('worksheet text uses the anchor of the entire tspan run before scaling', () => {
+  const page = readPageElements(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 595.28 841.89" font-size="12">
+    <g transform="matrix(.75 0 0 .75 56.69291 56.69291)">
+      <text x="168.75" y="169.82" text-anchor="end" data-source-id="Sheet!E12"><tspan>123,</tspan><tspan>802 </tspan></text>
+      <text x="168.75" y="404.32" text-anchor="middle"><tspan>14,178</tspan></text>
+    </g></svg>`);
+  const cell = { type: 'region' as const, extractedText: '123,802', bbox: { x: 0.247, y: 0.209, width: 0.058, height: 0.013 } };
+  assert.equal(groundBlock(cell, page).state, 'element');
+  assert.equal(groundBlock({ ...cell, bbox: { ...cell.bbox, x: 0.32 } }, page).state, 'elsewhere');
+  const center = page[1].boundingBox;
+  assert.ok(Math.abs(center.x + center.width / 2 - 0.308) < 0.01);
+});

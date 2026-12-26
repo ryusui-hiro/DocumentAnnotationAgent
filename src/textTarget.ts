@@ -261,6 +261,10 @@ function normalizeSvgTextElement(element: XmlElement, page: { x: number; y: numb
       cursorY = startY;
       return { chars, positions, yValues, startY, weights, runWidth, runFontSize, span, matrix: matrixForNode(span) ?? matrix };
     });
+    // Unpositioned tspans (including right-aligned worksheet cells) share one
+    // text chunk. Apply its anchor once, before the worksheet transform.
+    const anchorWidth = positionedSpan ? 0 : cursorX - textX;
+    const anchorOffset = textAnchor === 'end' ? anchorWidth : textAnchor === 'middle' ? anchorWidth / 2 : 0;
     for (let runIndex = 0; runIndex < runs.length; runIndex += 1) {
       const run = runs[runIndex]!;
       for (let charIndex = 0; charIndex < run.chars.length; charIndex += 1) {
@@ -275,7 +279,7 @@ function normalizeSvgTextElement(element: XmlElement, page: { x: number; y: numb
         const advance = charIndex + 1 < run.chars.length
           ? run.runWidth * (run.weights[charIndex] ?? 0) / Math.max(0.001, run.weights.reduce((sum, value) => sum + value, 0))
           : inferredAdvance ?? run.runFontSize * (run.weights[charIndex] ?? 0.5) / Math.max(0.001, run.weights.reduce((sum, value) => sum + value, 0));
-        glyphs.push({ text: run.chars[charIndex]!, x, y, width: Math.max(run.runFontSize * 0.08, advance), height: run.runFontSize * 1.25, matrix: run.matrix });
+        glyphs.push({ text: run.chars[charIndex]!, x: x - anchorOffset, y, width: Math.max(run.runFontSize * 0.08, advance), height: run.runFontSize * 1.25, matrix: run.matrix });
       }
     }
   } else {

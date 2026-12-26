@@ -140,9 +140,11 @@ export default function PageSurface({ image, alt, width, height, blocks, showBox
       const editing = boxEdit?.id === block.id; const bbox = editing ? boxEdit.bbox : block.bbox;
       const selected = block.id === selectedId; const canEdit = selected && tool === 'select' && editable;
       const name = block.label || kindNames[block.type][language];
-      return <button key={block.id} data-region-id={block.id} type="button" className={`ocr-region${block.shape ? ' has-shape' : ''}${selected ? ' is-selected' : ''}${block.id === hoveredId ? ' is-hovered' : ''}${needsReview(block) ? ' is-uncertain' : ''}${canEdit ? ' is-editable' : ''}${editing ? ' is-editing' : ''}`}
+      const compact = !block.shape && bbox.height < 0.025 && block.source === 'ai';
+      const margin = compact && bbox.x > 0.06 && !blocks.some(other => other !== block && Math.abs(other.bbox.y - bbox.y) < 0.025);
+      return <button key={block.id} data-region-id={block.id} type="button" className={`ocr-region${compact ? ' is-compact' : ''}${margin ? ' in-margin' : ''}${block.shape ? ' has-shape' : ''}${selected ? ' is-selected' : ''}${block.id === hoveredId ? ' is-hovered' : ''}${needsReview(block) ? ' is-uncertain' : ''}${canEdit ? ' is-editable' : ''}${editing ? ' is-editing' : ''}`}
         aria-label={`${name} ${index + 1}`} aria-pressed={selected} title={canEdit ? editHint[language] : undefined}
-        style={{ left: `${bbox.x * 100}%`, top: `${bbox.y * 100}%`, width: `${bbox.width * 100}%`, height: `${bbox.height * 100}%`, '--block-color': paperBlockColors[block.type] } as CSSProperties}
+        style={{ '--tag-left': margin ? `${(0.015 - bbox.x) * 100}cqw` : undefined, left: `${bbox.x * 100}%`, top: `${bbox.y * 100}%`, width: `${bbox.width * 100}%`, height: `${bbox.height * 100}%`, '--block-color': paperBlockColors[block.type] } as CSSProperties}
         onClick={() => onSelect(block)} onMouseEnter={() => onHover?.(block.id)} onMouseLeave={() => onHover?.(null)}
         onPointerDown={(event) => beginBoxEdit(event, block, 'move')} onPointerMove={moveBoxEdit} onPointerUp={finishBoxEdit} onPointerCancel={cancelBoxEdit}>
         <span><b>{index + 1}</b><em>{name}</em></span>

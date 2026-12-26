@@ -52,7 +52,7 @@ export interface PaperOcrDemo {
 }
 
 export const paperBlockColors: Record<PaperBlockType, string> = {
-  region: '#248d81', title: '#d85d48', heading: '#825b39', text: '#557fbd', figure: '#8868b5', table: '#248d81', equation: '#bf811f', caption: '#74826d',
+  region: '#3f61d7', title: '#d85d48', heading: '#825b39', text: '#557fbd', figure: '#8868b5', table: '#6553c5', equation: '#bf811f', caption: '#65718d',
 };
 
 export const kindNames: Record<PaperBlockType, Record<'ja' | 'en' | 'zh-CN', string>> = {
