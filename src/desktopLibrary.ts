@@ -9,6 +9,8 @@ export interface LibraryEntry {
   updatedAt: number;
   sourceHash: string;
   pageCount: number;
+  layout?: string;
+  previousLayouts?: { updatedAt: number; pageCount: number; pages: PaperPageResult[] }[];
   worksheets: 'all' | 'visible';
   instruction: string;
   labelRules: { name: string; description: string }[];
@@ -60,6 +62,9 @@ export function sanitizeEntry(entry: LibraryEntry): LibraryEntry {
     ...pick(entry, ['id', 'fileName', 'updatedAt', 'sourceHash', 'pageCount', 'worksheets', 'instruction']),
     labelRules: entry.labelRules.map((rule) => pick(rule, ['name', 'description'])),
     pages: entry.pages.map(sanitizePage),
+    ...(entry.layout ? { layout: entry.layout } : {}),
+    ...(entry.previousLayouts ? { previousLayouts: entry.previousLayouts.map(({ updatedAt, pageCount, pages }) =>
+      ({ updatedAt, pageCount, pages: pages.map(sanitizePage) })) } : {}),
   };
 }
 

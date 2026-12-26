@@ -1,6 +1,6 @@
 [package]
 name = "annotation-studio"
-version = "0.1.0"
+version = "0.1.1"
 description = "AI-assisted document annotation workspace"
 authors = ["Annotation Studio"]
 edition = "2021"

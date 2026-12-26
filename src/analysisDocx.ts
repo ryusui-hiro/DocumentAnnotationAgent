@@ -7,7 +7,7 @@ type Report = {
 };
 type Source = {
   id: number; fileName: string; sourceHash: string; sourcePageNumber: number;
-  field: string; value: string; x: number; y: number; width: number; height: number;
+  field: string; value: string; note?: string; x: number; y: number; width: number; height: number;
 };
 
 const W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
@@ -76,7 +76,7 @@ export async function analysisDocx(report: Report, sources: Source[]): Promise<B
     if (!s) return para("Heading2", run(`[${id}]`)) + para("Normal", run("出典情報が見つかりません。"));
     return para("Heading2", run(`[${id}] ${s.fileName}`)) + table(
       row("ファイル名", s.fileName) + row("ページ", String(s.sourcePageNumber)) + row("項目", s.field) +
-      row("抽出テキスト", s.value) +
+      row("抽出テキスト", s.value) + (s.note ? row("補足メモ", s.note) : "") +
       row("位置(正規化座標)", `x=${num(s.x)}, y=${num(s.y)}, 幅=${num(s.width)}, 高さ=${num(s.height)}\n※ページ左上を原点とする`) +
       row("ソースハッシュ", s.sourceHash));
   }).join("") || para("Normal", run("引用された出典はありません。"));

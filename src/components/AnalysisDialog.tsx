@@ -17,7 +17,7 @@ function toSources(rows: ExtractionRow[]): Source[] {
     if (r.record !== 'value' || r.fieldStatus !== 'found' || r.reviewStatus === 'needs_review' || r.error) return [];
     if (r.pageStatus !== 'complete' && r.pageStatus !== 'manual') return [];
     if (field === null || !value?.trim() || sourcePageNumber === null || x === null || y === null || width === null || height === null) return [];
-    return [{ id: 0, documentId:r.documentId, page:r.pageNumber ?? sourcePageNumber, blockId:r.blockId ?? "", fileName: r.fileName, sourceHash: r.sourceHash, sourcePageNumber, field, value, x, y, width, height, auto: r.reviewStatus === 'auto' }];
+    return [{ id: 0, documentId:r.documentId, page:r.pageNumber ?? sourcePageNumber, blockId:r.blockId ?? "", fileName: r.fileName, sourceHash: r.sourceHash, sourcePageNumber, field, value, note: r.note || undefined, x, y, width, height, auto: r.reviewStatus === 'auto' }];
   });
 }
 function isReport(v: any): v is Report {
@@ -33,6 +33,7 @@ export function AnalysisDialog({ rows, disabled, apiServerUrl, onSource }: { onS
   const signature = useMemo(() => JSON.stringify(eligible), [eligible]);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [instruction, setInstruction] = useState('');
+  const [includeNotes, setIncludeNotes] = useState(false);
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -41,10 +42,11 @@ export function AnalysisDialog({ rows, disabled, apiServerUrl, onSource }: { onS
   const cancel = () => { controller.current?.abort(); controller.current = null; setBusy(false); setConsent(false); };
   // Changed source data or server invalidates the selection, any request in flight and the shown result.
   useEffect(() => {
-    setSelected(firstRows(eligible.length)); setResult(null); setError(''); setConsent(false);
+    setIncludeNotes(false); setSelected(firstRows(eligible.length)); setResult(null); setError(''); setConsent(false);
     return cancel;
   }, [signature, apiServerUrl]);
 
+  useEffect(() => setConsent(false), [selected, instruction, includeNotes]);
   const count = (test: (r: ExtractionRow) => boolean) => rows.filter(test).length;
   const review = count((r) => r.record === 'value' && r.reviewStatus === 'needs_review');
   const missing = count((r) => r.record === 'field');
@@ -57,7 +59,7 @@ export function AnalysisDialog({ rows, disabled, apiServerUrl, onSource }: { onS
   async function generate(event: FormEvent) {
     event.preventDefault();
     if (!ready || controller.current) return;
-    const sources = eligible.filter((_, i) => selected.has(i)).map((s, i) => ({ ...s, id: i + 1 }));
+    const sources = eligible.filter((_, i) => selected.has(i)).map((s, i) => ({ ...s, id: i + 1, note: includeNotes ? s.note : undefined }));
     const docs = [...new Set(sources.map(s=>s.documentId))];
     const current = new AbortController();
     controller.current = current;
@@ -65,7 +67,7 @@ export function AnalysisDialog({ rows, disabled, apiServerUrl, onSource }: { onS
     try {
       const response = await apiFetch('/api/ai/evidence-report', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: current.signal,
-        body: JSON.stringify({ instruction: instruction.trim(), evidence: sources.map(({ id, field, value, documentId, page }) => ({ id, field, value, document: docs.indexOf(documentId)+1, page })) }),
+        body: JSON.stringify({ instruction: instruction.trim(), evidence: sources.map(({ id, field, value, note, documentId, page }) => ({ id, field, value, note, document: docs.indexOf(documentId)+1, page })) }),
       }, apiServerUrl);
       const data = await response.json().catch(() => null);
       if (current.signal.aborted) return;
@@ -110,13 +112,14 @@ export function AnalysisDialog({ rows, disabled, apiServerUrl, onSource }: { onS
         <div className="analysis-bar"><b>{tr('選択', 'Selected', '已选')} {selected.size} / {LIMIT}</b>
           <button type="button" onClick={() => setSelected(firstRows(eligible.length))}>{tr('先頭から最大100件', 'First 100', '选择前100项')}</button>
           <button type="button" onClick={() => setSelected(new Set())}>{tr('選択解除', 'Clear', '清除选择')}</button></div>
+        {eligible.some(s => s.note) && <label><input data-testid="include-notes" type="checkbox" checked={includeNotes} onChange={e=>setIncludeNotes(e.target.checked)} /> {tr('単位や増減を補うメモも表示して分析に含める', 'Show and include notes for context such as units or direction', '显示并纳入补充单位或增减方向的备注')}</label>}
         <div className="analysis-list">{eligible.length === 0 && <p>{tr('使用できる値がありません。', 'No usable values.', '没有可用的值。')}</p>}
           {eligible.map((s, i) => <div className="analysis-item" key={i}><label><input type="checkbox" checked={selected.has(i)} disabled={!selected.has(i) && selected.size >= LIMIT} onChange={() => toggle(i)} />
-            <span><b>{s.field}</b>{s.auto && <em>{tr('未確認', 'Unreviewed', '未确认')}</em>}<span>{s.value}</span><small>{origin(s)}</small></span></label>{jump(s)}</div>)}</div>
+            <span><b>{s.field}</b>{s.auto && <em>{tr('未確認', 'Unreviewed', '未确认')}</em>}<span>{s.value}</span>{includeNotes && s.note && <small>{s.note}</small>}<small>{origin(s)}</small></span></label>{jump(s)}</div>)}</div>
         <label className="analysis-consent"><input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
-          <span>{tr(`選択した${selected.size}件の項目名・値・匿名の文書番号・ページ番号と分析の指示をAnthropic(Opus 5.6)へ送信し、API利用料が発生することに同意します。ファイル名は送信しません。送信後に中止しても課金される場合があります。`,
-            `I agree to send only the field names, values, anonymous document numbers and page numbers of the ${selected.size} selected items and the analysis instruction to Anthropic (Opus 5.6), and that API charges apply. File names are not sent. Cancelling after sending may still incur charges.`,
-            `我同意仅将所选 ${selected.size} 项的字段名、值、匿名文档编号、页码以及分析指示发送给 Anthropic(Opus 5.6),并承担由此产生的 API 费用。不会发送文件名。发送后取消仍可能产生费用。`)}</span></label>
+          <span>{tr(`選択した${selected.size}件の項目名・値${includeNotes ? "・メモ" : ""}・匿名の文書番号・ページ番号と分析の指示をAnthropic(Opus 5.6)へ送信し、API利用料が発生することに同意します。ファイル名は送信しません。送信後に中止しても課金される場合があります。`,
+            `I agree to send only the field names, values,${includeNotes ? " notes," : ""} anonymous document numbers and page numbers of the ${selected.size} selected items and the analysis instruction to Anthropic (Opus 5.6), and that API charges apply. File names are not sent. Cancelling after sending may still incur charges.`,
+            `我同意仅将所选 ${selected.size} 项的字段名、值、${includeNotes ? "备注、" : ""}匿名文档编号、页码以及分析指示发送给 Anthropic(Opus 5.6),并承担由此产生的 API 费用。不会发送文件名。发送后取消仍可能产生费用。`)}</span></label>
         </fieldset><footer><button className="analysis-primary" disabled={!ready}>{busy ? tr('作成中…', 'Creating…', '生成中…') : tr('同意した内容で作成(有料)', 'Create report (paid)', '生成资料(收费)')}</button></footer></form>}
     </dialog>
   </>;
