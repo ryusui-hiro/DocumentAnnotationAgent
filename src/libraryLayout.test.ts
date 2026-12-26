@@ -31,3 +31,23 @@ test('only unambiguous matches transfer to a new page, pending review; archived 
   assert.deepEqual(stored.previousLayouts?.[0].pages,[old]);
   assert.equal(old.blocks[0].bbox.x,0);
 });
+
+test('keeps legacy scans and unchanged renderings even across converter versions', () => {
+  const saved = { ...entry, pageCount: 1 };
+  assert.equal(layoutChanged(saved, { ...doc, fileType: 'pdf' }), false);
+  assert.equal(layoutChanged(entry, { ...doc, fileType: 'pdf' }), true);
+  const previous = layoutOf({ ...doc, converter: { name: 'document-svg', version: '2.4.0' } });
+  assert.equal(layoutChanged({ ...saved, layout: previous }, doc), false);
+  assert.equal(layoutChanged({ ...saved, layout: 'broken' }, doc), true);
+});
+
+test('keeps moved annotations independently editable after two pages become one', () => {
+  const lines = readPageElements('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 500"><text x="10" y="30">London</text><text x="20" y="100">Paris</text></svg>');
+  const pages = ['London', 'Paris'].map((extractedText, i) => ({
+    ...old, pageNumber: i + 1, blocks: [{ ...old.blocks[0], id: 'same', extractedText }],
+  }));
+  const result = relocatePages(pages, new Map([[1, lines]]), 'Check');
+  assert.equal(result.length, 1);
+  assert.deepEqual(result[0].blocks.map(block => block.extractedText), ['London', 'Paris']);
+  assert.equal(new Set(result[0].blocks.map(block => block.id)).size, 2);
+});

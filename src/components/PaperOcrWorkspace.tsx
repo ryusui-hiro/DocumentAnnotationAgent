@@ -419,7 +419,13 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
       restoreDraft(entry); openSession(item);
       if (layoutChanged(entry, item.document)) {
         setScope(null);
-        setNotice(tr({ja:'配置が変わりました。一致する原文を要確認として再配置しました。以前の結果は「旧配置のJSON」に残しています。', en:'Layout changed. Unique matches need review. Prior results are available in Previous layout JSON.', 'zh-CN':'版式已变化，唯一匹配的原文需要确认。旧结果保存在旧版式 JSON 中。'}));
+        const total = entry.pages.reduce((n, page) => n + page.blocks.length, 0);
+        const moved = item.pages.reduce((n, page) => n + page.blocks.length, 0);
+        if (total) setNotice(tr({
+          ja: '配置変更により{moved}件を要確認として再配置しました。{unplaced}件は「旧配置のJSON」にのみ残っています。',
+          en: 'Layout changed. {moved} moved for review. {unplaced} are available only in Previous layout JSON.',
+          'zh-CN': '版式变化，已重新定位 {moved} 条待确认标注。另有 {unplaced} 条仅保留在旧版式 JSON 中。',
+        }, { moved, unplaced: total - moved }));
       } else if (target) { setPageNumber(target.page); setSelectedId(target.blockId); setShowBoxes(true); }
       else setScope(null);
     } catch (error) { setError(error instanceof Error ? error.message : 'Open failed'); }
@@ -696,7 +702,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
   })() : null;
 
   const collectSaved = (entries:LibraryEntry[]) => {
-    if (entries.some(entry => !entry.layout && /\.(pdf|docx|pptx|xlsx)$/i.test(entry.fileName))) {
+    if (entries.some(entry => !entry.layout && /\.(docx|pptx|xlsx)$/i.test(entry.fileName))) {
       setError(tr({ja:'更新前の文書を一度開き、配置を確認してから集計してください。', en:'Open older documents once to check their layout before collecting results.', 'zh-CN':'请先打开旧文档并检查版式再汇总。'})); return;
     }
     const fields = entries.flatMap(item=>item.pages.map(page=>page.extractionFields)).filter((rules): rules is HumanLabelRule[]=>!!rules?.length);

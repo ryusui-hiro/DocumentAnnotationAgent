@@ -50,7 +50,7 @@ What 2.4.0 changes for a document opened again: Word pages can break elsewhere, 
 
 The native converter now centers Excel headings across the selected columns. The app no longer rewrites a temporary workbook to merge cells or rescales SVG text after conversion. The Japanese Statistics Bureau population workbook used for verification changed from two pages to one.
 
-The local desktop library records the converter version and rendered page hashes alongside new results. Open older documents individually before processing them in a batch. If the layout has changed or is unknown, the app keeps the old results in the same entry, accessible as Previous layout JSON. Unique text matches are positioned again for review. Drawings and ambiguous matches remain in the archive.
+The local desktop library records the converter version and rendered page hashes alongside new results. Open older Office documents individually before processing them in a batch. Legacy PDFs with identical source bytes and page counts retain their annotations, including drawings on scans. A change of version with matching page hashes also retains the original annotations. If the layout has changed or is unknown, the app keeps the old results in the same entry, accessible as Previous layout JSON. Unique text matches are positioned again for review. Drawings and ambiguous matches remain in the archive.
 
 ## What this means
 

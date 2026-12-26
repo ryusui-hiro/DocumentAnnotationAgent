@@ -11,8 +11,17 @@ export function layoutOf(doc: ConvertedDocument): string {
 
 export function layoutChanged(entry: LibraryEntry, doc: ConvertedDocument) {
   if (entry.pageCount !== doc.pageCount) return true;
-  if (!entry.layout) return /^(docx|pptx|xlsx|pdf)$/i.test(doc.fileType);
-  return entry.layout !== layoutOf(doc);
+  // The caller has checked the file hash. Legacy PDFs and raster images
+  // have fixed page geometry, including scans without a searchable text layer.
+  if (!entry.layout) return /^(docx|pptx|xlsx)$/i.test(doc.fileType);
+  if (entry.layout === layoutOf(doc)) return false;
+  // A converter version bump alone need not invalidate a hand-drawn region.
+  try {
+    const saved: unknown = JSON.parse(entry.layout);
+    if (Array.isArray(saved) && saved.length === doc.pageCount + 2 &&
+        doc.pages.length === doc.pageCount && doc.pages.every((page, i) => page.layoutHash && saved[i + 2] === page.layoutHash)) return false;
+  } catch { /* Invalid layout records must go back to review. */ }
+  return true;
 }
 
 /** A changed page number or an old rectangle is not evidence. Only carry over
@@ -40,7 +49,9 @@ export function relocatePages(old: PaperPageResult[], elements: ReadonlyMap<numb
       const run = block.run ?? (block.source === 'ai' && page.model
         ? { provider: page.provider, model: page.model, generatedAt: page.generatedAt, route: page.route } : undefined);
       const restored: PaperPageResult = { ...result, blocks: [...result.blocks, {
-        ...relocated, run, uncertain: true, uncertaintyReason: [reason, block.uncertaintyReason].filter(Boolean).join(' '),
+        ...relocated, run,
+        id: result.blocks.some(item => item.id === block.id) ? crypto.randomUUID() : block.id,
+        uncertain: true, uncertaintyReason: [reason, block.uncertaintyReason].filter(Boolean).join(' '),
       }] };
       pages.set(number, restored);
     }
