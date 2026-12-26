@@ -1,0 +1,33 @@
+/* src/components/AnalysisDialog.css */
+.analysis { width: min(760px, 94vw); max-height: 90vh; padding: 24px; border: 0; border-radius: 14px; background: #fff; color: #14284b; box-shadow: 0 20px 60px #14284b40; overflow: auto; }
+.analysis::backdrop { background: #14284b80; }
+.analysis header, .analysis footer, .analysis-bar { display: flex; align-items: center; gap: 10px; }
+.analysis header { justify-content: space-between; margin-bottom: 16px; }
+.analysis h2, .analysis h3, .analysis h4 { margin: 0; }
+.analysis footer { justify-content: flex-end; margin-top: 16px; }
+.analysis fieldset { display: grid; gap: 12px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.analysis textarea { display: block; box-sizing: border-box; width: 100%; margin-top: 6px; padding: 10px; border: 1px solid #b4c6e0; border-radius: 8px; font: inherit; }
+.analysis button { padding: 8px 14px; border: 1px solid #b4c6e0; border-radius: 8px; background: #fff; color: #14284b; font: inherit; cursor: pointer; }
+.analysis button.analysis-primary { border-color: #1f66d1; background: #1f66d1; color: #fff; font-weight: 600; }
+.analysis button:disabled { opacity: .5; cursor: not-allowed; }
+.analysis :is(button, input, textarea):focus-visible { outline: 3px solid #1f66d166; outline-offset: 2px; }
+.analysis small { color: #5b6b82; }
+.analysis-note, .analysis-warn, .analysis-error { margin: 0; padding: 10px 12px; border-radius: 8px; background: #eef3fb; font-size: .9em; }
+.analysis-warn { background: #fff5dc; color: #6b4a00; }
+.analysis-error { margin-bottom: 12px; background: #fdecec; color: #a11919; }
+.analysis-bar b { margin-right: auto; }
+.analysis-list { max-height: 260px; overflow: auto; border: 1px solid #d5dfee; border-radius: 8px; }
+.analysis-list > p { padding: 0 12px; }
+.analysis-list label, .analysis-consent { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; }
+.analysis-list label + label { border-top: 1px solid #e6ecf5; }
+.analysis-list label > span { min-width: 0; }
+.analysis-list label > span > :is(span, small), .analysis li > :is(span, small) { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
+.analysis-list em { margin-left: 8px; padding: 1px 7px; border-radius: 9px; background: #fff0c7; color: #6b4a00; font-size: .75em; font-style: normal; }
+.analysis-consent { border: 1px solid #1f66d1; border-radius: 8px; font-size: .9em; }
+.analysis article section { margin-top: 18px; padding-left: 14px; border-left: 3px solid #1f66d1; }
+.analysis article p { line-height: 1.8; white-space: pre-wrap; overflow-wrap: anywhere; }
+.analysis article ul { display: grid; gap: 8px; margin: 0; padding: 10px 12px; border-radius: 8px; background: #f4f7fc; list-style: none; font-size: .88em; }
+.analysis article ul:empty { display: none; }
+.analysis-item {display:flex;gap:8px;align-items:center;padding-right:8px;border-bottom:1px solid #e2e7f0}
+.analysis-item label {flex:1;min-width:0}
+.analysis-item button {flex-shrink:0}

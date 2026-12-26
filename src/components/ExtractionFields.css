@@ -1,0 +1,263 @@
+.ef-trigger,
+.ef-dialog button {
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1px solid #b8c4d6;
+  border-radius: 6px;
+  background: #fff;
+  color: #1b2a41;
+  font: inherit;
+  font-size: 14px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ef-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ef-count {
+  min-width: 22px;
+  padding: 1px 6px;
+  border-radius: 11px;
+  background: #e5efff;
+  color: #1249a8;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.ef-trigger:hover,
+.ef-dialog button:hover:not(:disabled) {
+  border-color: #1d5fd1;
+  background: #f1f6ff;
+}
+
+.ef-dialog button:disabled,
+.ef-dialog button[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.ef-trigger:focus-visible,
+.ef-dialog :is(button, input, textarea):focus-visible {
+  outline: 2px solid #1d5fd1;
+  outline-offset: 2px;
+}
+
+.ef-dialog {
+  box-sizing: border-box;
+  width: min(720px, calc(100vw - 32px));
+  max-width: none;
+  max-height: min(800px, calc(100dvh - 32px));
+  padding: 0;
+  border: 1px solid #b8c4d6;
+  border-radius: 10px;
+  background: #fff;
+  color: #1b2a41;
+  font-size: 14px;
+  line-height: 1.5;
+  text-align: start;
+}
+
+.ef-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.ef-dialog::backdrop {
+  background: rgb(15 30 55 / 45%);
+}
+
+.ef-dialog *,
+.ef-dialog *::before {
+  box-sizing: border-box;
+}
+
+.ef-bar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 20px;
+}
+
+header.ef-bar {
+  border-bottom: 1px solid #dce3ed;
+}
+
+footer.ef-bar {
+  border-top: 1px solid #dce3ed;
+}
+
+.ef-bar h2 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.ef-body {
+  flex: 1;
+  min-height: 0;
+  padding: 16px 20px;
+  overflow-y: auto;
+}
+
+.ef-note,
+.ef-error {
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border-radius: 6px;
+}
+
+.ef-note {
+  background: #edf4ff;
+  color: #123f8c;
+}
+
+.ef-error {
+  background: #fff0f0;
+  color: #a01818;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.ef-tools,
+.ef-modes,
+.ef-export {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.ef-tools {
+  margin-bottom: 14px;
+}
+
+.ef-modes {
+  gap: 4px;
+  margin-inline-end: auto;
+}
+
+.ef-dialog .ef-modes button[aria-pressed='true'] {
+  border-color: #1d5fd1;
+  background: #e5efff;
+  color: #1249a8;
+  font-weight: 600;
+}
+
+.ef-dialog fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.ef-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ef-rows li {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto;
+  align-items: start;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #e6ebf2;
+}
+
+.ef-rows li > button {
+  margin-top: 25px;
+}
+
+.ef-dialog label {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.ef-dialog :is(input, textarea) {
+  width: 100%;
+  min-height: 36px;
+  padding: 7px 10px;
+  border: 1px solid #8b9bb2;
+  border-radius: 6px;
+  background: #fff;
+  color: #1b2a41;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 400;
+}
+
+.ef-dialog textarea {
+  resize: vertical;
+}
+
+.ef-dialog .ef-yaml {
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  line-height: 1.6;
+}
+
+.ef-dialog ::placeholder {
+  color: #66758b;
+  opacity: 1;
+}
+
+.ef-dialog .ef-primary,
+.ef-dialog .ef-primary:hover:not(:disabled) {
+  border-color: #1d5fd1;
+  background: #1d5fd1;
+  color: #fff;
+  font-weight: 600;
+}
+
+.ef-dialog .ef-primary:hover:not(:disabled) {
+  background: #174eae;
+}
+
+@media (max-width: 600px) {
+  .ef-dialog {
+    width: 100vw;
+    height: 100dvh;
+    max-height: none;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+  }
+
+  .ef-trigger,
+  .ef-dialog button {
+    min-height: 44px;
+  }
+
+  .ef-bar,
+  .ef-body {
+    padding-inline: 14px;
+  }
+
+  .ef-rows li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ef-rows li > button {
+    margin-top: 0;
+    justify-self: end;
+  }
+
+  .ef-dialog :is(input, textarea) {
+    min-height: 44px;
+    font-size: 16px;
+  }
+
+  .ef-primary {
+    width: 100%;
+  }
+}

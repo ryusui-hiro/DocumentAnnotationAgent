@@ -2,7 +2,7 @@ import { defaultSettings } from './settings';
 import { usesBrowserRuntime } from './runtime';
 import { invoke } from '@tauri-apps/api/core';
 
-function isTauriRuntime() {
+export function isTauriRuntime() {
   return typeof window !== 'undefined' && (
     window.location.protocol === 'tauri:' ||
     window.location.hostname.endsWith('.tauri.localhost') ||

@@ -1,7 +1,13 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from 'react';
 import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, CircleDot, Copy, FolderInput, Download, ExternalLink, Eye, FileText, FileSpreadsheet, Presentation, Film, GitFork, Globe2, LoaderCircle, Maximize2, MessageSquareText, MousePointer2, MoveHorizontal, MoveUpRight, Pencil, Pentagon, ScanLine, Search, Settings2, Shapes, Sparkles, Spline, Square, StopCircle, TextSelect, Trash2, Undo2, Upload, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { createSvgPreviewUrl, revokeSvgPreviewUrl } from 'document-svg/preview-ui';
-import { apiFetch } from '../api';
+import { apiFetch, isTauriRuntime, shouldResolveManagedApiUrl } from '../api';
+import { useDesktopLibrary } from '../useDesktopLibrary';
+import { readFile as readSavedFile, type LibraryEntry } from '../desktopLibrary';
+import { DesktopLibrary } from './DesktopLibrary';
+import { ExtractionFields } from './ExtractionFields';
+import { extractionRows, extractionCsv } from '../extractionFields';
+import { AnalysisDialog } from './AnalysisDialog';
 import { readResponseJson } from '../responseJson';
 import { runDocumentPagePool, type PagePoolProgress } from '../documentPagePool';
 import { humanLabelRuleLimits, prepareHumanLabelRules, type HumanLabelRule } from '../documentLabelRules';
@@ -63,9 +69,12 @@ const blockLabel = (block: PaperBlock) => block.label?.trim() || block.type;
 /** The same document surface is used for uploads, manual annotation, intent runs, and the optional paper demo. */
 export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, apiKey, onUsage }: WorkspaceProps) {
   const { language, setLanguage, tr } = useI18n();
+  const desktop = shouldResolveManagedApiUrl(settings.apiServerUrl, isTauriRuntime());
+  const [batchProgress, setBatchProgress] = useState('');
+  const [scope, setScope] = useState<{ids:string[]; rules:HumanLabelRule[]} | null>(null);
   const [currentOnly, setCurrentOnly] = useState(false);
   const [useOpus, setUseOpus] = useState(true);
-  const opusAvailable = import.meta.env?.VITE_ASTRA_OPUS === '1' && !settings.apiServerUrl && !usesBrowserRuntime(settings.apiServerUrl);
+  const opusAvailable = desktop || import.meta.env?.VITE_ASTRA_OPUS === '1' && !settings.apiServerUrl && !usesBrowserRuntime(settings.apiServerUrl);
   const opus = opusAvailable && useOpus;
   const model = requestModel(settings);
   const modelLabel = opus ? 'Claude Opus 5.6' : modelCatalog.find((item) => item.id === model)?.label ?? model;
@@ -138,6 +147,12 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
   const locked = busy || loading || videoBusy;
   const navigationLocked = loading || (busy && operation === 'export');
   const preparedLabelRules = prepareHumanLabelRules(labelRuleDrafts);
+  const library = useDesktopLibrary({ enabled: desktop, sessions, activeId, instruction, labelRules: labelRuleDrafts });
+  const restoreDraft = (entry?: LibraryEntry) => {
+    if (!entry) return;
+    setInstruction(entry.instruction);
+    setLabelRuleDrafts(entry.labelRules.map(rule => ({ ...rule, id: crypto.randomUUID() })));
+  };
   const discoveredLabels = [...new Set(allBlocks.filter((block) => block.source === 'ai' && !block.editedByHuman).map((block) => block.label).filter((label): label is string => Boolean(label)))];
   const labelRuleIssueMessages = {
     missing_name: { ja: '定義を入力したラベルには名前を付けてください。', en: 'Give each label definition a name.', 'zh-CN': '请为每个标签定义填写名称。' },
@@ -353,7 +368,9 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
         if (!response.ok) throw new Error(doc.error || 'Could not open document.');
         if (!doc.documentId || !doc.pages?.length) throw new Error('The document contains no readable pages.');
         if (doc.worksheets) sourceFiles.current.set(doc.documentId, file);
-        openSession({ document: doc, paper: doc.paperSource ?? { title: file.name, sourceUrl: '', pdfUrl: '', sourcePages: doc.pages.map((page) => page.pageNumber) }, pages: [], provenance: { kind: 'user-upload', uploadedAt: new Date().toISOString(), sourceFileName: file.name } });
+        const opened: PaperOcrDemo = { document: doc, paper: doc.paperSource ?? { title: file.name, sourceUrl: '', pdfUrl: '', sourcePages: doc.pages.map((page) => page.pageNumber) }, pages: [], provenance: { kind: 'user-upload', uploadedAt: new Date().toISOString(), sourceFileName: file.name } };
+        library.register(opened, file, worksheets ?? 'visible');
+        openSession(opened);
       }
       return true;
     } catch (cause) { if (!abort.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause)); return false; }
@@ -370,63 +387,111 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
   };
   const dropFiles = (event: DragEvent<HTMLDivElement>) => { event.preventDefault(); dragDepth.current = 0; setDragging(false); void openFiles(Array.from(event.dataTransfer.files)); };
 
-  const runIntent = async () => {
-    if (!session || locked || !instruction.trim() || preparedLabelRules.issue) return;
+  const restore = async (entry: LibraryEntry, signal: AbortSignal) => {
+    const current = sessions.find(item => library.entryForDocument(item.document.documentId)?.id === entry.id);
+    if (current) return current;
+    if (!desktop) throw new Error('Desktop only');
+    const file = await readSavedFile(entry.id);
+    const form = new FormData(); form.append('file', file); form.append('worksheets', entry.worksheets);
+    const response = await apiFetch('/api/convert', { method: 'POST', body: form, signal }, settings.apiServerUrl);
+    const document = await readResponseJson<ConvertedDocument>(response);
+    if (!response.ok || !document.sourceHash || document.sourceHash !== entry.sourceHash || document.pageCount !== entry.pageCount) {
+      throw new Error(tr({ja:'元文書またはページ構成が一致しません。',en:'The source or pagination has changed.', 'zh-CN':'原文档或分页已改变。'}));
+    }
+    const restored: PaperOcrDemo = { document, paper: { title: entry.fileName, sourceUrl: '', pdfUrl: '', sourcePages: document.pages.map(p => p.pageNumber) }, pages: entry.pages, provenance: {kind: 'user-upload'} };
+    library.register(restored, file, entry.worksheets, entry);
+    return restored;
+  };
+  const openSaved = async (entry: LibraryEntry, target?: {page:number;blockId:string}) => {
+    setLoading(true); setError('');
+    const controller = new AbortController(); abortRef.current = controller;
+    try {
+      const item = await restore(entry, controller.signal);
+      restoreDraft(entry); openSession(item);
+      if (target) { setPageNumber(target.page); setSelectedId(target.blockId); setShowBoxes(true); }
+      else setScope(null);
+    } catch (error) { setError(error instanceof Error ? error.message : 'Open failed'); }
+    finally { setLoading(false); }
+  };
+
+  const runIntent = async (batch?: LibraryEntry[], resume = false) => {
+    if ((!session && !batch?.length) || locked || !instruction.trim() || preparedLabelRules.issue) return;
     if (!opus && missingApiKey(settings, apiKey)) { onOpenSettings?.(); setError(tr({ ja: '設定にAPIエンドポイントとキーを入力してください。', en: 'Enter your API endpoint and key in Settings to run AI.', 'zh-CN': '请在设置中输入 API 端点和密钥以运行 AI。' })); return; }
-    const source = session; const abort = new AbortController(); abortRef.current = abort; stopRef.current = false;
+    const abort = new AbortController(); abortRef.current = abort; stopRef.current = false;
     const runId = crypto.randomUUID();
     const labelRules = structuredClone(preparedLabelRules.rules);
     setBusy(true); setOperation('ai'); setError(''); setNotice(''); setActivities([]); setFilter('all'); setShowBoxes(true); setActiveTool('select'); setComposerPinned(false);
-    updateSession(source.document.documentId, (previous) => ({ ...previous, provenance: { ...previous.provenance, lastInstruction: instruction, labelRules, lastRunStartedAt: new Date().toISOString() } }));
-    const failPage = (target: number, detail: string) => updateSession(source.document.documentId, (previous) => {
-      const page = previous.pages.find((item) => item.pageNumber === target) ?? freshPage(previous, target);
-      return replacePage(previous, markIntentPageIncomplete(page, detail));
-    });
+    const failures: string[] = [];
+    const ids = batch?.map(entry=>entry.id) ?? [];
+    setScope(null);
     try {
-      const outcome = await runDocumentPagePool({
-        pages: currentOnly ? [pageNumber] : source.document.pages.map((page) => page.pageNumber), concurrency: 3, signal: abort.signal,
-        onProgress: setRunProgress,
-        onStart: (target) => updateSession(source.document.documentId, (previous) => {
+      for (const [index, entry] of (batch ?? [null]).entries()) {
+        if (abort.signal.aborted) break;
+        let source: PaperOcrDemo;
+        if (entry) {
+          setBatchProgress(`${index + 1} / ${batch!.length} · ${entry.fileName}`);
+          try { source = await restore(entry, abort.signal); }
+          catch (cause) { if (!abort.signal.aborted) failures.push(entry.fileName + (cause instanceof Error ? ` (${cause.message})` : '')); continue; }
+          openSession(source);
+        } else { source = session!; }
+        if (!batch) ids.push(library.entryForDocument(source.document.documentId)?.id ?? source.document.documentId);
+        setScope({ids:[...ids], rules:labelRules});
+        updateSession(source.document.documentId, (previous) => ({ ...previous, provenance: { ...previous.provenance, lastInstruction: instruction, labelRules, lastRunStartedAt: new Date().toISOString() } }));
+        const failPage = (target: number, detail: string) => updateSession(source.document.documentId, (previous) => {
           const page = previous.pages.find((item) => item.pageNumber === target) ?? freshPage(previous, target);
-          return replacePage(previous, { ...page, status: 'running', error: undefined, blocks: page.blocks.filter((block) => !block.provisional) });
-        }),
-        run: async (target, signal) => {
-          const pageRunId = `${runId}:p${target}`;
-          const response = await apiFetch('/api/ai/intent-stream', {
-            method: 'POST', signal, headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-            body: JSON.stringify({ documentId: source.document.documentId, pageNumber: target, sourcePageNumber: sourceNumber(source, target), instruction, labelRules, ...(opus ? { model: 'claude-opus-5-6', settings: { provider: 'anthropic' } } : { model, settings: { ...settings, apiKey } }) }),
-          }, settings.apiServerUrl);
-          const result = await consumeIntentStream(response, {
-            pageNumber: target, labelRules,
-            onStart: (value) => setActivities((items) => [...items, { phase: 'Connected', message: `${String(value.model ?? modelLabel)} · ${String(value.provider ?? settings.provider)}`, pageNumber: target }].slice(-60)),
-            onActivity: (value) => setActivities((items) => [...items, value].slice(-60)),
-            onBlock: (block) => updateSession(source.document.documentId, (previous) => {
+          return replacePage(previous, markIntentPageIncomplete(page, detail));
+        });
+        const pages = !batch && currentOnly ? [pageNumber] : source.document.pages.map(page=>page.pageNumber).filter(number => {
+          const previous = source.pages.find(p=>p.pageNumber === number);
+          return !resume || previous?.status !== 'complete' || previous.extractionInstruction !== instruction || JSON.stringify(previous.extractionFields) !== JSON.stringify(labelRules);
+        });
+        if (!pages.length) continue;
+        const outcome = await runDocumentPagePool({
+            pages, concurrency: 3, signal: abort.signal,
+            onProgress: setRunProgress,
+            onStart: (target) => updateSession(source.document.documentId, (previous) => {
               const page = previous.pages.find((item) => item.pageNumber === target) ?? freshPage(previous, target);
-              const provisional = { ...block, id: `${pageRunId}:${block.id}`, provisional: true, source: 'ai' as const };
-              return replacePage(previous, { ...page, status: 'running', blocks: [...page.blocks.filter((item) => item.id !== provisional.id), provisional] });
+              return replacePage(previous, { ...page, status: 'running', error: undefined, blocks: page.blocks.filter((block) => !block.provisional) });
             }),
+            run: async (target, signal) => {
+              const pageRunId = `${runId}:p${target}`;
+              const response = await apiFetch('/api/ai/intent-stream', {
+                method: 'POST', signal, headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+                body: JSON.stringify({ documentId: source.document.documentId, pageNumber: target, sourcePageNumber: sourceNumber(source, target), instruction, labelRules, ...(opus ? { model: 'claude-opus-5-6', settings: { provider: 'anthropic' } } : { model, settings: { ...settings, apiKey } }) }),
+              }, settings.apiServerUrl);
+              const result = await consumeIntentStream(response, {
+                pageNumber: target, labelRules,
+                onStart: (value) => setActivities((items) => [...items, { phase: 'Connected', message: `${String(value.model ?? modelLabel)} · ${String(value.provider ?? settings.provider)}`, pageNumber: target }].slice(-60)),
+                onActivity: (value) => setActivities((items) => [...items, value].slice(-60)),
+                onBlock: (block) => updateSession(source.document.documentId, (previous) => {
+                  const page = previous.pages.find((item) => item.pageNumber === target) ?? freshPage(previous, target);
+                  const provisional = { ...block, id: `${pageRunId}:${block.id}`, provisional: true, source: 'ai' as const };
+                  return replacePage(previous, { ...page, status: 'running', blocks: [...page.blocks.filter((item) => item.id !== provisional.id), provisional] });
+                }),
+              });
+              if (result.sourcePageNumber !== sourceNumber(source, target)) throw new Error('The result does not match the original page number.');
+              const { flagUngrounded } = await import('../pageElements');
+              // A finished answer is kept even when the page can't be read again.
+              const found = await fetchPage(source.document.documentId, target, signal).then(readElements).catch(() => noElements);
+              return scopeIntentResult({ ...result, blocks: flagUngrounded(result.blocks, found, {
+                elsewhere: tr({ ja: '抜粋と枠の位置が一致しません。原文を確認し、枠または抜粋を修正してください。', en: 'The quoted text stands elsewhere on this page.', 'zh-CN': '引用文字位于本页其他位置。' }),
+                ambiguous: tr({ ja: '引用文がページ内に複数あり、この位置とは一致しません。', en: 'The quoted text appears several times, but not here.', 'zh-CN': '引用文字在本页出现多次，但不在此处。' }),
+                not_printed: tr({ ja: '引用文がページの文字と一致しません。', en: 'The quoted text does not match the text of the page.', 'zh-CN': '引用文字与页面文字不一致。' }),
+              }) }, pageRunId);
+            },
+            onComplete: (target, result) => {
+              updateSession(source.document.documentId, (previous) => replacePage(previous, reconcileIntentPage(previous.pages.find((page) => page.pageNumber === target), { ...result, extractionInstruction: instruction, extractionFields: labelRules })));
+              if (result.usage) onUsage?.(result.provider as ProviderId | 'anthropic', result.model, result.usage);
+            },
+            onFailure: (target, cause) => failPage(target, cause instanceof Error ? cause.message : String(cause)),
+            onCancel: (target) => failPage(target, tr({ ja: '停止しました。このページの途中結果は未確認です。', en: 'Stopped. Partial results on this page still need review.', 'zh-CN': '已停止。此页的部分结果仍待审核。' })),
           });
-          if (result.sourcePageNumber !== sourceNumber(source, target)) throw new Error('The result does not match the original page number.');
-          const { flagUngrounded } = await import('../pageElements');
-          // A finished answer is kept even when the page can't be read again.
-          const found = await fetchPage(source.document.documentId, target, signal).then(readElements).catch(() => noElements);
-          return scopeIntentResult({ ...result, blocks: flagUngrounded(result.blocks, found, {
-            elsewhere: tr({ ja: '抜粋と枠の位置が一致しません。原文を確認し、枠または抜粋を修正してください。', en: 'The quoted text stands elsewhere on this page.', 'zh-CN': '引用文字位于本页其他位置。' }),
-            ambiguous: tr({ ja: '引用文がページ内に複数あり、この位置とは一致しません。', en: 'The quoted text appears several times, but not here.', 'zh-CN': '引用文字在本页出现多次，但不在此处。' }),
-            not_printed: tr({ ja: '引用文がページの文字と一致しません。', en: 'The quoted text does not match the text of the page.', 'zh-CN': '引用文字与页面文字不一致。' }),
-          }) }, pageRunId);
-        },
-        onComplete: (target, result) => {
-          updateSession(source.document.documentId, (previous) => replacePage(previous, reconcileIntentPage(previous.pages.find((page) => page.pageNumber === target), result)));
-          if (result.usage) onUsage?.(result.provider as ProviderId | 'anthropic', result.model, result.usage);
-        },
-        onFailure: (target, cause) => failPage(target, cause instanceof Error ? cause.message : String(cause)),
-        onCancel: (target) => failPage(target, tr({ ja: '停止しました。このページの途中結果は未確認です。', en: 'Stopped. Partial results on this page still need review.', 'zh-CN': '已停止。此页的部分结果仍待审核。' })),
-      });
-      if (abort.signal.aborted) setNotice(tr({ ja: 'すべての処理を停止しました。完了したページと手動の注釈は保持しています。', en: 'All workers stopped. Completed pages and manual annotations are retained.', 'zh-CN': '所有任务已停止，已保留完成页面和手动注释。' }));
-      else if (outcome.failedPages.length) setError(tr({ ja: '{done}ページ完了、{failed}ページ未完了。失敗したページを開いて詳細を確認できます。', en: '{done} pages completed; {failed} pages are incomplete. Open a failed page to inspect the details.', 'zh-CN': '已完成 {done} 页，{failed} 页未完成。打开失败页面即可查看详情。' }, { done: outcome.completedPages.length, failed: outcome.failedPages.length }));
+          if (outcome.failedPages.length) failures.push(source.document.fileName);
+      }
+      if (abort.signal.aborted) setNotice(tr({ ja: '処理を停止しました。完了分は保持しています。', en: 'Stopped. Completed pages were kept.', 'zh-CN': '已停止，保留已完成的页面。' }));
+      if (failures.length) setError(tr({ ja: '処理が未完了の文書', en: 'Incomplete documents', 'zh-CN': '未完成的文档' }) + ' · ' + failures.join(', '));
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
-    finally { setBusy(false); }
+    finally { setBusy(false); setBatchProgress(''); }
   };
 
   const rasterCanvas = async (url: string) => {
@@ -555,7 +620,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
   // Figma-style single-key shortcuts; ignored while typing or while a dialog is open.
   const shortcutHandler = useRef<(event: KeyboardEvent) => void>(() => undefined);
   shortcutHandler.current = (event) => {
-    if (!session || event.defaultPrevented || event.altKey) return;
+    if (!session || event.defaultPrevented || event.altKey || document.querySelector('dialog[open]')) return;
     const target = event.target instanceof HTMLElement ? event.target : null;
     if (target?.closest('input, textarea, select, [contenteditable="true"], [role="menu"]') || document.querySelector('[role="dialog"]')) return;
     const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
@@ -618,9 +683,43 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
     </div>;
   })() : null;
 
+  const collectSaved = (entries:LibraryEntry[]) => {
+    const fields = entries.flatMap(item=>item.pages.map(page=>page.extractionFields)).filter((rules): rules is HumanLabelRule[]=>!!rules?.length);
+    const rules = preparedLabelRules.rules.length ? preparedLabelRules.rules : fields[0];
+    if (!rules || !fields.some(item=>JSON.stringify(item)===JSON.stringify(rules))) {
+      setError(tr({ja:'一致する抽出結果がありません。抽出項目と定義を確認してください。',en:'No results match these field definitions.', 'zh-CN':'没有匹配的提取结果。'})); return;
+    }
+    setScope({ids:entries.map(item=>item.id), rules});
+    setNotice(tr({ja:'保存結果を集計しました。「抽出項目」から書き出すか「分析資料」を開いてください。',en:'Saved results are ready in Extraction fields and Analysis report.', 'zh-CN':'已汇总保存的结果，可导出或分析。'}));
+  };
+  const revealSource = (id:string, page:number, blockId:string) => {
+    const entry = library.entries.find(item=>item.id===id);
+    if (entry) { void openSaved(entry, {page,blockId}); return; }
+    const item = sessions.find(item=>item.document.documentId===id);
+    if (item) { openSession(item);setPageNumber(page);setSelectedId(blockId);setShowBoxes(true); }
+  };
+  const rows = useMemo(() => {
+    const rules = scope?.rules ?? session?.pages.find(page => page.extractionFields?.length)?.extractionFields;
+    if (!rules?.length) return [];
+    const ids = scope?.ids ?? (session ? [library.entryForDocument(session.document.documentId)?.id ?? session.document.documentId] : []);
+    const docs = ids.flatMap(id=>{
+      const saved = library.entries.find(item=>item.id===id);
+      const live = sessions.find(item=>(library.entryForDocument(item.document.documentId)?.id ?? item.document.documentId)===id);
+      const doc = live?.document ?? saved;
+      if (!doc) return [];
+      const pages = (live?.pages ?? saved?.pages ?? []).filter(p => JSON.stringify(p.extractionFields) === JSON.stringify(rules));
+      return [{id, fileName: doc.fileName, sourceHash: doc.sourceHash ?? '', pageCount: doc.pageCount, pages}];
+    });
+    return extractionRows(docs, rules);
+  }, [sessions, scope, session, library.entries, library.entryForDocument]);
+  const exportFields = (format: 'json'|'csv') => {
+    const json = format === 'json';
+    const text = json ? JSON.stringify({fields:scope?.rules ?? session?.pages.find(p=>p.extractionFields?.length)?.extractionFields,coordinates:'normalized top-left x, y, width, height', rows}, null, 2) : '\uFEFF'+extractionCsv(rows);
+    download(new Blob([text], {type: json ? 'application/json' : 'text/csv;charset=utf-8'}), 'extraction.'+format);
+  };
   const openItemCount = sessions.length + videos.length;
   const fileList = openItemCount > 1 ? <div className="ocr-file-list" aria-label={tr({ ja: '開いているファイル', en: 'Open files', 'zh-CN': '已打开的文件' })}>
-    {sessions.map((item) => { const current = !activeVideo && item.document.documentId === activeId; return <button key={item.document.documentId} className={current ? 'is-selected' : ''} aria-current={current ? 'true' : undefined} disabled={locked} onClick={() => { setActiveVideoId(null); setActiveId(item.document.documentId); setPageNumber(1); setSelectedId(null); setFilter('all'); setZoom(1); setActivities([]); setError(''); setRunProgress(null); setComposerPinned(false); }}><FileText size={14} /><span title={item.document.fileName}>{item.document.fileName}</span></button>; })}
+    {sessions.map((item) => { const current = !activeVideo && item.document.documentId === activeId; return <button key={item.document.documentId} className={current ? 'is-selected' : ''} aria-current={current ? 'true' : undefined} disabled={locked} onClick={() => { setActiveVideoId(null); setActiveId(item.document.documentId); restoreDraft(library.entryForDocument(item.document.documentId)); setPageNumber(1); setSelectedId(null); setFilter('all'); setZoom(1); setActivities([]); setError(''); setRunProgress(null); setComposerPinned(false); }}><FileText size={14} /><span title={item.document.fileName}>{item.document.fileName}</span></button>; })}
     {videos.map((item) => { const current = item.id === activeVideoId; return <button key={item.id} className={current ? 'is-selected' : ''} aria-current={current ? 'true' : undefined} disabled={locked} onClick={() => { setActiveVideoId(item.id); setError(''); }}><Film size={14} /><span title={item.fileName}>{item.fileName}</span></button>; })}
   </div> : null;
 
@@ -635,6 +734,13 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
         {(session || activeVideo) && <><span className="ocr-brand-divider" aria-hidden="true">/</span><span className="ocr-breadcrumb" title={activeVideo?.fileName ?? session?.document.fileName}>{activeVideo?.fileName ?? session?.document.fileName}</span></>}
       </div>
       <div className="ocr-header-actions">
+        {desktop && <DesktopLibrary entries={library.entries} openIds={library.openIds} disabled={locked} instruction={instruction + (preparedLabelRules.rules.length ? '\n' + preparedLabelRules.rules.map(r=>r.name).join(' · ') : '')} provider={providerName + ' · ' + modelLabel} canRun={!preparedLabelRules.issue && !!instruction.trim() && !activeVideo} onOpen={entry=>void openSaved(entry)} onDelete={entry=>void library.remove(entry.id)} onCollect={collectSaved} onRun={(entries,resume)=>void runIntent(entries,resume)} />}
+        {!activeVideo && <ExtractionFields rules={preparedLabelRules.rules} disabled={locked} canExport={!locked && !!rows.length} onExport={exportFields} onApply={rules => {
+          setLabelRuleDrafts(rules.map(rule => ({...rule,id:crypto.randomUUID()})));
+          if (rules.length) setInstruction(tr({ja:'定義した項目ごとに該当する値をすべて囲み、値は単位を含め原文どおりに抜き出してください。根拠のない項目は省き、補足はメモに記載してください。',en:'Extract all matching values exactly, including units. Mark each occurrence, omit absent fields and put context in notes.', 'zh-CN':'按字段框选所有匹配的值，原样提取并保留单位。缺失的字段略过，补充信息放入备注。'}));
+          setComposerPinned(true);
+        }}/>}
+        {opusAvailable && !activeVideo && <AnalysisDialog onSource={revealSource} rows={rows} disabled={locked} apiServerUrl={settings.apiServerUrl} />}
         <a className="ocr-github-link" href={REPOSITORY_URL} target="_blank" rel="noreferrer" aria-label={tr({ ja: 'GitHubでソースコードを見る', en: 'View source on GitHub', 'zh-CN': '在GitHub查看源代码' })}><GitFork size={15} /><span>GitHub</span></a>
         <span className="ocr-model" title={providerName}><Sparkles size={13} />{modelLabel}</span>
         <label className="ocr-language"><Globe2 size={15} /><select aria-label="Language" value={language} onChange={(event) => setLanguage(event.target.value as typeof language)}>{languages.map((item) => <option value={item.id} key={item.id}>{item.label}</option>)}</select></label>
@@ -660,6 +766,17 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
       </div>
     </header>
     {sessions.filter((item) => agentShares[item.document.documentId]).map((item) => <AgentSync key={item.document.documentId} session={item} apiServerUrl={settings.apiServerUrl} onChanges={applyFromAgent} onState={updateAgentShare} onEnded={(id, reason) => toggleAgentShare(id, false, reason)} />)}
+    {desktop && <div className="desktop-save-bar" role="status">
+      <span>{batchProgress || (library.status.state === 'error' ? tr({ja:'保存できませんでした',en:'Save failed','zh-CN':'保存失败'}) : library.status.state === 'saving' ? tr({ja:'保存中…',en:'Saving…','zh-CN':'保存中…'}) : tr({ja:'文書と注釈をこの端末に自動保存',en:'Documents and annotations autosave on this device','zh-CN':'文档和标注自动保存在本设备'}))}</span>
+      {library.status.state === 'error' && <button onClick={()=>void library.retry()}>{tr({ja:'再試行',en:'Retry','zh-CN':'重试'})}</button>}
+      {session && library.entryForDocument(session.document.documentId) && <button disabled={locked} onClick={async () => {
+        if (!await library.flush()) return;
+        const remaining = sessions.filter(item=>item !== session);
+        setSessions(remaining);
+        if (remaining.length) { const next = remaining[0]; restoreDraft(library.entryForDocument(next.document.documentId)); openSession(next); }
+        else {setActiveId(null); setRunProgress(null);}
+      }}>{tr({ja:'文書を閉じる',en:'Close document','zh-CN':'关闭文档'})}</button>}
+    </div>}
     <input ref={fileRef} className="visually-hidden" data-testid="document-file-input" type="file" multiple accept={acceptFiles} onChange={(event) => void openFiles(Array.from(event.target.files ?? []))} />
     <div className={`ocr-workspace${session || activeVideo ? '' : ' is-empty'}`}>
       {activeVideo && <VideoWorkspace session={activeVideo} settings={settings} apiKey={apiKey} headerSlot={headerSlot} sidebarList={fileList} onUpdate={updateVideo} onOpenFile={() => fileRef.current?.click()} onOpenSettings={onOpenSettings} onUsage={onUsage} onBusyChange={setVideoBusy}

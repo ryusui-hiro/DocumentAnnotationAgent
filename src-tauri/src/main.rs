@@ -218,6 +218,7 @@ fn start_local_api(app: &tauri::App<tauri::Wry>) -> Result<(), String> {
             .env("HOST", "127.0.0.1")
             .env("PORT", port.to_string())
             .env("ANNOTATION_STUDIO_API_ONLY", "true")
+            .env("VITE_ASTRA_OPUS", "1")
             .env("ANNOTATION_STUDIO_STARTUP_TOKEN", &token)
             .env("ANNOTATION_STUDIO_DATA_DIR", &data_directory)
             .stdin(Stdio::piped())
