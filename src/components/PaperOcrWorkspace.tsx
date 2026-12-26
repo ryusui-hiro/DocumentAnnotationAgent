@@ -48,7 +48,7 @@ type UndoAction =
   | { kind: 'confirm'; documentId: string; pageNumber: number; before: PaperBlock[] };
 type WorkspaceProps = {
   settings: AppSettings; apiKey: string; onBack?: () => void; onOpenSettings?: () => void;
-  onUsage?: (provider: ProviderId, model: string, usage: TokenUsage) => void;
+  onUsage?: (provider: ProviderId | 'anthropic', model: string, usage: TokenUsage) => void;
 };
 function download(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob);
@@ -63,8 +63,11 @@ const blockLabel = (block: PaperBlock) => block.label?.trim() || block.type;
 /** The same document surface is used for uploads, manual annotation, intent runs, and the optional paper demo. */
 export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, apiKey, onUsage }: WorkspaceProps) {
   const { language, setLanguage, tr } = useI18n();
+  const [useOpus, setUseOpus] = useState(true);
+  const opusAvailable = import.meta.env?.VITE_ASTRA_OPUS === '1' && !settings.apiServerUrl && !usesBrowserRuntime(settings.apiServerUrl);
+  const opus = opusAvailable && useOpus;
   const model = requestModel(settings);
-  const modelLabel = modelCatalog.find((item) => item.id === model)?.label ?? model;
+  const modelLabel = opus ? 'Claude Opus 5.6' : modelCatalog.find((item) => item.id === model)?.label ?? model;
   const [sessions, setSessions] = useState<PaperOcrDemo[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [pageNumber, setPageNumber] = useState(1);
@@ -368,7 +371,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
 
   const runIntent = async () => {
     if (!session || locked || !instruction.trim() || preparedLabelRules.issue) return;
-    if (missingApiKey(settings, apiKey)) { onOpenSettings?.(); setError(tr({ ja: '設定にAPIエンドポイントとキーを入力してください。', en: 'Enter your API endpoint and key in Settings to run AI.', 'zh-CN': '请在设置中输入 API 端点和密钥以运行 AI。' })); return; }
+    if (!opus && missingApiKey(settings, apiKey)) { onOpenSettings?.(); setError(tr({ ja: '設定にAPIエンドポイントとキーを入力してください。', en: 'Enter your API endpoint and key in Settings to run AI.', 'zh-CN': '请在设置中输入 API 端点和密钥以运行 AI。' })); return; }
     const source = session; const abort = new AbortController(); abortRef.current = abort; stopRef.current = false;
     const runId = crypto.randomUUID();
     const labelRules = structuredClone(preparedLabelRules.rules);
@@ -390,7 +393,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
           const pageRunId = `${runId}:p${target}`;
           const response = await apiFetch('/api/ai/intent-stream', {
             method: 'POST', signal, headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-            body: JSON.stringify({ documentId: source.document.documentId, pageNumber: target, sourcePageNumber: sourceNumber(source, target), instruction, labelRules, model, settings: { ...settings, apiKey } }),
+            body: JSON.stringify({ documentId: source.document.documentId, pageNumber: target, sourcePageNumber: sourceNumber(source, target), instruction, labelRules, ...(opus ? { model: 'claude-opus-5-6', settings: { provider: 'anthropic' } } : { model, settings: { ...settings, apiKey } }) }),
           }, settings.apiServerUrl);
           const result = await consumeIntentStream(response, {
             pageNumber: target, labelRules,
@@ -414,7 +417,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
         },
         onComplete: (target, result) => {
           updateSession(source.document.documentId, (previous) => replacePage(previous, reconcileIntentPage(previous.pages.find((page) => page.pageNumber === target), result)));
-          if (result.usage) onUsage?.(result.provider as ProviderId, result.model, result.usage);
+          if (result.usage) onUsage?.(result.provider as ProviderId | 'anthropic', result.model, result.usage);
         },
         onFailure: (target, cause) => failPage(target, cause instanceof Error ? cause.message : String(cause)),
         onCancel: (target) => failPage(target, tr({ ja: '停止しました。このページの途中結果は未確認です。', en: 'Stopped. Partial results on this page still need review.', 'zh-CN': '已停止。此页的部分结果仍待审核。' })),
@@ -512,7 +515,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
   const copyText = async (block: PaperBlock) => { try { await navigator.clipboard.writeText(block.latex || block.extractedText || block.note || ''); setNotice(tr({ ja: 'コピーしました。', en: 'Copied.', 'zh-CN': '已复制。' })); } catch { setNotice(tr({ ja: 'テキストを選択してコピーしてください。', en: 'Select the text to copy it.', 'zh-CN': '请选中文字后复制。' })); } };
   const statusName = (page?: PaperPageResult, number?: number) => busy && operation === 'ai' && number !== undefined && runProgress?.queuedPages.includes(number) ? tr({ ja: '待機中', en: 'Queued', 'zh-CN': '排队中' }) : page?.status === 'running' ? tr({ ja: '解析中', en: 'Running', 'zh-CN': '分析中' }) : page?.status === 'incomplete' ? tr({ ja: '未完了', en: 'Incomplete', 'zh-CN': '未完成' }) : page?.status === 'manual' ? tr({ ja: '手動注釈', en: 'Manual', 'zh-CN': '手动注释' }) : page?.generatedAt ? tr({ ja: '解析済み', en: 'Analyzed', 'zh-CN': '已分析' }) : tr({ ja: '未解析', en: 'Not analyzed', 'zh-CN': '未分析' });
   const pageCountLabel = (count: number) => tr({ ja: '{count}ページ', en: count === 1 ? '{count} page' : '{count} pages', 'zh-CN': '{count} 页' }, { count });
-  const providerName = settings.provider === 'codex-app-server' ? 'Codex App Server' : settings.provider === 'azure-openai' ? 'Azure OpenAI' : settings.provider === 'openai-compatible' ? 'Compatible API' : 'OpenAI API';
+  const providerName = opus ? 'Anthropic' : settings.provider === 'codex-app-server' ? 'Codex App Server' : settings.provider === 'azure-openai' ? 'Azure OpenAI' : settings.provider === 'openai-compatible' ? 'Compatible API' : 'OpenAI API';
   // Word-style "next change": one queue across every page, in reading order.
   const reviewQueue = session ? session.pages.flatMap((page) => page.blocks.map((block, index) => ({ pageNumber: page.pageNumber, index, id: block.id, pending: needsReview(block) })).filter((item) => item.pending)) : [];
   const reviewCount = reviewQueue.length;
@@ -756,6 +759,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
             </div>
             {recipeMessage && <p className={recipeMessage.tone === 'error' ? 'ocr-label-rule-error' : 'ocr-recipe-note'} role={recipeMessage.tone === 'error' ? 'alert' : 'status'}>{recipeMessage.text}</p>}
           </details>
+          {opusAvailable && <label><input type="checkbox" checked={useOpus} disabled={locked} onChange={event => setUseOpus(event.target.checked)} /> {tr({ ja: '文書の注釈に Claude Opus 5.6 を使用', en: 'Use Claude Opus 5.6 for document annotations', 'zh-CN': '使用 Claude Opus 5.6 标注文档' })}</label>}
           <div className="ocr-run-row">
             <span className="ocr-run-scope">{providerName} · {pageCountLabel(session.document.pageCount)}</span>
             <button className={`ocr-button${composerOpen ? ' ocr-dark' : ''}`} data-testid="run-document" disabled={locked || !instruction.trim() || Boolean(preparedLabelRules.issue)} onClick={() => void runIntent()}>{aiRunning ? <LoaderCircle size={14} className="spin" /> : <Sparkles size={14} />}{hasAiResults ? tr({ ja: 'もう一度実行', en: 'Run again', 'zh-CN': '重新运行' }) : tr({ ja: '実行', en: 'Run', 'zh-CN': '运行' })}</button>
