@@ -1,4 +1,4 @@
-# document-svg 0.1.1 → 2.3.0 → 2.4.0
+# document-svg 0.1.1 → 2.3.0 → 2.4.0 → 2.5.0
 
 Migration record for [#53](https://github.com/ryusui-hiro/DocumentAnnotationAgent/issues/53), step 1. Checked on 2026-12-19 against the npm packages `document-svg@0.1.1` and `document-svg@2.3.0` (and its `document-svg-linux-x64-gnu@2.3.0` binary).
 
@@ -46,6 +46,12 @@ The Japanese files are published by the Digital Agency of Japan under CC0 and ar
 
 What 2.4.0 changes for a document opened again: Word pages can break elsewhere, so page-box annotations made under 2.3.0 can land on other text. They go back to review through `layoutHash`, as for any other change of rendering. Sessions already stored keep their SVG. To go back, pin `document-svg@2.3.0`.
 
+## 2.4.0 → 2.5.0
+
+The native converter now centers Excel headings across the selected columns. The app no longer rewrites a temporary workbook to merge cells or rescales SVG text after conversion. The Japanese Statistics Bureau population workbook used for verification changed from two pages to one.
+
+The local desktop library records the converter version and rendered page hashes alongside new results. Open older Office documents individually before processing them in a batch. Legacy PDFs with identical source bytes and page counts retain their annotations, including drawings on scans. A change of version with matching page hashes also retains the original annotations. If the layout has changed or is unknown, the app keeps the old results in the same entry, accessible as Previous layout JSON. Unique text matches are positioned again for review. Drawings and ambiguous matches remain in the archive.
+
 ## What this means
 
 - New conversions use 2.3.0 geometry. Sessions already stored keep the SVG they were converted with, so their annotations stay where they were.
@@ -62,12 +68,12 @@ When a saved workspace is reopened and a page now has another `layoutHash`, its 
 
 | Where the app runs | API used (`src/api.ts`) | Converter | Not available there |
 | --- | --- | --- | --- |
-| Local server (`npm run dev`, `npm start`) | same origin | document-svg 2.4.0, native module | – |
-| Desktop app | the bundled Node API on a local port | document-svg 2.4.0, native module for that system | – |
-| Web page with a server address set | that server | document-svg 2.4.0 on the server | – |
+| Local server (`npm run dev`, `npm start`) | same origin | document-svg 2.5.0, native module | – |
+| Desktop app | the bundled Node API on a local port | document-svg 2.5.0, native module for that system | – |
+| Web page with a server address set | that server | document-svg 2.5.0 on the server | – |
 | GitHub Pages without a server | `src/staticApi.ts` in the page | PDF.js for PDF, the browser for images, reflowed text for Word, PowerPoint and Excel | Office layout, images and charts; native Office annotations beyond what the browser exporters support |
 
-There is no in-browser document-svg path. The npm package `document-svg@2.4.0` contains only the Node binding and `preview-ui`: no WebAssembly file and no worker. Until a published build exists, the page does not offer it. `npm run test:static-pages` checks that the static build contains no native module or binding loader, and opens PDFs through the PDF.js worker it ships.
+This app uses the Node binding and `preview-ui`. The separate WebAssembly release artifact is not bundled with the static app. `npm run test:static-pages` checks that the static build contains no native module or binding loader, and opens PDFs through the PDF.js worker it ships.
 
 ## When the usual converter can't be used
 

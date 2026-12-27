@@ -320,9 +320,18 @@ async function runScenario(scenario, fixture, index, total, apiBaseUrl) {
       return document.querySelector('.save-status')?.textContent.includes('保存済み') ?? false;
     `, [], 15_000);
   }
+  // The advanced view queues saves on animation frames. Leave it before
+  // writing the next fixture, so a late save cannot undo the reset.
+  const scenarioUrl = await executeScript(`return location.href;`);
+  const startUrl = new URL(scenarioUrl);
+  startUrl.searchParams.delete('view');
+  await sessionCommand('POST', '/url', { url: startUrl.href }, 30_000);
+  await waitForScript('the document-free welcome page before fixture reset', `
+    return Boolean(document.querySelector('.ocr-welcome')) && !document.querySelector('#ai-prompt');
+  `, [], 30_000);
   const previousTimeOrigin = await executeScript(`return performance.timeOrigin;`);
   await executeScript(installEmptyWorkspaceScript, [fixture]);
-  await sessionCommand('POST', '/refresh', {}, 30_000);
+  await sessionCommand('POST', '/url', { url: scenarioUrl }, 30_000);
   await waitForScript('a fresh document after resetting the workspace', `
     return performance.timeOrigin > Number(arguments[0]);
   `, [previousTimeOrigin], 30_000);
