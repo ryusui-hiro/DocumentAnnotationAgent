@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, Download, Eye, Film, LoaderCircle, Pause, Pencil, PersonStanding, Play, Sparkles, StopCircle, Upload, X } from 'lucide-react';
 import { apiFetch } from '../api';
@@ -14,6 +14,8 @@ import { poseTrackSchema, referenceFeatures, type VideoAnalysisResult } from '..
 import { modelCapabilities, videoCapableModelLabels, videoUnavailableReason } from '../modelCapabilities';
 import { blobToDataUrl, clipRecordingSupported, createMediaPipePoseEstimator, drawSkeleton, estimatePoseTrack, frameTimes, recordSegmentClip, sampleFrames, trustedVideoSource } from '../videoPose';
 import './video-workspace.css';
+
+const PoseStudio = lazy(() => import('../bench/PoseStudio'));
 
 export type VideoSession = {
   id: string;
@@ -42,6 +44,7 @@ type Props = {
   onOpenSettings?: () => void;
   onUsage?: (provider: ProviderId, model: string, usage: TokenUsage) => void;
   onBusyChange: (busy: boolean) => void;
+  onPoseStudy?: (file: File) => void;
   onSampleReference?: () => PoseTrack;
 };
 
@@ -67,7 +70,7 @@ function download(blob: Blob, name: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export default function VideoWorkspace({ session, settings, apiKey, headerSlot, sidebarList, onUpdate, onOpenFile, onOpenSettings, onUsage, onBusyChange, onSampleReference }: Props) {
+export default function VideoWorkspace({ session, settings, apiKey, headerSlot, sidebarList, onUpdate, onOpenFile, onOpenSettings, onUsage, onBusyChange, onSampleReference, onPoseStudy }: Props) {
   const { tr, language } = useI18n();
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -76,6 +79,7 @@ export default function VideoWorkspace({ session, settings, apiKey, headerSlot, 
   const referenceInput = useRef<HTMLInputElement>(null);
   const keypointInput = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const [poseTime, setPoseTime] = useState<number | null>(null);
   const [time, setTime] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [rate, setRate] = useState(1);
@@ -364,6 +368,8 @@ export default function VideoWorkspace({ session, settings, apiKey, headerSlot, 
 
   return <>
     {headerSlot && createPortal(exportMenu, headerSlot)}
+    {poseTime !== null && onPoseStudy && <Suspense fallback={null}><PoseStudio key={session.id} session={session} center={poseTime} apiServerUrl={settings.apiServerUrl}
+      onClose={() => setPoseTime(null)} onSeek={seek} onOpen={onPoseStudy} /></Suspense>}
     <input ref={referenceInput} className="visually-hidden" type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov,.m4v,.json" data-testid="reference-file-input" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (!file) return; if (/\.json$/iu.test(file.name)) void importKeypoints(file, 'reference'); else void runPose('reference', file); }} />
     <input ref={keypointInput} className="visually-hidden" type="file" accept=".json,application/json" data-testid="keypoint-file-input" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void importKeypoints(file, 'main'); }} />
     <aside className="ocr-documents vid-side" aria-label={tr({ ja: '動画と骨格', en: 'Video and skeleton', 'zh-CN': '视频与骨架' })}>
@@ -373,6 +379,8 @@ export default function VideoWorkspace({ session, settings, apiKey, headerSlot, 
       </div>
       {sidebarList}
       <button className="ocr-button ocr-open-file" onClick={onOpenFile} disabled={busy}><Upload size={14} />{tr({ ja: 'ファイルを開く', en: 'Open file', 'zh-CN': '打开文件' })}</button>
+      {onPoseStudy && <button className="ocr-button ocr-open-file" data-testid="pose-launch" disabled={busy || !session.width || !session.height || !Number.isFinite(duration) || duration <= 0 || duration > 86400}
+        onClick={() => {videoRef.current?.pause(); setPoseTime(videoRef.current?.currentTime ?? time);}}><PersonStanding size={15}/>{tr({ja:'姿勢を計測 · 人／ロボット',en:'Measure human or robot pose','zh-CN':'测量人体或机器人姿态'})}</button>}
       <section className="vid-step" aria-labelledby="vid-skeleton-heading">
         <h2 id="vid-skeleton-heading"><span className={`vid-step-mark${session.track ? ' is-done' : ''}`}>{session.track ? <Check size={11} /> : '1'}</span>{tr({ ja: '骨格', en: 'Skeleton', 'zh-CN': '骨架' })}</h2>
         {session.track ? <dl className="vid-facts">

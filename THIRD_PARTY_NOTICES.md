@@ -23,3 +23,11 @@ THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH RE
 ## Libraries and generated artwork
 
 Dependency licenses are distributed with their packages. In particular, PDF.js and its bundled browser resources are Apache-2.0 licensed; KaTeX is MIT licensed. Original welcome artwork was generated for this project; [the saved prompt and provenance](docs/visual-design/document-sculpture-prompt.md) are included. Other original demo artwork is documented in [image-assets.md](docs/image-assets.md).
+
+## Robot Execution Failures
+
+The experiment notebook includes two recordings (#1 and #19 of lp1.data) from
+Lopes, L. & Camarinha-Matos, L. (1998), [Robot Execution Failures](https://doi.org/10.24432/C5M89N),
+UCI Machine Learning Repository, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+The measurements are unchanged. The app adds CSV headings and one-based sample indices.
+The servo example is separate simulated data.

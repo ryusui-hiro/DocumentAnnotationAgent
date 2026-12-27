@@ -1,0 +1,535 @@
+.bn-dialog {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: #f2f5fb;
+  color: #172545;
+  font:
+    14px/1.5 system-ui,
+    -apple-system,
+    'Hiragino Sans',
+    sans-serif;
+  overscroll-behavior: contain;
+}
+.bn-dialog::backdrop {
+  background: #17254555;
+}
+.bn-dialog :is(button, select, summary) {
+  cursor: pointer;
+}
+.bn-dialog :is(input, select, button, textarea) {
+  font: inherit;
+  color: inherit;
+}
+.bn-dialog :is(input, select, button, textarea):focus-visible {
+  outline: 3px solid #7096ed;
+  outline-offset: 1px;
+}
+.bn-dialog :is(h3, p) {
+  margin: 0;
+}
+.bn-dialog h3 {
+  font-size: 15px;
+  letter-spacing: -0.015em;
+}
+.bn-dialog small,
+.bn-small,
+.bn-dialog p,
+.bn-heading > span,
+.bn-content footer {
+  color: #536585;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.bn-dialog :where(button:not(.astra-tool-options button, .bench-report-trigger)),
+.bn-dialog :is(select, textarea, input:not([type='checkbox'])) {
+  border: 1px solid #ced7e6;
+  background: white;
+  padding: 7px 11px;
+  border-radius: 7px;
+  min-height: 35px;
+  font-size: 13px;
+}
+.bn-dialog :where(button:not(.astra-tool-options button, .bench-report-trigger)) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.bn-dialog button:hover:not(:disabled) {
+  border-color: #9ab0de;
+  background-color: #edf2ff;
+  color: #2346ab;
+}
+.bn-dialog button.bn-primary {
+  background: #3454cd;
+  color: #fff;
+  border-color: #3454cd;
+  font-weight: 600;
+}
+.bn-dialog button.bn-primary:hover:not(:disabled) {
+  background: #2346ab;
+  color: white;
+}
+.bn-dialog button.bn-link {
+  background: transparent;
+  color: #284cba;
+  border: 0;
+  padding: 3px;
+  min-height: 26px;
+  justify-content: start;
+}
+.bn-dialog button:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+.bn-dialog textarea {
+  min-height: 70px;
+  resize: vertical;
+  width: 100%;
+  line-height: 1.6;
+}
+.bn-dialog select {
+  max-width: 100%;
+  text-overflow: ellipsis;
+}
+.bn-dialog input[type='checkbox'] {
+  accent-color: #3454cd;
+}
+.bn-dialog details summary {
+  color: #364e7a;
+  font-size: 13px;
+  padding: 5px 0;
+}
+.bn-dialog details[open] summary {
+  margin-bottom: 8px;
+}
+.bn-dialog details {
+  border-top: 1px solid #e1e7f1;
+  padding-top: 8px;
+}
+.bn-header,
+.bn-header nav,
+.bn-row,
+.bn-toolbar,
+.bn-actions,
+.bn-series,
+.bn-examples,
+.bn-hint {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.bn-row,
+.bn-header {
+  justify-content: space-between;
+}
+.bn-header {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  min-height: 62px;
+  padding: 9px clamp(12px, 2.5vw, 48px);
+  background: #fff;
+  border-bottom: 1px solid #dde4f0;
+}
+.bn-header > .bn-back {
+  justify-self: start;
+}
+.bn-header > .bn-actions {
+  justify-self: end;
+}
+.bn-header nav {
+  gap: 2px;
+  background: #f2f5fb;
+  padding: 3px;
+  border-radius: 9px;
+}
+.bn-header nav button,
+.bn-dialog .bn-back,
+.bn-examples button {
+  background: transparent;
+  border-color: transparent;
+  color: #415477;
+  font-weight: 550;
+}
+.bn-header nav button[aria-pressed='true'] {
+  background: white;
+  color: #2449bf;
+  box-shadow: 0 1px 5px #1725451c;
+}
+.bn-content {
+  width: min(1500px, 100%);
+  padding: 18px clamp(14px, 2.5vw, 42px) 24px;
+  margin: auto;
+}
+.bn-toolbar {
+  flex-wrap: wrap;
+}
+.bn-examples {
+  margin-left: auto;
+  gap: 3px;
+  font-size: 13px;
+  color: #536585;
+}
+.bn-dialog .bn-examples button {
+  color: #284cba;
+  min-height: 32px;
+  padding-inline: 9px;
+}
+.bn-dialog .bn-tip {
+  margin-top: 10px;
+  font-size: 12px;
+}
+.bn-tip a {
+  color: #2449bf;
+}
+.bn-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(307px, 27vw, 390px);
+  gap: 16px;
+  margin: 16px 0;
+}
+.bn-stack {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.bn-card {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding: 17px 18px;
+  border: 1px solid #dce4f1;
+  border-radius: 12px;
+  background: white;
+  box-shadow: 0 2px 4px #32477b06;
+}
+.bn-heading select {
+  font-weight: 650;
+  font-size: 16px;
+}
+.bn-heading > span {
+  text-align: right;
+}
+.bn-series {
+  gap: 7px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.bn-series button {
+  min-width: 0;
+  max-width: 46%;
+  font-weight: 550;
+}
+.bn-series .bn-series-name {
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.bn-series button[aria-pressed='true'] {
+  border-color: #6a88dd;
+  background: #f1f5ff;
+}
+.bn-dot {
+  background: #3454cd;
+  color: white;
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 700;
+}
+.bn-dot.bn-1 {
+  background: #b84c12;
+}
+.bn-bounds {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.bn-bounds label {
+  font-size: 12px;
+  min-width: 0;
+}
+.bn-bounds label > span {
+  font-size: 11px;
+  color: #5c7093;
+  margin-left: 4px;
+}
+.bn-bounds input,
+.bn-ref,
+.bn-conditions input:not([type='checkbox']) {
+  width: 100%;
+  margin-top: 6px;
+}
+.bn-wide {
+  grid-column: 1/-1;
+}
+.bn-dialog .bn-error,
+.bn-dialog .bn-message {
+  color: #983f24;
+}
+.bn-dialog .bn-message {
+  padding: 10px 22px;
+  background: #fff4e5;
+}
+.bn-ref,
+.bn-note {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.bn-ref b {
+  max-height: 100px;
+  overflow: auto;
+}
+.bn-hint {
+  padding: 12px 15px;
+  margin-top: 12px;
+  background: #fff;
+  flex-wrap: wrap;
+}
+.bn-hint p {
+  flex: 1;
+  min-width: 220px;
+}
+.bn-hint code {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.bn-dialog .bn-event {
+  width: 100%;
+  border-color: #f0dabb;
+  background: #fff9f1;
+  text-align: left;
+  justify-content: space-between;
+  padding: 9px 12px;
+  white-space: normal;
+  font-variant-numeric: tabular-nums;
+}
+.bn-event small {
+  display: block;
+  font-size: 12px;
+}
+.bn-event b {
+  color: #93440c;
+}
+.bn-dialog .bn-event[aria-pressed='true'] {
+  border-color: #d5822e;
+  background: #fff4db;
+}
+.bn-review {
+  gap: 8px;
+}
+.bn-review .bn-row > b {
+  background: #fff1db;
+  color: #93440c;
+  padding: 2px 9px;
+  border-radius: 12px;
+}
+.bn-scroll {
+  overflow: auto;
+}
+.bn-dialog table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.bn-dialog :is(th, td) {
+  text-align: right;
+  padding: 6px 10px;
+  border-bottom: 1px solid #e6ecf5;
+}
+.bn-dialog th {
+  font-weight: 500;
+  font-size: 12px;
+  color: #536585;
+  background: #f6f8fc;
+}
+.bn-dialog :is(th, td):first-child {
+  text-align: left;
+}
+.bn-dialog tbody tr {
+  cursor: pointer;
+}
+.bn-dialog tbody tr:is([data-active='true'], :hover) {
+  background: #edf3ff;
+}
+.bn-key {
+  font-weight: bold !important;
+  color: #2346ab !important;
+}
+.bn-conditions label {
+  display: block;
+  margin-top: 8px;
+}
+.bn-content footer {
+  text-align: center;
+}
+.bn-dialog .astra-tool-picker {
+  width: min(1170px, 100%);
+  margin: auto;
+  padding-block: 28px;
+  max-height: none;
+}
+@media (max-width: 1040px) {
+  .bn-card {
+    padding: 14px;
+  }
+  .bn-grid {
+    gap: 12px;
+  }
+}
+@media (max-width: 860px) {
+  .bn-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .bn-header,
+  .bn-row,
+  .bn-actions,
+  .bn-header nav {
+    flex-wrap: wrap;
+  }
+  .bn-examples {
+    margin-left: 0;
+  }
+  .bn-content {
+    padding: 10px;
+  }
+  .bn-series button {
+    max-width: 100%;
+  }
+  .bn-header {
+    position: static;
+    display: flex;
+  }
+  .bn-card {
+    padding: 11px;
+  }
+  .bn-stack {
+    gap: 10px;
+  }
+  .bn-dialog :is(td, th) {
+    padding-inline: 6px;
+  }
+}
+
+.bn-card > .bn-axis-help {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+  font-size: 12px;
+  color: #526481;
+}
+.bn-axis-help strong {
+  color: #223654;
+}
+.bn-state {
+  font-size: 12px;
+  color: #704009;
+  line-height: 1.4;
+  max-width: 108px;
+}
+.bn-quick {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.bn-quick b {
+  font-variant-numeric: tabular-nums;
+  font-size: 14px;
+}
+.bn-quick .bn-link {
+  font-size: 13px;
+}
+.bn-card .bn-stats th {
+  white-space: normal;
+  min-width: 52px;
+}
+.bn-card .bn-stats td {
+  white-space: nowrap;
+}
+.bn-dialog .bn-event span {
+  text-align: left;
+}
+.bn-dialog .bn-event b {
+  font-size: 14px;
+}
+.bn-dialog .bn-event,
+.bn-dialog .bn-event:hover {
+  justify-content: space-between;
+}
+.bn-dialog .bn-card .bn-link {
+  padding: 2px 4px;
+  min-height: 26px;
+}
+.bn-dialog .bn-toolbar button:not(.bn-primary):not(:hover) {
+  border-color: transparent;
+  background: transparent;
+}
+.bn-dialog .bn-series .bn-remove {
+  border: 0;
+  color: #65748c;
+  padding: 3px;
+}
+.bn-dialog .bn-header nav button:not([aria-pressed='true']) {
+  border-color: transparent;
+  background: transparent;
+}
+.bn-heading > select {
+  max-width: 60%;
+}
+@media (max-width: 1100px) {
+  .bn-header {
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .bn-state {
+    max-width: 80px;
+  }
+  .bn-stats :is(th, td) {
+    padding-inline: 6px;
+  }
+}
+.bn-ref label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 13px;
+}
+.bn-ref b:last-of-type {
+  color: #70389c;
+}
+.bn-wide {
+  text-align: left;
+}
+.bn-source-table .bn-after-gap td {
+  border-top: 2px dashed #c6841c;
+}
+.bn-source-table .bn-after-gap small {
+  color: #844200;
+  font-size: 11px;
+}
+.bn-dialog .bn-quick b {
+  overflow-wrap: anywhere;
+}

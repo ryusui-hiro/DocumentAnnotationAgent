@@ -10,6 +10,12 @@ Tell Astra what matters in a document. Watch annotations arrive, refine them by 
 
 *Actual English recording, annotation phase only, 4× playback. Three pages were processed concurrently by GPT-6 Astra through the local Codex App Server. The app retained a human note and respected seven exact label names. This is recorded model output, not simulated animation. The source is the [OpenAI DALL·E paper](https://proceedings.mlr.press/v139/ramesh21a.html), selected pages 1, 2 and 5, under CC BY 4.0.*
 
+## Review a robot experiment
+
+Open a video and choose **Measure human or robot pose** to mark elbows, knees, robot links or gripper tips. On desktop you can explicitly send up to three stills to Astra via Codex CLI for editable suggestions. Save projected angles, target errors and image coordinates to a CSV or notebook.
+
+Open **Experiments** to compare up to two local CSV logs, check the original measurement rows and attach notes to intervals. Try a synthetic servo trace or two [UCI recordings](https://doi.org/10.24432/C5M89N). You can link extracted datasheet values, align a local video manually, and save a notebook as JSON. The notebook uses explicit file saves. Generating a Japanese analysis with Opus is optional and requires confirmation. [Guide and supporting research (Japanese)](docs/robot-lab.ja.md)
+
 ## A 30-second tour
 
 [![A 30-second tour of Astra Annotator: open a paper, review uncertain findings, search, set labels, export](docs/media/astra-tour.gif)](docs/media/astra-tour.mp4)

@@ -1,7 +1,7 @@
 import { useId, useRef, useState } from 'react';
 import { humanLabelRuleLimits as limits, prepareHumanLabelRules } from '../documentLabelRules';
 import type { HumanLabelRule, LabelRuleIssue } from '../documentLabelRules';
-// Assumes parseFields(text) returns HumanLabelRule[] and throws on invalid YAML; fieldsYaml(rules) returns a string.
+import { fieldPresets, presetRules, type FieldPreset } from '../fieldPresets';
 import { parseFields, fieldsYaml } from '../extractionFields';
 import { tr } from '../i18n';
 import './ExtractionFields.css';
@@ -20,18 +20,13 @@ const issueText = (issue: LabelRuleIssue) => ({
   duplicate_name: tr({ ja: '項目名が重複しています。', en: 'Field names must be unique.', 'zh-CN': '字段名称不能重复。' }),
 })[issue];
 
-const example = (): HumanLabelRule[] => [
-  { name: tr({ ja: '請求書番号', en: 'Invoice number', 'zh-CN': '发票号码' }), description: tr({ ja: '請求書を識別する番号', en: 'Identifier printed on the invoice', 'zh-CN': '发票上的识别编号' }) },
-  { name: tr({ ja: '発行日', en: 'Issue date', 'zh-CN': '开票日期' }), description: tr({ ja: '請求書の発行日。支払期限は除く', en: 'Date issued, not the due date', 'zh-CN': '开票日期，不是付款截止日期' }) },
-  { name: tr({ ja: '合計金額', en: 'Total amount', 'zh-CN': '总金额' }), description: tr({ ja: '税込の請求総額', en: 'Final amount including tax', 'zh-CN': '含税总金额' }) },
-];
-
 export function ExtractionFields({ rules, disabled, onApply, onExport, canExport }: Props) {
   const uid = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const file = useRef<HTMLInputElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
   const nextId = useRef(1);
+  const [preset, setPreset] = useState<FieldPreset>(fieldPresets[0]);
   const [mode, setMode] = useState<'form' | 'yaml'>('form');
   const [rows, setRows] = useState<Row[]>([]);
   const [yaml, setYaml] = useState('');
@@ -98,12 +93,23 @@ export function ExtractionFields({ rules, disabled, onApply, onExport, canExport
         <button type="button" onClick={close}>{tr({ ja: '閉じる', en: 'Close', 'zh-CN': '关闭' })}</button></header>
       <div className="ef-body">
         <p id={`${uid}-note`} className="ef-note">{tr({ ja: '適用すると、現在の文書のラベルと抽出指示が変更されます。', en: "Applying changes the active document's labels and extraction instruction.", 'zh-CN': '应用后将更改当前文档的标签和提取指令。' })}</p>
+        <div className="ef-preset">
+          <label htmlFor={`${uid}-preset`}>{tr({ ja: 'テンプレート', en: 'Template', 'zh-CN': '模板' })}</label>
+          <select id={`${uid}-preset`} disabled={disabled} value={preset.id}
+            onChange={(event) => setPreset(fieldPresets.find(item => item.id === event.target.value) ?? fieldPresets[0])}>
+            {fieldPresets.map(item => <option key={item.id} value={item.id}>
+              {tr(item.label)} · {tr({ ja: '{n}項目', en: '{n} fields', 'zh-CN': '{n} 个字段' }, { n: item.fields.length })}
+            </option>)}
+          </select>
+          <button type="button" disabled={disabled} onClick={() => attempt(() => replaceDraft(presetRules(preset, tr)))}>
+            {tr({ ja: '下書きに読み込む', en: 'Load into draft', 'zh-CN': '载入草稿' })}
+          </button>
+        </div>
         <div className="ef-tools">
           <div className="ef-modes" role="group" aria-label={tr({ ja: '編集方法', en: 'Editor', 'zh-CN': '编辑方式' })}>
             <button type="button" aria-pressed={mode === 'form'} onClick={() => switchMode('form')}>{tr({ ja: 'フォーム', en: 'Form', 'zh-CN': '表单' })}</button>
             <button type="button" aria-pressed={mode === 'yaml'} onClick={() => switchMode('yaml')}>YAML</button>
           </div>
-          <button type="button" disabled={disabled} onClick={() => attempt(() => replaceDraft(example()))}>{tr({ ja: '例を使う', en: 'Use example', 'zh-CN': '使用示例' })}</button>
           <button type="button" disabled={disabled} onClick={() => file.current?.click()}>{tr({ ja: 'YAMLを読み込む', en: 'Load YAML', 'zh-CN': '加载 YAML' })}</button>
           <button type="button" onClick={download}>{tr({ ja: 'YAMLを保存', en: 'Download YAML', 'zh-CN': '下载 YAML' })}</button>
           <input ref={file} type="file" hidden accept=".yaml,.yml" onChange={(event) => { const picked = event.target.files?.[0]; event.target.value = ''; void load(picked); }} />
@@ -118,7 +124,7 @@ export function ExtractionFields({ rules, disabled, onApply, onExport, canExport
             </li>)}</ol>
             <button ref={addButton} type="button" aria-disabled={rows.length >= limits.count} onClick={() => rows.length < limits.count ? add() : setError(issueText('too_many'))}>{tr({ ja: '項目を追加', en: 'Add field', 'zh-CN': '添加字段' })}</button>
           </> : <label>{tr({ ja: 'YAMLを編集または貼り付け', en: 'Edit or paste YAML', 'zh-CN': '编辑或粘贴 YAML' })}
-            <textarea className="ef-yaml" value={yaml} rows={14} spellCheck={false} autoCapitalize="off" placeholder={fieldsYaml(example())} onChange={(event) => { setYaml(event.target.value); edited(); }} /></label>}
+            <textarea className="ef-yaml" value={yaml} rows={14} spellCheck={false} autoCapitalize="off" placeholder={fieldsYaml(presetRules(preset, tr))} onChange={(event) => { setYaml(event.target.value); edited(); }} /></label>}
         </fieldset>
       </div>
       <footer className="ef-bar">

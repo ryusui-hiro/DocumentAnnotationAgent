@@ -667,6 +667,40 @@ app.post('/api/ai/intent-stream', aiRequestRateLimit, async (request, response, 
 });
 
 const videoAnalysisRuns = new Set<string>();
+app.post('/api/ai/bench-frames', aiRequestRateLimit, async (request, response) => {
+  response.set('Cache-Control', 'no-store');
+  if (!['127.0.0.1', 'localhost', '::1'].includes(host) || !isLoopbackHost(request.get('host'))
+      || !['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(request.socket.remoteAddress ?? '')) {
+    response.status(403).json({ error: 'Frame review is local only.' }); return;
+  }
+  if (process.env.CODEX_APP_SERVER_DISABLED === 'true') {
+    response.status(503).json({ error: 'Codex App Server is disabled.' }); return;
+  }
+  if (videoAnalysisRuns.size >= 3) {
+    response.status(429).json({ error: 'Three videos are already being analyzed. Retry when one finishes.' }); return;
+  }
+  const abort = new AbortController();
+  const onClose = () => { if (!response.writableEnded) abort.abort(); };
+  response.on('close', onClose);
+  const key = randomUUID();
+  videoAnalysisRuns.add(key);
+  try {
+    const { analyzeBenchFrames, BenchFrameInputError } = await import('./benchFrames');
+    try {
+      const result = await analyzeBenchFrames(request.body, abort.signal);
+      if (!abort.signal.aborted) response.json(result);
+    } catch (error) {
+      if (error instanceof BenchFrameInputError) { response.status(400).json({ error: error.message }); return; }
+      throw error;
+    }
+  } catch (error) {
+    if (!abort.signal.aborted) response.status(502).json({ error: safeCodexAppServerError(error) });
+  } finally {
+    videoAnalysisRuns.delete(key);
+    response.off('close', onClose);
+  }
+});
+
 app.post('/api/ai/video-analysis', aiRequestRateLimit, async (request, response, next) => {
   if (!request.body || typeof request.body !== 'object' || Array.isArray(request.body)) { response.status(400).json({ error: 'A video analysis request body is required.' }); return; }
   const body = request.body as Record<string, unknown>;
