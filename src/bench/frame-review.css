@@ -1,0 +1,55 @@
+.bn-frame-review {
+  display: grid;
+  grid-column: 1 / -1;
+  gap: 9px;
+  min-width: 0;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid #dce4f1;
+  color: #1d345a;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.bn-dialog .bn-frame-review button {
+  white-space: normal;
+}
+.bn-frame-review > button {
+  justify-self: start;
+}
+.bn-frame-review .bn-video-tools {
+  margin-block: 0;
+}
+.bn-stills {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+.bn-stills figure {
+  margin: 0;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.bn-stills img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  max-height: 210px;
+  object-fit: contain;
+  border-radius: 5px;
+  background: #101726;
+}
+.bn-stills figcaption {
+  padding-top: 4px;
+}
+.bn-frame-result {
+  display: grid;
+  gap: 7px;
+  padding: 12px;
+  background: #f1f5ff;
+  border-radius: 7px;
+}
+.bn-dialog .bn-frame-result p {
+  color: #273e63;
+  white-space: pre-wrap;
+}

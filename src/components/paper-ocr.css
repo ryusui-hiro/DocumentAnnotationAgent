@@ -356,3 +356,14 @@
 @media (prefers-reduced-motion: reduce) {
   .ocr-shell *, .ocr-shell *::before, .ocr-shell *::after { transition: none !important; scroll-behavior: auto !important; }
 }
+
+.ocr-shell .ocr-bench-open {border:1px solid #c6d0df;border-radius:7px;color:#2644ac;display:inline-flex;align-items:center;gap:6px;background:white;padding:6px 11px;min-height:35px;font-size:13px;white-space:nowrap}
+.ocr-shell .ocr-bench-open:hover {background:#eef3ff}
+@media(max-width:1190px){.ocr-shell .ocr-header-actions{gap:5px}.ocr-shell .ocr-github-link,.ocr-shell .ocr-model{display:none}.ocr-shell .ocr-bench-open{padding-inline:7px}}
+@media(max-width:1040px){.ocr-shell .ocr-topbar{gap:7px;padding-inline:8px}.ocr-shell .ocr-header-actions>button{padding-inline:7px}.ocr-shell .ocr-breadcrumb,.ocr-shell .ocr-brand-divider{display:none}}
+@media(max-width:860px){.ocr-shell .ocr-topbar{flex-wrap:wrap;flex-basis:auto;height:auto;padding-block:6px}.ocr-shell .ocr-header-actions{flex-wrap:wrap}}
+
+/* Read the cell and its original unit heading before starting an edit. */
+.ocr-page-viewport[data-reference=true] .ocr-region > span { display:none !important; }
+.ocr-page-viewport[data-reference=true] .ocr-region:not(.is-selected) { opacity:0; pointer-events:none; }
+.ocr-page-viewport[data-reference=true] .ocr-region.is-selected { background:transparent; box-shadow:0 0 0 2px #3857cf42; }

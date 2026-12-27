@@ -1,0 +1,167 @@
+.astra-tool-picker {
+  color: #172443;
+  padding: 16px 18px 24px;
+  overflow: auto;
+  min-height: 0;
+  max-height: 100%;
+}
+.astra-tool-picker > p {
+  margin: 0;
+  color: #485a76;
+  font-size: 14px;
+  line-height: 1.55;
+}
+.astra-tool-picker > section > h3 {
+  margin: 18px 0 8px;
+  font-size: 15px;
+  font-weight: 650;
+}
+.astra-tool-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+  gap: 10px;
+}
+.astra-tool-picker .astra-tool-options > button {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) 16px;
+  grid-template-rows: auto 1fr auto;
+  align-items: start;
+  gap: 6px 8px;
+  min-width: 0;
+  padding: 13px 12px;
+  border: 1px solid #d6deeb;
+  border-radius: 9px;
+  background: #fff;
+  color: #172443;
+  text-align: start;
+  white-space: normal;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+.astra-tool-picker .astra-tool-options > button:hover {
+  border-color: #91a9eb;
+  background: #f6f8ff;
+}
+.astra-tool-options > button > svg {
+  color: #3454cd;
+  margin-top: 2px;
+}
+.astra-tool-options > button > span {
+  grid-column: 2 / -1;
+  font-size: 13px;
+  color: #40516c;
+}
+.astra-tool-options > button > small,
+.astra-tool-strip > small {
+  grid-column: 2 / -1;
+  color: #2a4a9d;
+  font-size: 12px;
+  font-weight: 600;
+}
+.astra-tool-options button:focus-visible,
+.astra-tool-strip button:focus-visible {
+  outline: 2px solid #3454cd;
+  outline-offset: 2px;
+}
+
+/* A top-layer peer of the bench. Existing tools size themselves to the viewport. */
+dialog.astra-tool-view {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: #fff;
+  color: #172443;
+  overflow: hidden;
+}
+dialog.astra-tool-view[open] {
+  display: flex;
+  flex-direction: column;
+}
+.astra-tool-strip,
+.astra-tool-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.astra-tool-strip {
+  flex: none;
+  padding: 7px 14px;
+  background: #eef3ff;
+  border-bottom: 1px solid #ccd8ef;
+  font-size: 14px;
+}
+.astra-tool-strip button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  border: 1px solid #b7c6e5;
+  padding: 5px 12px;
+  border-radius: 6px;
+  color: #243e81;
+  background: #fff;
+  font: inherit;
+  cursor: pointer;
+}
+.astra-tool-strip button:enabled:hover {
+  border-color: #3454cd;
+}
+.astra-tool-strip button:disabled {
+  color: #64748b;
+  cursor: default;
+}
+.astra-tool-strip > span,
+.astra-tool-confirm {
+  margin-inline-start: auto;
+  color: #435574;
+  font-size: 13px;
+}
+.astra-tool-confirm span,
+.astra-tool-confirm .astra-tool-leave {
+  color: #912d23;
+}
+.astra-tool-content {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+}
+.astra-tool-content[inert] {
+  opacity: 0.55;
+}
+.astra-tool-content > p {
+  text-align: center;
+  margin: 24px;
+}
+.astra-tool-content > :is(.skt-page, .wst-shell) {
+  height: 100%;
+  min-height: 0;
+}
+.astra-tool-content .wst-shell .wst-empty {
+  flex-wrap: wrap;
+  align-content: center;
+  padding: 16px;
+}
+@media (max-width: 760px) {
+  .astra-tool-content > :is(.skt-page, .wst-shell) {
+    height: auto;
+    min-height: 100%;
+  }
+  .astra-tool-strip {
+    gap: 5px 10px;
+    padding: 8px;
+  }
+  .astra-tool-strip > span,
+  .astra-tool-confirm {
+    margin-inline-start: 0;
+  }
+}

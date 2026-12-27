@@ -1,9 +1,9 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { accessSync, constants } from 'node:fs';
+import { accessSync, constants, readdirSync, statSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 import { createInterface } from 'node:readline';
 import type { Model } from './codex-protocol/v2/Model';
 import type { TokenUsageBreakdown } from './codex-protocol/v2/TokenUsageBreakdown';
@@ -37,26 +37,58 @@ type CodexUsage = {
 
 const zeroUsage: CodexUsage = { inputTokens: 0, outputTokens: 0, reasoningTokens: 0, cachedInputTokens: 0, totalTokens: 0 };
 
-export function resolveCodexAppServerBinary(
+export function resolveCodexAppServerLaunch(
   configured = process.env.CODEX_APP_SERVER_BIN,
   platform: NodeJS.Platform = process.platform,
   isExecutable = (path: string) => {
-    try { accessSync(path, constants.X_OK); return true; } catch { return false; }
+    try { accessSync(path, constants.X_OK); return statSync(path).isFile(); } catch { return false; }
   },
-) {
+  env: NodeJS.ProcessEnv = process.env,
+  listVersions: (directory: string) => string[] = readdirSync,
+): { binary: string; env?: NodeJS.ProcessEnv } {
   const explicit = configured?.trim();
-  if (explicit) return explicit;
-  if (platform === 'darwin') {
+  if (platform !== 'darwin') return { binary: explicit || 'codex' };
+  const home = homedir();
+  if (!explicit) {
     const bundledCandidates = [
       '/Applications/ChatGPT.app/Contents/Resources/codex',
-      join(homedir(), 'Applications/ChatGPT.app/Contents/Resources/codex'),
+      posix.join(home, 'Applications/ChatGPT.app/Contents/Resources/codex'),
       '/Applications/Codex.app/Contents/Resources/codex',
-      join(homedir(), 'Applications/Codex.app/Contents/Resources/codex'),
+      posix.join(home, 'Applications/Codex.app/Contents/Resources/codex'),
     ];
     const bundled = bundledCandidates.find(isExecutable);
-    if (bundled) return bundled;
+    if (bundled) return { binary: bundled };
   }
-  return 'codex';
+  if (env.ANNOTATION_STUDIO_API_ONLY !== 'true') return { binary: explicit || 'codex' };
+
+  // Finder does not source shell profiles. Resolve npm launchers without
+  // running a shell, and supply Node only to the child using /usr/bin/env.
+  const inherited = (env.PATH ?? '').split(':').filter(posix.isAbsolute);
+  const has = (dir: string, command: string) => isExecutable(posix.join(dir, command));
+  const launch = (binary: string, dir?: string) => {
+    if (inherited.some(path => has(path, 'node'))) return { binary };
+    const nodeDir = dir && has(dir, 'node') ? dir : posix.dirname(process.execPath);
+    return { binary, env: { ...env, PATH: [nodeDir, env.PATH].filter(Boolean).join(':') } };
+  };
+  if (explicit) return launch(explicit);
+  const onPath = inherited.find(dir => has(dir, 'codex'));
+  if (onPath) return launch(posix.join(onPath, 'codex'));
+  for (const dir of ['/opt/homebrew/bin', '/usr/local/bin', posix.join(home, '.local/bin')]) {
+    if (has(dir, 'codex')) return launch(posix.join(dir, 'codex'), dir);
+  }
+  const nvm = env.NVM_DIR && posix.isAbsolute(env.NVM_DIR) ? env.NVM_DIR : posix.join(home, '.nvm');
+  const root = posix.join(nvm, 'versions/node');
+  let versions: string[];
+  try { versions = listVersions(root); } catch { return { binary: 'codex' }; }
+  for (const version of versions.filter(name => /^v\d+\.\d+\.\d+$/.test(name)).sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))) {
+    const dir = posix.join(root, version, 'bin');
+    if (has(dir, 'codex')) return launch(posix.join(dir, 'codex'), dir);
+  }
+  return { binary: 'codex' };
+}
+
+export function resolveCodexAppServerBinary(...args: Parameters<typeof resolveCodexAppServerLaunch>) {
+  return resolveCodexAppServerLaunch(...args).binary;
 }
 
 export const annotationOutputSchema = {
@@ -122,8 +154,9 @@ export class AppServerClient {
   private nextId = 0;
 
   constructor() {
-    const binary = resolveCodexAppServerBinary();
+    const { binary, env } = resolveCodexAppServerLaunch();
     this.child = spawn(binary, ['app-server', '--listen', 'stdio://'], {
+      env,
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
     });

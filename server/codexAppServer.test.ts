@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { homedir, tmpdir } from 'node:os';
+import { join, posix } from 'node:path';
 import test from 'node:test';
 import { parseTaskPlan, taskPlanJsonSchema } from '../src/taskPlan';
-import { AppServerClient, annotationOutputSchema, codexWorkbookTurnJsonSchema, draftCorrectionRuleWithCodexAppServer, planTaskWithCodexAppServer, readCodexAppServerAuthStatus, readFinalAgentMessage, resolveCodexAppServerBinary } from './codexAppServer';
+import { AppServerClient, annotationOutputSchema, codexWorkbookTurnJsonSchema, draftCorrectionRuleWithCodexAppServer, planTaskWithCodexAppServer, readCodexAppServerAuthStatus, readFinalAgentMessage, resolveCodexAppServerBinary, resolveCodexAppServerLaunch } from './codexAppServer';
 import { correctionRuleJsonSchema, parseCorrectionRuleDraft } from './correctionRulePlanner';
 
 test('Codex App Server binary override takes precedence over automatic discovery', () => {
@@ -21,6 +22,49 @@ test('macOS prefers the bundled ChatGPT CLI, while other platforms use PATH', ()
     resolveCodexAppServerBinary(undefined, 'darwin', (path) => path === '/Applications/Codex.app/Contents/Resources/codex'),
     '/Applications/Codex.app/Contents/Resources/codex',
   );
+});
+
+const finder = { ANNOTATION_STUDIO_API_ONLY: 'true', PATH: '/usr/bin:/bin:/usr/sbin:/sbin' };
+
+test('Finder discovers the newest nvm installation with Codex and adds its sibling Node to the child only', () => {
+  const root = posix.join(homedir(), '.nvm/versions/node');
+  const dir = posix.join(root, 'v24.12.0/bin');
+  const files = new Set([dir + '/codex', dir + '/node', root + '/v24.9.0/bin/codex']);
+  const env = { ...finder, NVM_DIR: 'relative-path' };
+  const command = resolveCodexAppServerLaunch('', 'darwin', path => files.has(path), env, directory => {
+    assert.equal(directory, root);
+    return ['v24.9.0', 'v24.12.0', 'v25.0.1', 'v99.0.0/../../elsewhere', 'default'];
+  });
+  assert.equal(command.binary, dir + '/codex');
+  assert.equal(command.env?.PATH, dir + ':' + finder.PATH);
+  assert.equal(env.PATH, finder.PATH);
+});
+
+test('desktop lookup preserves explicit and bundled priority, then PATH, then fixed installation directories', () => {
+  const bundled = '/Applications/ChatGPT.app/Contents/Resources/codex';
+  const files = new Set([bundled, '/usr/bin/node', '/usr/bin/codex', '/opt/homebrew/bin/codex']);
+  const resolve = (binary = '') => resolveCodexAppServerLaunch(binary, 'darwin', path => files.has(path), finder,
+    () => assert.fail('nvm should not be searched'));
+  assert.deepEqual(resolve(' /user/tool '), { binary: '/user/tool' });
+  assert.deepEqual(resolve(), { binary: bundled });
+  files.delete(bundled);
+  assert.deepEqual(resolve(), { binary: '/usr/bin/codex' });
+  files.delete('/usr/bin/codex');
+  assert.deepEqual(resolve(), { binary: '/opt/homebrew/bin/codex' });
+});
+
+test('nvm lookup is restricted to packaged macOS and missing folders fall back to PATH', () => {
+  const unexpected = () => assert.fail('should not read nvm');
+  assert.deepEqual(resolveCodexAppServerLaunch('', 'darwin', () => false, { PATH: finder.PATH }, unexpected), { binary: 'codex' });
+  assert.deepEqual(resolveCodexAppServerLaunch('', 'linux', () => false, finder, unexpected), { binary: 'codex' });
+  assert.deepEqual(resolveCodexAppServerLaunch('', 'darwin', () => false, finder, () => { throw new Error('no nvm'); }), { binary: 'codex' });
+});
+
+test('a desktop npm launcher can use the packaged Node when no system Node is available', { skip: process.platform === 'win32' }, () => {
+  const binary = '/custom nvm/versions/node/v22.13.0/bin/codex';
+  const command = resolveCodexAppServerLaunch('', 'darwin', path => path === binary, { ...finder, NVM_DIR: '/custom nvm' }, () => ['v22.13.0']);
+  assert.equal(command.binary, binary);
+  assert.equal(execFileSync('/usr/bin/env', ['node', '-p', 'process.execPath'], { env: command.env, encoding: 'utf8' }).trim(), process.execPath);
 });
 
 function assertStrictObjectSchemas(schema: Record<string, unknown>, path = '$') {

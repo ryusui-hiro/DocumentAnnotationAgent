@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from 'react';
-import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, CircleDot, Copy, FolderInput, Download, ExternalLink, Eye, FileText, FileSpreadsheet, Presentation, Film, GitFork, Globe2, LoaderCircle, Maximize2, MessageSquareText, MousePointer2, MoveHorizontal, MoveUpRight, Pencil, Pentagon, ScanLine, Search, Settings2, Shapes, Sparkles, Spline, Square, StopCircle, TextSelect, Trash2, Undo2, Upload, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { Activity, ArrowLeft, ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, CircleDot, Copy, FolderInput, Download, ExternalLink, Eye, FileText, FileSpreadsheet, Presentation, Film, GitFork, Globe2, LoaderCircle, Maximize2, MessageSquareText, MousePointer2, MoveHorizontal, MoveUpRight, Pencil, Pentagon, ScanLine, Search, Settings2, Shapes, Sparkles, Spline, Square, StopCircle, TextSelect, Trash2, Undo2, Upload, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { createSvgPreviewUrl, revokeSvgPreviewUrl } from 'document-svg/preview-ui';
 import { apiFetch, isTauriRuntime, shouldResolveManagedApiUrl } from '../api';
 import { layoutChanged, relocatePages } from '../libraryLayout';
@@ -38,6 +38,7 @@ import { createSampleClip, sampleVideo } from '../videoSample';
 import PageSurface, { type SurfaceTool } from './PageSurface';
 import './paper-ocr.css';
 
+const BenchWorkspace = lazy(() => import('../bench/BenchWorkspace'));
 const RecipeChecks = lazy(() => import('./RecipeChecks'));
 const DatasetDialog = lazy(() => import('./DatasetDialog'));
 const RegionResults = lazy(() => import('./RegionResults'));
@@ -48,7 +49,7 @@ const supportedFiles = /\.(pdf|docx|pptx|xlsx|png|jpe?g|webp|tiff?|mp4|m4v|webm|
 const videoFiles = /\.(mp4|m4v|webm|mov)$/iu;
 const annotationFiles = /\.jsonl?$/iu;
 const noElements: PageElements = [];
-const acceptFiles = '.pdf,.docx,.pptx,.xlsx,.png,.jpg,.jpeg,.webp,.tif,.tiff,.mp4,.m4v,.webm,.mov';
+const acceptFiles = '.csv,.astra.json,.pdf,.docx,.pptx,.xlsx,.png,.jpg,.jpeg,.webp,.tif,.tiff,.mp4,.m4v,.webm,.mov';
 type ManualTool = SurfaceTool;
 type UndoAction =
   | { kind: 'delete'; documentId: string; pageNumber: number; index: number; block: PaperBlock }
@@ -73,6 +74,9 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
   const desktop = shouldResolveManagedApiUrl(settings.apiServerUrl, isTauriRuntime());
   const [batchProgress, setBatchProgress] = useState('');
   const [scope, setScope] = useState<{ids:string[]; rules:HumanLabelRule[]} | null>(null);
+  const [referenceBlock,setReferenceBlock]=useState<string|null>(null);
+  const [benchFiles,setBenchFiles]=useState<File[]>([]);
+  const [bench, setBench] = useState<"new" | "open" | "closed">("new");
   const [currentOnly, setCurrentOnly] = useState(false);
   const [useOpus, setUseOpus] = useState(true);
   const opusAvailable = desktop || import.meta.env?.VITE_ASTRA_OPUS === '1' && !settings.apiServerUrl && !usesBrowserRuntime(settings.apiServerUrl);
@@ -355,6 +359,13 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
   };
   const openFiles = async (incoming: File[], worksheets?: 'all' | 'visible'): Promise<boolean> => {
     if (locked || !incoming.length) return false;
+    if (incoming.some(file=>/\.(?:csv|astra\.json)$/i.test(file.name))) {
+      if(fileRef.current) fileRef.current.value='';
+      if(incoming.length>2 || (incoming.length>1&&!incoming.every(file=>/\.csv$/i.test(file.name)))){
+        setError(tr({ja:'計測CSVは1〜2件、実験ノートは1件ずつ開けます。',en:'Choose one or two CSV logs or one experiment notebook.', 'zh-CN':'请选择一至两个 CSV 日志或一个实验笔记。'}));return false;
+      }
+      setError('');setBenchFiles(incoming);setBench('open');return true;
+    }
     if (incoming.length === 1 && annotationFiles.test(incoming[0]!.name)) { await openAnnotations(incoming[0]!); return true; }
     if (incoming.some((file) => !supportedFiles.test(file.name))) { setError(tr({ ja: 'PDF、Office文書、画像、または動画を選択してください。', en: 'Choose PDF, Office documents, images, or videos.', 'zh-CN': '请选择 PDF、Office 文档、图像或视频。' })); return false; }
     for (const file of incoming.filter((item) => videoFiles.test(item.name))) openVideo({ id: `video-${crypto.randomUUID()}`, fileName: file.name, url: URL.createObjectURL(file), file, durationS: 0, width: 0, height: 0, track: null, segments: [] });
@@ -756,6 +767,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
         {(session || activeVideo) && <><span className="ocr-brand-divider" aria-hidden="true">/</span><span className="ocr-breadcrumb" title={activeVideo?.fileName ?? session?.document.fileName}>{activeVideo?.fileName ?? session?.document.fileName}</span></>}
       </div>
       <div className="ocr-header-actions">
+        <button className="ocr-bench-open" disabled={locked} aria-haspopup="dialog" onClick={()=>setBench('open')}><Activity size={15}/>{tr({ja:'実験ノート',en:'Experiments','zh-CN':'实验笔记'})}</button>
         {desktop && <DesktopLibrary entries={library.entries} openIds={library.openIds} disabled={locked} instruction={instruction + (preparedLabelRules.rules.length ? '\n' + preparedLabelRules.rules.map(r=>r.name).join(' · ') : '')} provider={providerName + ' · ' + modelLabel} canRun={!preparedLabelRules.issue && !!instruction.trim() && !activeVideo} onOpen={entry=>void openSaved(entry)} onDelete={entry=>void library.remove(entry.id)} onCollect={collectSaved} onRun={(entries,resume)=>void runIntent(entries,resume)} />}
         {!activeVideo && <ExtractionFields rules={preparedLabelRules.rules} disabled={locked} canExport={!locked && !!rows.length} onExport={exportFields} onApply={rules => {
           setLabelRuleDrafts(rules.map(rule => ({...rule,id:crypto.randomUUID()})));
@@ -802,7 +814,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
     </div>}
     <input ref={fileRef} className="visually-hidden" data-testid="document-file-input" type="file" multiple accept={acceptFiles} onChange={(event) => void openFiles(Array.from(event.target.files ?? []))} />
     <div className={`ocr-workspace${session || activeVideo ? '' : ' is-empty'}`}>
-      {activeVideo && <VideoWorkspace session={activeVideo} settings={settings} apiKey={apiKey} headerSlot={headerSlot} sidebarList={fileList} onUpdate={updateVideo} onOpenFile={() => fileRef.current?.click()} onOpenSettings={onOpenSettings} onUsage={onUsage} onBusyChange={setVideoBusy}
+      {activeVideo && <VideoWorkspace onPoseStudy={file=>{setBenchFiles([file]);setBench('open')}} session={activeVideo} settings={settings} apiKey={apiKey} headerSlot={headerSlot} sidebarList={fileList} onUpdate={updateVideo} onOpenFile={() => fileRef.current?.click()} onOpenSettings={onOpenSettings} onUsage={onUsage} onBusyChange={setVideoBusy}
         onSampleReference={() => createSampleClip({ operators: ['veteran', 'veteran', 'veteran'], seed: 11 }).track} />}
       {session && <aside className="ocr-documents" aria-label={tr({ ja: '文書とページ', en: 'Document and pages', 'zh-CN': '文档与页面' })}>
         <div className="ocr-doc-head">
@@ -857,7 +869,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
           </div>
         </div>}
         {session && activeTool !== 'select' && <div className="ocr-draw-hint" role="status">{activeShape ? shapeTools[activeShape].hint : activeTool === 'element' ? tr({ ja: 'クリックして文字を選ぶ', en: 'Click a piece of text', 'zh-CN': '点击选择文字' }) : activeTool === 'note' ? tr({ ja: 'クリックしてメモを置く', en: 'Click to place a note', 'zh-CN': '点击放置备注' }) : tr({ ja: 'ドラッグして範囲を囲む', en: 'Drag to mark a region', 'zh-CN': '拖动以框选区域' })}<kbd>Esc</kbd></div>}
-        <div className="ocr-page-viewport">
+        <div className="ocr-page-viewport" data-reference={!!referenceBlock&&referenceBlock===selectedId} onPointerDownCapture={()=>setReferenceBlock(null)}>
           {loading ? <div className="ocr-loading"><LoaderCircle className="spin" size={25} />{tr({ ja: '文書を開いています', en: 'Opening document', 'zh-CN': '正在打开文档' })}</div> : !session ? <div className="ocr-welcome">
             <img src={assetUrl('/images/document-sculpture.png')} alt="" />
             <h1>{tr({ ja: '文書に注釈を付ける', en: 'Your documents. Your direction.', 'zh-CN': '为文档添加标注' })}</h1>
@@ -865,11 +877,11 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
             <div className="ocr-welcome-drop">
               <div className="ocr-formats">{([['PDF', FileText], ['Word', FileText], ['Excel', FileSpreadsheet], ['PowerPoint', Presentation]] as const).map(([name, Icon]) => <span key={name}><Icon size={18} />{name}</span>)}</div>
               <div className="ocr-welcome-actions"><button className="ocr-button ocr-dark" onClick={() => fileRef.current?.click()}><Upload size={15} />{tr({ ja: '文書を開く', en: 'Open document', 'zh-CN': '打开文档' })}</button></div>
-              <small>{tr({ ja: 'ファイルをここにドロップ · 画像や動画にも対応', en: 'Drop files here · Images and videos also supported', 'zh-CN': '将文件拖至此处 · 也支持图片和视频' })}</small>
+              <small>{tr({ ja: 'ここにドロップ · 計測CSV、画像、動画にも対応', en: 'Drop files here · CSV logs, images and videos supported', 'zh-CN': '拖入文件 · 也支持 CSV 日志、图片和视频' })}</small>
             </div>
             <div className="ocr-samples"><button className="ocr-button" onClick={() => void loadDemo()} data-testid="load-paper-demo">{tr({ ja: '論文デモを見る', en: 'Explore a paper', 'zh-CN': '查看论文演示' })}</button><button className="ocr-button" onClick={loadVideoDemo} data-testid="load-video-demo"><Film size={15} />{tr({ ja: '動画のサンプルを見る', en: 'Try a video sample', 'zh-CN': '查看视频示例' })}</button></div>
           </div> : activePage && previewUrls[pageNumber] ? <PageSurface key={`${session.document.documentId}:${pageNumber}`} image={previewUrls[pageNumber]!} alt={`${session.document.fileName} — ${tr({ ja: 'ページ', en: 'Page', 'zh-CN': '页面' })} ${sourcePage}`} width={activePage.width} height={activePage.height}
-            blocks={visibleBlocks} showBoxes={showBoxes} selectedId={selectedId} hoveredId={hoveredId} tool={activeTool} editable={!locked} zoom={zoom} fit={fitMode} language={language}
+            blocks={visibleBlocks} showBoxes={showBoxes} selectedId={selectedId} hoveredId={hoveredId} tool={activeTool} editable={!locked&&(!referenceBlock||referenceBlock!==selectedId)} zoom={zoom} fit={fitMode} language={language}
             onSelect={selectBlock} onHover={setHoveredId} onDrawStart={() => { setSelectedId(null); setShowBoxes(true); }} onCreate={createBlock} onMove={(id, bbox) => updateBlock(id, { bbox })} elements={pageElements} onPick={(element) => createBlock(element.boundingBox, undefined, element.text)} spot={spot?.pageNumber === pageNumber ? spot.bbox : null} /> : <div className="ocr-loading">{previewErrors[pageNumber] ? <><FileText size={25} /><span>{previewErrors[pageNumber]}</span></> : <><LoaderCircle className="spin" size={25} /><span>{tr({ ja: 'ページを準備しています', en: 'Preparing page', 'zh-CN': '正在准备页面' })}</span></>}</div>}
         </div>
       </main>}
@@ -968,6 +980,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
         {(activities.length > 0 || conversionWarnings.length > 0 || (pageResult?.warnings.length ?? 0) > 0 || pageResult?.generatedAt) && <div className="ocr-quality-note">{conversionWarnings.length > 0 && <details className="ocr-preview-warnings"><summary>{tr({ ja: 'プレビューの警告（{count}件）', en: 'Preview warnings ({count})', 'zh-CN': '预览警告（{count} 条）' }, { count: conversionWarnings.length })}</summary>{conversionWarnings.map((warning, index) => <p key={index}>{warning}</p>)}</details>}{pageResult?.warnings.map((warning, index) => <p key={index}>{warning}</p>)}{activities.length > 0 && <details><summary>{tr({ ja: '実行ログ', en: 'Run activity', 'zh-CN': '运行记录' })}</summary>{activities.map((item, index) => <p key={index}>P.{item.pageNumber} · {item.phase}: {item.message}</p>)}</details>}{pageResult?.generatedAt && <small>{new Date(pageResult.generatedAt).toLocaleString(language)}{pageResult.usage ? ` · ${pageResult.usage.totalTokens.toLocaleString(language)} tokens` : ''}</small>}</div>}
       </aside>}
     </div>
+    {bench !== 'new' && <Suspense fallback={null}><BenchWorkspace incoming={benchFiles} consumed={()=>setBenchFiles([])} open={bench==='open'} onClose={()=>setBench('closed')} rows={rows} onSource={(id,page,blockId)=>{setReferenceBlock(blockId);revealSource(id,page,blockId)}} opusAvailable={opusAvailable} apiServerUrl={settings.apiServerUrl}/></Suspense>}
     {checksOpen && session && <Suspense fallback={null}><RecipeChecks key={session.document.documentId} session={session} opened={checkRecipe} file={recipeFile} instruction={instructionDraft ?? ''} labels={preparedLabelRules.issue ? [] : preparedLabelRules.rules} apiServerUrl={settings.apiServerUrl} locked={locked}
       onLoad={setCheckRecipe} onOpen={loadRecipe} onApply={applyRecipe} onPropose={proposeSteps} onSave={saveRecipeFile}
       onShow={(number) => { movePage(number); }} onClose={() => setChecksOpen(false)} /></Suspense>}

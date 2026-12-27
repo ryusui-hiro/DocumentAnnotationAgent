@@ -42,7 +42,7 @@
 }
 
 .ef-trigger:focus-visible,
-.ef-dialog :is(button, input, textarea):focus-visible {
+.ef-dialog :is(button, select, input, textarea):focus-visible {
   outline: 2px solid #1d5fd1;
   outline-offset: 2px;
 }
@@ -125,6 +125,14 @@ footer.ef-bar {
   white-space: pre-wrap;
 }
 
+.ef-preset {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 14px;
+}
+
 .ef-tools,
 .ef-modes,
 .ef-export {
@@ -184,7 +192,7 @@ footer.ef-bar {
   font-weight: 600;
 }
 
-.ef-dialog :is(input, textarea) {
+.ef-dialog :is(input, select, textarea) {
   width: 100%;
   min-height: 36px;
   padding: 7px 10px;
@@ -243,6 +251,10 @@ footer.ef-bar {
     padding-inline: 14px;
   }
 
+  .ef-preset {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .ef-rows li {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -252,7 +264,7 @@ footer.ef-bar {
     justify-self: end;
   }
 
-  .ef-dialog :is(input, textarea) {
+  .ef-dialog :is(input, select, textarea) {
     min-height: 44px;
     font-size: 16px;
   }
