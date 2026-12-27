@@ -7,7 +7,7 @@ type Report = {
 };
 type Source = {
   id: number; fileName: string; sourceHash: string; sourcePageNumber: number;
-  field: string; value: string; x: number; y: number; width: number; height: number;
+  field: string; value: string; note?: string; x: number; y: number; width: number; height: number;
 };
 
 const W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
@@ -33,8 +33,11 @@ const para = (style: string, ...runs: string[]): string =>
 
 const cell = (width: number, fill: string, content: string): string =>
   `<w:tc><w:tcPr><w:tcW w:w="${width}" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="${fill}"/></w:tcPr>${content}</w:tc>`;
-const row = (label: string, value: string): string =>
-  `<w:tr>${cell(2200, "EAF1FB", para("CellLabel", run(label)))}${cell(7438, "FFFFFF", para("Cell", run(value)))}</w:tr>`;
+const row = (label: string, value: string, last = false): string => {
+  const p = (style: string, text: string): string =>
+    `<w:p><w:pPr><w:pStyle w:val="${style}"/>${last ? "" : "<w:keepNext/>"}</w:pPr>${run(text)}</w:p>`;
+  return `<w:tr><w:trPr><w:cantSplit/></w:trPr>${cell(2200, "EAF1FB", p("CellLabel", label))}${cell(7438, "FFFFFF", p("Cell", value))}</w:tr>`;
+};
 const borders = ["top", "left", "bottom", "right", "insideH", "insideV"]
   .map((b) => `<w:${b} w:val="single" w:sz="4" w:space="0" w:color="B4C6E0"/>`).join("");
 const table = (rows: string): string =>
@@ -54,7 +57,7 @@ const STYLES = `${HEAD}<w:styles xmlns:w="${W}"><w:docDefaults><w:rPrDefault><w:
   `<w:lang w:val="en-US" w:eastAsia="ja-JP"/></w:rPr></w:rPrDefault></w:docDefaults>` +
   `<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/>` +
   `<w:pPr><w:spacing w:after="140" w:line="340" w:lineRule="auto"/></w:pPr><w:rPr><w:color w:val="263238"/></w:rPr></w:style>` +
-  style("Title", "Title", `${rule("bottom", 18, "2F6EBA")}<w:spacing w:after="160" w:line="300" w:lineRule="auto"/>`, font("14284B", 44, true)) +
+  style("Title", "Title", `${rule("bottom", 18, "2F6EBA")}<w:spacing w:after="160" w:line="300" w:lineRule="auto"/>`, font("14284B", 36, true)) +
   style("Meta", "Report Meta", `<w:spacing w:after="320"/>`, font("5B6B82", 18)) +
   style("Heading1", "heading 1", `<w:keepNext/>${rule("left", 36, "2F6EBA")}<w:spacing w:before="360" w:after="140"/><w:outlineLvl w:val="0"/>`, font("1F3864", 28, true)) +
   style("Heading2", "heading 2", `<w:keepNext/><w:spacing w:before="260" w:after="100"/><w:outlineLvl w:val="1"/>`, font("2F6EBA", 22, true)) +
@@ -76,9 +79,9 @@ export async function analysisDocx(report: Report, sources: Source[]): Promise<B
     if (!s) return para("Heading2", run(`[${id}]`)) + para("Normal", run("出典情報が見つかりません。"));
     return para("Heading2", run(`[${id}] ${s.fileName}`)) + table(
       row("ファイル名", s.fileName) + row("ページ", String(s.sourcePageNumber)) + row("項目", s.field) +
-      row("抽出テキスト", s.value) +
+      row("抽出テキスト", s.value) + (s.note ? row("補足メモ", s.note) : "") +
       row("位置(正規化座標)", `x=${num(s.x)}, y=${num(s.y)}, 幅=${num(s.width)}, 高さ=${num(s.height)}\n※ページ左上を原点とする`) +
-      row("ソースハッシュ", s.sourceHash));
+      row("ソースハッシュ", s.sourceHash, true));
   }).join("") || para("Normal", run("引用された出典はありません。"));
   const date = new Date().toLocaleDateString("ja-JP", { year: "numeric", month: "long", day: "numeric" });
   const documentXml = `${HEAD}<w:document xmlns:w="${W}"><w:body>${para("Title", run(report.title))}` +

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import JSZip from 'jszip';
-import { centerAcrossPreview, fitCenteredHeadings } from './centerAcross.ts';
+import { DOMParser } from '@xmldom/xmldom';
+import { convertDocumentBuffer } from './documentConversion';
 
 const main = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
 const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -36,22 +37,47 @@ async function mergeRefs(content: Buffer): Promise<string[]> {
   return [...xml.matchAll(/<mergeCell\b[^>]*\bref="([^"]+)"/g)].map((match) => match[1]!);
 }
 
-test('merges a centered run up to a formula and leaves the original unchanged', async () => {
-  // D1 has no cached result, but its formula must still end the run.
-  const original = await workbook(
-    '<c r="A1" s="1" t="inlineStr"><is><t>Long heading</t></is></c>' +
-    '<c r="B1" s="1"/><c r="C1" s="1"/><c r="D1" s="1"><f>1+1</f></c><c r="E1" s="1"/>');
+async function heading(content: Buffer) {
+  const report = await convertDocumentBuffer('heading.xlsx', content, 10);
+  const page = new DOMParser().parseFromString(report.pages[0].svg, 'image/svg+xml');
+  const title = page.getElementById('cell-text-1-1');
+  assert.ok(title);
+  const clip = page.getElementById('cell-clip-1-1')?.getElementsByTagName('path').item(0);
+  assert.ok(clip);
+  const path = clip.getAttribute('d') ?? '';
+  const span = /^M\s*(-?[\d.]+)[\s,]+-?[\d.]+\s*h\s*([\d.]+)/i.exec(path);
+  assert.ok(span, `Unexpected cell clip: ${path}`);
+  const left = Number(span[1]);
+  return { title, center: Number(title.getAttribute('x')), left, right: left + Number(span[2]) };
+}
+
+test('centers across styled blank cells up to a formula without modifying the workbook', async () => {
+  const first = '<c r="A1" s="1" t="inlineStr"><is><t>Heading</t></is></c>';
+  const cells = '<c r="B1" s="1"/><c r="C1" s="1"/>';
+  const original = await workbook(first + cells + '<c r="D1" s="1"><f>1+1</f></c><c r="E1" s="1"/>');
   const before = Buffer.from(original);
-
-  const preview = await centerAcrossPreview(original);
-
-  assert.deepEqual(await mergeRefs(preview), ['A1:C1']);
+  const { title, center } = await heading(original);
+  const one = await heading(await workbook(first));
+  assert.equal(title.getAttribute('text-anchor'), 'middle');
+  assert.equal(title.textContent, 'Heading');
+  assert.ok(Math.abs(center - 3 * one.center) < 0.1);
   assert.ok(original.equals(before));
   assert.deepEqual(await mergeRefs(original), []);
 });
 
-test('fits a large centered heading while preserving text and other cells', () => {
-  const svg = '<clipPath id="cell-clip-1-1"><path d="M0 0h100v20H0Z"/></clipPath><text x="50" text-anchor="middle" clip-path="url(#cell-clip-1-1)"><tspan font-size="16">都道府県別人口</tspan></text>';
-  assert.equal(fitCenteredHeadings(svg), svg.replace('size="16"', 'size="13.43"'));
-  assert.equal(fitCenteredHeadings(svg.replace('middle', 'end')), svg.replace('middle', 'end'));
+test('preserves and scales oversized rich text inside a centered span', async () => {
+  const prefix = '都道府県別人口';
+  const suffix = 'と全国の人口推計結果';
+  const first = `<c r="A1" s="1" t="s"><v>0</v></c><c r="B1" s="1"/>`;
+  const zip = await JSZip.loadAsync(await workbook(first));
+  zip.file('xl/sharedStrings.xml', `<sst xmlns="${main}"><si><r><rPr><sz val="36"/></rPr><t>${prefix}</t></r><r><rPr><sz val="24"/></rPr><t>${suffix}</t></r></si></sst>`);
+  const { title, center, left, right } = await heading(await zip.generateAsync({type:'nodebuffer'}));
+  assert.equal(title.textContent, prefix + suffix);
+  const runs = Array.from(title.getElementsByTagName('tspan'));
+  assert.equal(runs.length, 2);
+  const sizes = runs.map(run => Number(run.getAttribute('font-size') || title.getAttribute('font-size')));
+  assert.ok(sizes[0] > sizes[1] && sizes[1] > 0);
+  // Each Japanese character in this fixture has a full em advance.
+  const half = (prefix.length * sizes[0] + suffix.length * sizes[1]) / 2;
+  assert.ok(center - half >= left && center + half <= right, 'the entire heading must fit inside the cell clip');
 });

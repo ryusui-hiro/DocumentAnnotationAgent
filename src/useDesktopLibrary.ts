@@ -1,6 +1,7 @@
 // src/useDesktopLibrary.ts
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { deleteEntry, listEntries, saveEntry, type LibraryEntry } from './desktopLibrary';
+import { layoutOf, layoutChanged } from './libraryLayout';
 import type { PaperOcrDemo } from './paperOcrTypes';
 
 interface Options {
@@ -96,8 +97,14 @@ export function useDesktopLibrary({ enabled, sessions, activeId, instruction, la
     const { document: doc, pages } = session;
     if (!enabled || doc.demo) return null;
     const [text, rules] = JSON.parse(draft.current.key) as [string, LibraryEntry['labelRules']];
-    const dirty = !existing || existing.worksheets !== worksheets;
+    const migrate = existing && layoutChanged(existing, doc);
+    const dirty = !existing || existing.worksheets !== worksheets || existing.layout !== layoutOf(doc);
+    const previousLayouts = [...(existing?.previousLayouts ?? [])];
+    if (existing && migrate && existing.pages.length) {
+      previousLayouts.push({ updatedAt: existing.updatedAt, pageCount: existing.pageCount, pages: existing.pages });
+    }
     const entry: LibraryEntry = {
+      layout: layoutOf(doc), previousLayouts,
       id: existing?.id ?? crypto.randomUUID(), fileName: existing?.fileName ?? file.name,
       updatedAt: dirty ? Date.now() : existing.updatedAt, sourceHash: doc.sourceHash ?? '', pageCount: doc.pageCount, worksheets,
       instruction: existing?.instruction ?? text, labelRules: existing?.labelRules ?? rules, pages,

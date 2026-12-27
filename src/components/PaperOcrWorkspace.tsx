@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSPropertie
 import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, CircleDot, Copy, FolderInput, Download, ExternalLink, Eye, FileText, FileSpreadsheet, Presentation, Film, GitFork, Globe2, LoaderCircle, Maximize2, MessageSquareText, MousePointer2, MoveHorizontal, MoveUpRight, Pencil, Pentagon, ScanLine, Search, Settings2, Shapes, Sparkles, Spline, Square, StopCircle, TextSelect, Trash2, Undo2, Upload, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { createSvgPreviewUrl, revokeSvgPreviewUrl } from 'document-svg/preview-ui';
 import { apiFetch, isTauriRuntime, shouldResolveManagedApiUrl } from '../api';
+import { layoutChanged, relocatePages } from '../libraryLayout';
 import { useDesktopLibrary } from '../useDesktopLibrary';
 import { readFile as readSavedFile, type LibraryEntry } from '../desktopLibrary';
 import { DesktopLibrary } from './DesktopLibrary';
@@ -387,7 +388,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
   };
   const dropFiles = (event: DragEvent<HTMLDivElement>) => { event.preventDefault(); dragDepth.current = 0; setDragging(false); void openFiles(Array.from(event.dataTransfer.files)); };
 
-  const restore = async (entry: LibraryEntry, signal: AbortSignal) => {
+  const restore = async (entry: LibraryEntry, signal: AbortSignal, batch = false) => {
     const current = sessions.find(item => library.entryForDocument(item.document.documentId)?.id === entry.id);
     if (current) return current;
     if (!desktop) throw new Error('Desktop only');
@@ -395,10 +396,18 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
     const form = new FormData(); form.append('file', file); form.append('worksheets', entry.worksheets);
     const response = await apiFetch('/api/convert', { method: 'POST', body: form, signal }, settings.apiServerUrl);
     const document = await readResponseJson<ConvertedDocument>(response);
-    if (!response.ok || !document.sourceHash || document.sourceHash !== entry.sourceHash || document.pageCount !== entry.pageCount) {
+    if (!response.ok || !document.sourceHash || document.sourceHash !== entry.sourceHash) {
       throw new Error(tr({ja:'元文書またはページ構成が一致しません。',en:'The source or pagination has changed.', 'zh-CN':'原文档或分页已改变。'}));
     }
     const restored: PaperOcrDemo = { document, paper: { title: entry.fileName, sourceUrl: '', pdfUrl: '', sourcePages: document.pages.map(p => p.pageNumber) }, pages: entry.pages, provenance: {kind: 'user-upload'} };
+    if (layoutChanged(entry, document)) {
+      if (batch) throw new Error(tr({ ja: '配置が変わりました。先に文書を開いてください。', en: 'Layout changed. Open this document before processing it.', 'zh-CN': '版式已变化，请先打开文档。' }));
+      if (entry.pages.some(page => page.blocks.length)) {
+        const reason = tr({ ja: '配置が変わったため、原文と枠を再確認してください。', en: 'Layout changed. Check the quote and position again.', 'zh-CN': '版式已变化，请重新核对原文和位置。' });
+        restored.pages = relocatePages(entry.pages, await loadElements(restored), reason);
+      } else restored.pages = [];
+    }
+    signal.throwIfAborted();
     library.register(restored, file, entry.worksheets, entry);
     return restored;
   };
@@ -408,7 +417,16 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
     try {
       const item = await restore(entry, controller.signal);
       restoreDraft(entry); openSession(item);
-      if (target) { setPageNumber(target.page); setSelectedId(target.blockId); setShowBoxes(true); }
+      if (layoutChanged(entry, item.document)) {
+        setScope(null);
+        const total = entry.pages.reduce((n, page) => n + page.blocks.length, 0);
+        const moved = item.pages.reduce((n, page) => n + page.blocks.length, 0);
+        if (total) setNotice(tr({
+          ja: '配置変更により{moved}件を要確認として再配置しました。{unplaced}件は「旧配置のJSON」にのみ残っています。',
+          en: 'Layout changed. {moved} moved for review. {unplaced} are available only in Previous layout JSON.',
+          'zh-CN': '版式变化，已重新定位 {moved} 条待确认标注。另有 {unplaced} 条仅保留在旧版式 JSON 中。',
+        }, { moved, unplaced: total - moved }));
+      } else if (target) { setPageNumber(target.page); setSelectedId(target.blockId); setShowBoxes(true); }
       else setScope(null);
     } catch (error) { setError(error instanceof Error ? error.message : 'Open failed'); }
     finally { setLoading(false); }
@@ -430,7 +448,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
         let source: PaperOcrDemo;
         if (entry) {
           setBatchProgress(`${index + 1} / ${batch!.length} · ${entry.fileName}`);
-          try { source = await restore(entry, abort.signal); }
+          try { source = await restore(entry, abort.signal, true); }
           catch (cause) { if (!abort.signal.aborted) failures.push(entry.fileName + (cause instanceof Error ? ` (${cause.message})` : '')); continue; }
           openSession(source);
         } else { source = session!; }
@@ -684,6 +702,9 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
   })() : null;
 
   const collectSaved = (entries:LibraryEntry[]) => {
+    if (entries.some(entry => !entry.layout && /\.(docx|pptx|xlsx)$/i.test(entry.fileName))) {
+      setError(tr({ja:'更新前の文書を一度開き、配置を確認してから集計してください。', en:'Open older documents once to check their layout before collecting results.', 'zh-CN':'请先打开旧文档并检查版式再汇总。'})); return;
+    }
     const fields = entries.flatMap(item=>item.pages.map(page=>page.extractionFields)).filter((rules): rules is HumanLabelRule[]=>!!rules?.length);
     const rules = preparedLabelRules.rules.length ? preparedLabelRules.rules : fields[0];
     if (!rules || !fields.some(item=>JSON.stringify(item)===JSON.stringify(rules))) {
@@ -717,6 +738,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
     const text = json ? JSON.stringify({fields:scope?.rules ?? session?.pages.find(p=>p.extractionFields?.length)?.extractionFields,coordinates:'normalized top-left x, y, width, height', rows}, null, 2) : '\uFEFF'+extractionCsv(rows);
     download(new Blob([text], {type: json ? 'application/json' : 'text/csv;charset=utf-8'}), 'extraction.'+format);
   };
+  const prior = session && library.entryForDocument(session.document.documentId)?.previousLayouts;
   const openItemCount = sessions.length + videos.length;
   const fileList = openItemCount > 1 ? <div className="ocr-file-list" aria-label={tr({ ja: '開いているファイル', en: 'Open files', 'zh-CN': '已打开的文件' })}>
     {sessions.map((item) => { const current = !activeVideo && item.document.documentId === activeId; return <button key={item.document.documentId} className={current ? 'is-selected' : ''} aria-current={current ? 'true' : undefined} disabled={locked} onClick={() => { setActiveVideoId(null); setActiveId(item.document.documentId); restoreDraft(library.entryForDocument(item.document.documentId)); setPageNumber(1); setSelectedId(null); setFilter('all'); setZoom(1); setActivities([]); setError(''); setRunProgress(null); setComposerPinned(false); }}><FileText size={14} /><span title={item.document.fileName}>{item.document.fileName}</span></button>; })}
@@ -768,6 +790,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
     {sessions.filter((item) => agentShares[item.document.documentId]).map((item) => <AgentSync key={item.document.documentId} session={item} apiServerUrl={settings.apiServerUrl} onChanges={applyFromAgent} onState={updateAgentShare} onEnded={(id, reason) => toggleAgentShare(id, false, reason)} />)}
     {desktop && <div className="desktop-save-bar" role="status">
       <span>{batchProgress || (library.status.state === 'error' ? tr({ja:'保存できませんでした',en:'Save failed','zh-CN':'保存失败'}) : library.status.state === 'saving' ? tr({ja:'保存中…',en:'Saving…','zh-CN':'保存中…'}) : tr({ja:'文書と注釈をこの端末に自動保存',en:'Documents and annotations autosave on this device','zh-CN':'文档和标注自动保存在本设备'}))}</span>
+      {session && prior?.length ? <button onClick={() => download(new Blob([JSON.stringify({fileName:session.document.fileName, sourceHash: session.document.sourceHash, previousLayouts:prior},null,2)],{type:'application/json'}), session.document.fileName+'-previous.json')}>{tr({ja:'旧配置のJSON',en:'Previous layout JSON','zh-CN':'旧版式 JSON'})}</button> : null}
       {library.status.state === 'error' && <button onClick={()=>void library.retry()}>{tr({ja:'再試行',en:'Retry','zh-CN':'重试'})}</button>}
       {session && library.entryForDocument(session.document.documentId) && <button disabled={locked} onClick={async () => {
         if (!await library.flush()) return;

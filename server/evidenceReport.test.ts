@@ -39,3 +39,12 @@ test("rejects invalid input without calling the API", async (t) => {
   }
   assert.equal(mock.mock.callCount(), 0);
 });
+
+test('allows optional context notes and includes them in the input budget', async t => {
+  const mock = t.mock.method(globalThis, 'fetch', reply(report(1)));
+  const entry = { ...body.evidence[0], note: '前年より減少' };
+  const result = await analyzeEvidence({ ...body, evidence: [entry] });
+  assert.equal(result.model, 'test-model');
+  await assert.rejects(analyzeEvidence({ ...body, evidence: [{...entry, value:'x'.repeat(49_999)}] }), {code:'INVALID_INPUT'});
+  assert.equal(mock.mock.callCount(), 1);
+});

@@ -12,11 +12,11 @@ const InputSchema = z.strictObject({
     id: z.number().int().positive(),
     document: z.number().int().positive().optional(), page: z.number().int().positive().optional(),
     field: z.string().trim().min(1),
-    value: z.string(),
+    value: z.string(), note: z.string().max(5000).optional(),
   })).min(1).max(100),
 }).refine(({ evidence }) => new Set(evidence.map((e) => e.id)).size === evidence.length)
   .refine(({ instruction, evidence }) =>
-    evidence.reduce((n, e) => n + e.field.length + e.value.length, instruction.length) <= MAX_CHARS);
+    evidence.reduce((n, e) => n + e.field.length + e.value.length + (e.note?.length ?? 0), instruction.length) <= MAX_CHARS);
 
 const ReportSchema = z.strictObject({
   title: z.string().trim().min(1),
@@ -45,6 +45,7 @@ const SYSTEM = `あなたは証拠に基づく分析レポートを日本語で�
 - 提供されたevidenceだけを根拠とし、外部知識、推測による補完、根拠のない主張を書かないでください。
 - 事実と解釈は別のセクションに分け、textを必ず「【事実】」または「【解釈】」で始めてください。
 - 事実はevidenceに明記された内容に限り、解釈は根拠と不確実性を示してください。
+- noteは注釈時の補足。単位や増減の方向を補う参考情報であり、原文の値と区別する。矛盾する場合は断定しない。
 - documentは文書の通し番号、pageはその文書内のページ。別文書の項目を取り違えない。
 - 各セクションのcitationsには、内容を直接裏付ける実在のevidence idだけを入れてください。
 - 証拠が不足または矛盾する場合は、その旨を明記してください。
