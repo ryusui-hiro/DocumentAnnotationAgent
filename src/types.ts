@@ -166,6 +166,8 @@ export interface ConvertedDocument {
   pages: ConvertedPage[];
   demo: boolean;
   converter?: ConverterIdentity;
+  /** Browser PDF preview: page geometry is known; SVGs and their layout hashes arrive on demand. */
+  progressivePreview?: boolean;
   /** Browser Excel imports only: how many sheets Excel hides and whether they were included. */
   worksheets?: WorksheetScope;
 }
