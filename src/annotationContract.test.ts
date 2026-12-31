@@ -168,3 +168,19 @@ test('worksheet text uses the anchor of the entire tspan run before scaling', ()
   const center = page[1].boundingBox;
   assert.ok(Math.abs(center.x + center.width / 2 - 0.308) < 0.01);
 });
+
+test('a progressive preview never treats an unrendered page layout as a matching saved layout', () => {
+  const annotated = session([block('old', { source: 'manual', editedByHuman: true })]);
+  const saved = parseAnnotationFile(JSON.stringify(annotated));
+  const pending = session([], { progressivePreview: true });
+  delete pending.document.pages[0]!.layoutHash;
+  const review = placeAnnotations(pending, saved, new Map(), reasons, fresh)!;
+  assert.equal(review.review, 1);
+  assert.equal(review.session.pages[0]!.blocks[0]!.uncertain, true);
+  const legacy = structuredClone(saved); delete legacy[0]!.layoutHash;
+  assert.equal(placeAnnotations(pending, legacy, new Map(), reasons, fresh)!.review, 1);
+  pending.document.pages[0]!.layoutHash = 'layout-1';
+  assert.equal(placeAnnotations(pending, saved, new Map(), reasons, fresh)!.review, 0);
+  pending.document.pages[0]!.layoutHash = 'another-layout';
+  assert.equal(placeAnnotations(pending, saved, new Map(), reasons, fresh)!.review, 1);
+});
