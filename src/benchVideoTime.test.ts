@@ -37,3 +37,49 @@ test('sample ordinals do not become elapsed milliseconds', () => {
   assert.equal(videoSeek(ordinal, 0, 0, 5), null);
   assert.equal(videoSample(ordinal, 0, 0, 5), null);
 });
+
+test('an exact endpoint stays selectable despite decimal-second rounding', () => {
+  const run = parseTrial('time_ms,current_mA\n0,5\n200,10', 'aligned.csv');
+  const offset = videoOffset(run, 0, 0.1, 0.3);
+  assert.equal(videoSeek(run, 1, offset, 0.3), 0.3);
+  assert.deepEqual(videoSample(run, 0.3, offset, 0.3), { index: 1, deltaMs: 0 });
+  assert.equal(videoSeek(run, 1, offset, 0.299999), null, 'do not clamp a truly out-of-range row');
+  const reverse = videoOffset(run, 1, 0.3, 2);
+  assert.deepEqual(videoSample(run, 0.1, reverse, 2), { index: 0, deltaMs: 0 });
+});
+
+const pair = parseTrial('time_ms,v\n0,5\n200,10', 'v');
+
+test('the last row survives binary rounding at the clip end', () => {
+  assert.equal(videoSeek(pair, 1, 0.1, 0.3), 0.3);
+  assert.deepEqual(videoSample(pair, 0.3, 0.1, 0.3), { index: 1, deltaMs: 0 });
+});
+
+test('a duration that is not a whole nanosecond is never exceeded', () => {
+  const duration = 20 / 3;
+  const offset = videoOffset(pair, 1, duration, duration);
+  assert.equal(videoSeek(pair, 1, offset, duration), duration);
+  assert.deepEqual(videoSample(pair, duration, offset, duration), { index: 1, deltaMs: 0 });
+});
+
+test('rounding tolerance does not permit microsecond extrapolation', () => {
+  assert.equal(videoSeek(pair, 1, 0.1, 0.299999), null);
+  assert.equal(videoSeek(pair, 0, -0.000001, 1), null);
+  assert.equal(videoSample(pair, 0.099999, 0.1, 1), null);
+  assert.equal(videoSample(pair, 0.300001, 0.1, 1), null);
+});
+
+test('the earlier row wins a tie despite decimal subtraction error', () => {
+  assert.deepEqual(videoSample(pair, 0.8, 0.7, 2), { index: 0, deltaMs: 100 });
+});
+
+test('epoch timestamps do not change the nearest row', () => {
+  const run = parseTrial('time_ms,v\n0,5\n1,10', 'v');
+  const epoch = {
+    ...run,
+    samples: run.samples.map((sample) => ({ ...sample, timeMs: sample.timeMs + 1_700_000_000_000 })),
+  };
+  // Just past halfway: adding this to the epoch would round it back to a tie.
+  assert.deepEqual(videoSample(epoch, 0.0005001, 0, 1), { index: 1, deltaMs: -0.4999 });
+  assert.equal(videoSeek(epoch, 1, 0.1, 0.101), 0.101);
+});

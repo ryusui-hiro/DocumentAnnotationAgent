@@ -162,3 +162,9 @@ test('ignores unpaired entries and keeps original indices', () => {
   assert.equal(postureStats(at(0), angles(90, 0), 90, 1, 1).count, 1);
   assert.equal(postureStats(at(0, 1, 2), angles(null, 90, 50), 90, 1, 1).worstIndex, 2);
 });
+
+test('band slack covers rounding, not visible excess', () => {
+  assert.equal(postureStats(at(0), angles(95 + 5e-10), 90, 5, 1).within, 1);
+  assert.equal(postureStats(at(0), angles(95.0000005), 90, 5, 1).within, 0);
+  assert.equal(postureStats(at(0, 1), angles(90, 90), 90, 5, Infinity).longest, 0);
+});

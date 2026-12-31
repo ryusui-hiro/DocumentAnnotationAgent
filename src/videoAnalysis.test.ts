@@ -229,3 +229,67 @@ test('a track with no visible person is rejected before any model call', async (
   await assert.rejects(runVideoAnalysis(parseVideoAnalysisRequest({ ...baseRequest(), track: empty }), createOpenAIVideoAdapter({ client }), { model: 'gpt-6.3-astra' }), /No person was tracked/);
   assert.equal(calls.length, 0);
 });
+
+test('sparse, duplicate and backward timestamps are checked before building either motion grid', () => {
+  const track = (...times: number[]) => ({ ...clip.track, sampleFps: 10, frames: times.map(t => ({ t, keypoints: null })) });
+  const parse = (item: typeof clip.track) => parseVideoAnalysisRequest({ instruction: 'Measure', track: item, frames: [] });
+  assert.equal(parse(track(100, 101, 1299.9)).track.frames.length, 3, 'exactly 12,000 sampled instants fit');
+  assert.throws(() => parse(track(100, 101, 1300)), /Resampling/);
+  assert.throws(() => parse(track(1, 1, 2)), /increase strictly/);
+  assert.throws(() => parse(track(0, 2, 1)), /increase strictly/);
+  assert.throws(() => parseVideoAnalysisRequest({ ...baseRequest(), reference: { label: 'sparse', track: track(0, 1, 86400) } }), /reference.track.frames/);
+  const bounded = buildMotionSeries(track(0, 1, 86400));
+  assert.equal(bounded.t.length, 0, 'local preview stays bounded even when called before validation');
+});
+
+test('clamping a model range cannot create a reversed or sub-minimum segment', () => {
+  const series = buildMotionSeries(clip.track);
+  const result = groundVideoAnalysis(modelOutput(output => {
+    output.segments = output.segments.slice(0, 3);
+    output.segments[0].start = 10.01; output.segments[0].end = 10.4;
+    output.segments[1].start = 9.99; output.segments[1].end = 10.3;
+    output.segments[2].start = 9.7; output.segments[2].end = 10.02;
+  }), { series, durationS: 10 });
+  assert.deepEqual(result.segments.map(segment => segment.timeRange), [{ start: 9.7, end: 10 }]);
+  assert.equal(result.warnings.filter(warning => warning.startsWith('Dropped segment')).length, 2);
+});
+
+test('a partial pose track starting late keeps the video timebase through analysis and grounding', async () => {
+  const partial = createSampleClip({ operators: ['veteran'] }).track;
+  const offset = 25;
+  const track = { ...partial, frames: partial.frames.map(frame => ({ ...frame, t: frame.t + offset })) };
+  const result = await runVideoAnalysis(parseVideoAnalysisRequest({ instruction: 'Measure', frames: [], track }), createLocalMeasurementAdapter(), { model: 'local' });
+  assert.ok(result.segments.length);
+  assert.ok(result.segments.every(({ timeRange }) => timeRange.start >= offset && timeRange.end <= result.motion.durationS));
+  assert.ok(result.motion.overall.durationS < 10, 'the unobserved video prefix is not part of the measured span');
+});
+
+test('an untracked range is unclear and has no measured score or evidence', () => {
+  const hiddenUntil = clip.cycles[0].end + 0.2;
+  const track = { ...clip.track, frames: clip.track.frames.map((frame) => frame.t < hiddenUntil ? { ...frame, keypoints: null } : frame) };
+  const [segment] = groundVideoAnalysis(modelOutput(), { series: buildMotionSeries(track), durationS: clip.durationS }).segments;
+  assert.equal(segment.detail.assessment, 'unclear');
+  assert.equal('veteranScore' in segment.detail.features, false);
+  assert.ok(segment.detail.rationale.every((item) => item.evidence.length === 0));
+  assert.equal(segment.requiresReview, true);
+  assert.match(segment.reviewReason ?? '', /could not be checked/);
+  assert.doesNotMatch(segment.reviewReason ?? '', /differs from the measured score/);
+});
+
+test('an untracked reference is rejected before any model call', async () => {
+  const track = { ...clip.track, frames: clip.track.frames.map((frame) => ({ ...frame, keypoints: null })) };
+  const { client, calls } = fakeClient(() => completed(modelOutput()));
+  await assert.rejects(runVideoAnalysis(parseVideoAnalysisRequest({ ...baseRequest(), reference: { track } }), createOpenAIVideoAdapter({ client }), { model: 'gpt-6.3-astra' }), /reference video/);
+  assert.equal(calls.length, 0);
+});
+
+// src/videoAnalysis.test.ts
+test('a stoop claim is not verified when the knees are hidden', () => {
+  const track = { ...clip.track, frames: clip.track.frames.map((frame) => ({
+    ...frame, keypoints: frame.keypoints!.map((p, k) => k >= 25 && k <= 28 ? { ...p, visibility: 0.1 } : p),
+  })) };
+  const segment = groundVideoAnalysis(modelOutput(), { series: buildMotionSeries(track), durationS: clip.durationS }).segments[3];
+  assert.equal(segment.detail.rationale[0].evidence.length, 0);
+  assert.equal('stoopRatio' in segment.detail.features, false);
+  assert.match(segment.reviewReason ?? '', /could not be checked/);
+});

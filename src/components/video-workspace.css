@@ -89,3 +89,16 @@
 .vid-edit { display: grid; gap: 8px; }
 .vid-edit-row { display: grid; grid-template-columns: 1fr 1fr 1.3fr; gap: 6px; }
 .vid-edit textarea { min-height: 64px; }
+
+.vid-side .ocr-open-file,
+.vid-step > .ocr-button {
+  white-space: normal;
+  text-wrap: balance;
+  line-height: 1.4;
+  height: auto;
+  padding-block: 7px;
+}
+.vid-side .ocr-open-file svg { flex: none; }
+@media (min-width: 920px) and (max-width: 960px) {
+  .ocr-workspace:has(.vid-side) { grid-template-columns: 184px minmax(300px, 1fr) 312px; }
+}

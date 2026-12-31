@@ -3,7 +3,7 @@ import test from 'node:test';
 import type { PoseKeypoint, PoseTrack } from './types';
 import {
   angleDeg, angleFromVerticalDeg, BlazePose, buildMotionSeries, countSubmovements, derivative, detectCycles, idleIntervals,
-  logDimensionlessJerk, poseAt, ramp, scoreVeteranLikeness, segmentFeatures, smooth, trackCycles, trajectoryVariability, type MotionFeatures,
+  logDimensionlessJerk, motionSummary, poseAt, proposeSegments, ramp, scoreVeteranLikeness, segmentFeatures, smooth, trackCycles, trajectoryVariability, type MotionFeatures,
 } from './videoMotion';
 import { createSampleClip } from './videoSample';
 
@@ -142,4 +142,101 @@ test('buildMotionSeries tolerates dropouts and missing people', () => {
   const features = segmentFeatures(none, { start: 0, end: 2 });
   assert.equal(features.trackedRatio, 0);
   assert.equal(BlazePose.rightWrist, 16);
+});
+
+test('an exact pose keeps its own confidence and is never projected across a dropout or outside the observed range', () => {
+  const p = (visibility: number): PoseKeypoint[] => [{ x: 0.5, y: 0.5, visibility }];
+  const frames = [{ t: 3, keypoints: p(1) }, { t: 3.1, keypoints: p(0.8) }, { t: 3.2, keypoints: p(0.1) },
+    { t: 5, keypoints: p(1) }, { t: 6, keypoints: null }, { t: 6.1, keypoints: p(1) }];
+  assert.equal(poseAt(frames, 2), null);
+  assert.equal(poseAt(frames, 10), null);
+  assert.equal(poseAt(frames, 3.1)?.[0].visibility, 0.8, 'future visibility does not contaminate an exact match');
+  assert.equal(poseAt(frames, 3.2), frames[2].keypoints, 'the instant before a long gap is retained');
+  assert.equal(poseAt(frames, 5.1), null);
+  assert.equal(poseAt(frames, 6.08), null);
+  assert.equal(poseAt(frames, NaN), null);
+});
+
+test('missing frames split idle runs and do not create motion when a stationary hand reappears elsewhere', () => {
+  const track = createSampleClip().track;
+  const points = track.frames[0].keypoints!;
+  const frames = Array.from({ length: 31 }, (_, index) => ({
+    t: index / 10,
+    keypoints: index >= 10 && index <= 20 ? null : points.map(point => ({ ...point, x: point.x + (index >= 21 ? 0.18 : 0) })),
+  }));
+  const series = buildMotionSeries({ ...track, frames, sampleFps: 10 });
+  const summary = motionSummary(series);
+  assert.equal(series.tracked.filter(Boolean).length, 20);
+  assert.equal(summary.overall.peakHandSpeed, 0);
+  assert.equal(summary.overall.handPathPerCycle, 0);
+  assert.equal(summary.overall.submovementsPerCycle, 0);
+  assert.equal(summary.overall.cycleCount, 0);
+  assert.equal(summary.overall.trackedRatio, 0.645);
+  assert.equal(summary.overall.idleS, 2);
+  assert.equal(summary.overall.idleRatio, 1, 'denominator is observed time only');
+  const observed = [{ start: 0, end: 1 }, { start: 2.1, end: 3.1 }];
+  assert.deepEqual(summary.idleIntervalsS, observed);
+  assert.deepEqual(proposeSegments(series), observed);
+  const hidden = segmentFeatures(series, { start: 1, end: 2.1 });
+  assert.equal(hidden.idleRatio, 0);
+  assert.equal(hidden.veteranScore, 0);
+  assert.equal(scoreVeteranLikeness(hidden).assessment, 'unclear');
+});
+
+test('a missing wrist cannot become the working hand through low-confidence outliers', () => {
+  const track = createSampleClip().track;
+  const points = track.frames[0].keypoints!;
+  const frames = Array.from({ length: 8 }, (_, index) => ({
+    t: index / 10, keypoints: points.map((point, k) =>
+      k === BlazePose.rightWrist ? { ...point, x: index / 8, visibility: 0.02 } : point),
+  }));
+  const series = buildMotionSeries({ ...track, frames, sampleFps: 10 });
+  assert.equal(series.dominant, 'left');
+  assert.ok(series.tracked.every(Boolean));
+  assert.equal(motionSummary(series).overall.peakHandSpeed, 0);
+});
+
+test('timestamp rounding preserves 15 fps dropouts; detected cycles never cross a gap', () => {
+  const track = createSampleClip().track;
+  const frames = track.frames.map(frame => frame.t >= 6 && frame.t < 8 ? { ...frame, keypoints: null } : frame);
+  const series = buildMotionSeries({ ...track, frames });
+  assert.deepEqual(series.tracked, frames.map(frame => frame.keypoints !== null));
+  const cycles = trackCycles(series);
+  const segments = proposeSegments(series, cycles);
+  assert.ok(segments.length > 1);
+  assert.ok(segments.every(({ start, end }) => end <= 6 || start >= 8));
+  assert.equal(motionSummary(series).overall.cycleCount, segments.length);
+});
+
+test('one visible leg measures a stoop; no visible leg leaves it unknown', () => {
+  const clip = createSampleClip();
+  const range = { start: clip.cycles[3].start, end: clip.cycles[5].end };
+  const measure = (hidden: number[]) => segmentFeatures(buildMotionSeries({ ...clip.track, frames: clip.track.frames.map((frame) => ({
+    ...frame, keypoints: frame.keypoints!.map((p, k) => hidden.includes(k) ? { ...p, visibility: 0.1 } : p),
+  })) }), range);
+  close(measure([25, 27]).stoopRatio, measure([]).stoopRatio, 0.04);
+  const unseen = measure([25, 26, 27, 28]);
+  assert.ok(unseen.stoopUnknownRatio! > 0.1);
+  assert.ok(scoreVeteranLikeness(unseen).aspects.safety < 1);
+});
+
+test('missing motion is not scored as a perfectly smooth movement against a reference clip', () => {
+  const track = createSampleClip().track;
+  const frames = Array.from({ length: 31 }, (_, i) => ({ t: i / 10, keypoints: track.frames[0].keypoints }));
+  const stationary = segmentFeatures(buildMotionSeries({ ...track, frames, sampleFps: 10 }), { start: 0, end: 3.1 });
+  const reference = segmentFeatures(buildMotionSeries(track), { start: 0, end: 10 });
+  assert.equal(scoreVeteranLikeness(stationary, reference).assessment, 'unclear');
+});
+
+test('a small clock drift does not erase low-rate observations or fill a missing sample', () => {
+  const track = createSampleClip().track;
+  for (const sampleFps of [1, 2]) {
+    const frames = track.frames.slice(0, 8).map((frame, index) => ({
+      t: index / sampleFps * 1.001,
+      keypoints: index === 3 ? null : frame.keypoints,
+    }));
+    const series = buildMotionSeries({ ...track, sampleFps, frames });
+    assert.deepEqual(series.tracked, [true, true, true, false, true, true, true, true]);
+    assert.equal(poseAt(frames, 2.5 / sampleFps), null, 'overlay still refuses to bridge a gap');
+  }
 });

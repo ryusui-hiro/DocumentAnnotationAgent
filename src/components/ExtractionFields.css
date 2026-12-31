@@ -273,3 +273,19 @@ footer.ef-bar {
     width: 100%;
   }
 }
+
+.ef-confirm {
+  background: #fff5dd;
+  color: #75480e;
+}
+.ef-confirm span {
+  flex: 1;
+}
+.ef-result-info {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+  color: #405575;
+  line-height: 1.4;
+  max-height: 4.2em;
+  overflow-y: auto;
+}

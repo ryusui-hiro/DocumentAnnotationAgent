@@ -197,3 +197,26 @@ dialog.bench-report {
     width: 100%;
   }
 }
+.bench-report li b {
+  white-space: nowrap;
+}
+.bench-report li:focus {
+  background: #f1f5ff;
+  scroll-margin-top: 1rem;
+}
+.bench-report button.bench-cite {
+  display: inline;
+  padding: 0 3px;
+  min-height: 24px;
+  font-size: inherit;
+  border: 0;
+  color: #224da7;
+  background: transparent;
+  font-weight: 650;
+}
+.bench-report [role='status'] {
+  border-left: 3px solid #b37323;
+  padding: 9px 12px;
+  color: #794900;
+  background: #fff6e8;
+}

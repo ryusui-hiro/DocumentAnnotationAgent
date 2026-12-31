@@ -19,6 +19,7 @@ test("returns a validated report", async (t) => {
   t.mock.method(globalThis, "fetch", reply(report(1)));
   const result = await analyzeEvidence(body);
   assert.equal(result.model, "test-model");
+  assert.equal(result.usage?.totalTokens, 2);
   assert.deepEqual(result.sections[0]?.citations, [1]);
 });
 
@@ -47,4 +48,24 @@ test('allows optional context notes and includes them in the input budget', asyn
   assert.equal(result.model, 'test-model');
   await assert.rejects(analyzeEvidence({ ...body, evidence: [{...entry, value:'x'.repeat(49_999)}] }), {code:'INVALID_INPUT'});
   assert.equal(mock.mock.callCount(), 1);
+});
+
+test("keeps non-contiguous IDs and never returns an unselected inline reference", async (t) => {
+  const evidence = [1, 3].map((id) => ({ id, field: `項目${id}`, value: "100" }));
+  const answer = (citations: number[]) => reply(JSON.stringify({
+    title: "分析",
+    sections: [{ heading: "結果", text: "【事実】値は100です[2]。", citations }],
+  }));
+  const mock = t.mock.method(globalThis, "fetch", answer([3]));
+  const result = await analyzeEvidence({ ...body, evidence });
+  assert.deepEqual(result.sections[0]?.citations, [3]);
+  assert.doesNotMatch(result.sections[0]?.text ?? "", /\[2\]/);
+
+  const [, init] = mock.mock.calls[0]?.arguments as unknown as [unknown, RequestInit];
+  const request = JSON.parse(String(init.body));
+  const sent = JSON.parse(request.messages[0].content);
+  assert.deepEqual(sent.evidence.map((e: { id: number }) => e.id), [1, 3]);
+
+  mock.mock.mockImplementation(answer([2]));
+  await assert.rejects(analyzeEvidence({ ...body, evidence }), { code: "GENERATION_FAILED" });
 });

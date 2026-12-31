@@ -45,6 +45,11 @@ export function DesktopLibrary({ entries, openIds, disabled, instruction, provid
   const deletable = (entry: LibraryEntry) => !disabled && !openIds.includes(entry.id);
   const confirmable = confirmation?.kind === 'delete' ? deletable(confirmation.entry) : runnable;
 
+  // A selection and a decision to rerun completed pages apply to one visit only.
+  const open = () => {
+    setSelectedIds(new Set()); setResume(true); setConfirmation(null);
+    dialog.current?.showModal();
+  };
   const close = () => dialog.current?.close();
   const ask = (next: Confirmation, trigger: HTMLElement) => { returnFocus.current = trigger; setConfirmation(next); };
   const back = () => {
@@ -65,10 +70,10 @@ export function DesktopLibrary({ entries, openIds, disabled, instruction, provid
   };
 
   return <>
-    <button type="button" className="desktop-library-trigger" aria-haspopup="dialog" onClick={() => dialog.current?.showModal()}>
+    <button type="button" className="desktop-library-trigger" aria-haspopup="dialog" onClick={open}>
       {tr({ ja: '保存した文書', en: 'Saved documents', 'zh-CN': '已保存的文档' })}
     </button>
-    <dialog ref={dialog} className="desktop-library" aria-labelledby="desktop-library-title" onClose={() => setConfirmation(null)}
+    <dialog ref={dialog} className="desktop-library" aria-labelledby="desktop-library-title" onClose={() => setConfirmation(null)} onKeyDown={event => event.stopPropagation()}
       onCancel={(event) => { if (confirmation) { event.preventDefault(); back(); } }}>
       <header>
         <h2 id="desktop-library-title">{tr({ ja: '保存した文書', en: 'Saved documents', 'zh-CN': '已保存的文档' })}</h2>
@@ -129,6 +134,11 @@ export function DesktopLibrary({ entries, openIds, disabled, instruction, provid
           <h3 id="desktop-library-confirm-title">{tr({ ja: '一括処理を開始しますか？', en: 'Start batch processing?', 'zh-CN': '要开始批量处理吗？' })}</h3>
           <dl>
             <dt>{tr({ ja: '対象', en: 'Scope', 'zh-CN': '范围' })}</dt><dd>{scope}</dd>
+            <dt>{tr({ ja: '文書名', en: 'Documents', 'zh-CN': '文档名称' })}</dt>
+            <dd className="desktop-library-files">{selected.map(entry => <span key={entry.id}>
+              {entry.fileName} · {tr({ ja: '{n}ページ', en: entry.pageCount === 1 ? '{n} page' : '{n} pages', 'zh-CN': '{n} 页' }, { n: entry.pageCount })}
+              <small>{dateText(entry.updatedAt)} · {entry.sourceHash.slice(0, 12)}</small>
+            </span>)}</dd>
             <dt>{tr({ ja: '送信先', en: 'Provider', 'zh-CN': '服务提供方' })}</dt><dd>{provider}</dd>
             <dt>{tr({ ja: '共通の指示', en: 'Shared instruction', 'zh-CN': '共用指令' })}</dt>
             <dd className="desktop-library-instruction">{instruction.trim() || tr({ ja: '指示なし', en: 'None', 'zh-CN': '无' })}</dd>
@@ -139,7 +149,7 @@ export function DesktopLibrary({ entries, openIds, disabled, instruction, provid
         </>}
         <footer>
           <button type="button" autoFocus onClick={back}>{tr({ ja: 'キャンセル', en: 'Cancel', 'zh-CN': '取消' })}</button>
-          <button type="button" className={confirmation.kind === 'delete' ? 'danger' : 'primary'} disabled={!confirmable} onClick={confirm}>
+          <button type="button" className={confirmation.kind === 'delete' ? 'danger' : 'primary'} disabled={!confirmable} onClick={event => { if (event.detail < 2) confirm(); }}>
             {confirmation.kind === 'delete' ? tr({ ja: '削除する', en: 'Delete', 'zh-CN': '删除' }) : tr({ ja: '処理を開始', en: 'Start processing', 'zh-CN': '开始处理' })}
           </button>
         </footer>

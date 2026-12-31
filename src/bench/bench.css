@@ -533,3 +533,26 @@
 .bn-dialog .bn-quick b {
   overflow-wrap: anywhere;
 }
+
+.bn-header > .bn-save-status {
+  grid-column: 1 / -1;
+  flex: 1 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px 12px;
+  color: #704009;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.bn-dialog .bn-message {
+  overflow-wrap: anywhere;
+}
+.bn-dialog .bn-message > span {
+  min-width: 0;
+}
+.bn-header .bn-unapplied {
+  max-height: 4.5em;
+  overflow: auto;
+}

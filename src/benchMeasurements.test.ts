@@ -155,3 +155,80 @@ test('inclusive limits tolerate input rounding in subtraction without rounding t
   const small = parseTrial('time_ms,target_deg,angle_deg\n0,0,2e-13', 'fine');
   assert.equal(analyzeTrial(small, 'error_deg', { max: 1e-13 }).events.length, 1);
 });
+
+test('charge and unknown C columns do not become temperature', () => {
+  const trial = parseTrial('time_s,charge_C,current [C],temperature_C,temp_C,bearing_°C\n0,1,2,3,4,5', 'motor.csv');
+  assert.deepEqual(
+    trial.metrics.map((m) => m.unit),
+    ['C', 'C', '°C', '°C', '°C'],
+  );
+});
+
+test('invalid numeric scales, lossy ordinals and overflowing elapsed time identify their source row', () => {
+  for (const input of ['time_ms,current_A\n0,1e-500', 'time_s,rpm\n1e-500,2', 'sample,rpm\n1.0000000000000001,2']) {
+    assert.throws(() => parseTrial(input, 'bad.csv'), { line: 2 });
+  }
+  assert.throws(() => parseTrial('timestamp_ms,rpm\n-1e308,3\n1e308,4', 'bad.csv'), { line: 3 });
+  const ordinary = parseTrial('sample,current_A\n0,0e-500\n1.0,2e-8\n2000e-3,3e-7', 'ok.csv');
+  assert.deepEqual(
+    ordinary.samples.map((s) => s.timeMs),
+    [0, 1, 2],
+  );
+  assert.deepEqual(
+    ordinary.samples.map((s) => s.values.current_mA),
+    [0, 2e-5, 3e-4],
+  );
+});
+
+test('forces of opposite signs preserve the small residual in the sample mean', () => {
+  const run = parseTrial('time_ms,force_N\n0,1e16\n1,1\n2,-1e16', 'force.csv');
+  assert.equal(analyzeTrial(run, 'force_N').mean, 1 / 3);
+  const large = parseTrial('time_ms,v\n0,1e308\n1,1e308', 'large.csv');
+  assert.equal(analyzeTrial(large, 'v').mean, 1e308);
+});
+
+test('ordinals are checked as exact decimals', () => {
+  for (const index of ['0.99999999999999999', '9007199254740990.9', '-1e-500']) {
+    assert.throws(() => parseTrial(`sample,v\n${index},1`, 'bad'), { line: 2 });
+  }
+  const trial = parseTrial('sample,v\n0.00,1\n1.5e1,2\n+2.000e1,3\n9007199254740991,4', 'ok');
+  assert.deepEqual(
+    trial.samples.map((s) => s.timeMs),
+    [0, 15, 20, 9007199254740991],
+  );
+});
+
+test('elapsed time is bounded across the whole recording', () => {
+  assert.throws(() => parseTrial('time_ms,v\n-1e308,1\n0,2\n1e308,3', 'span'), { line: 4 });
+});
+
+test('C means Celsius only beside a whole temperature word', () => {
+  const trial = parseTrial('time_ms,temperature [C],motor_temp_C,Temp (C),attempt_C\n0,1,2,3,4', 'units');
+  assert.deepEqual(
+    trial.metrics.map((m) => m.unit),
+    ['°C', '°C', '°C', 'C'],
+  );
+});
+
+test('mean keeps residuals across missing values and intermediate overflow', () => {
+  const mean = (values: (string | number)[]) =>
+    analyzeTrial(parseTrial('time_ms,v\n' + values.map((v, i) => `${i},${v}`).join('\n'), 'mean'), 'v').mean;
+  assert.equal(mean([1e16, '', 1, -1e16]), 1 / 3);
+  assert.equal(mean([1e308, 1e308, 4, -1e308, -1e308]), 0.8);
+  assert.equal(mean([Number.MAX_VALUE, Number.MAX_VALUE, Number.MAX_VALUE]), Number.MAX_VALUE);
+});
+
+test('pose projection roundoff does not produce a false out-of-band row after notebook transfer', () => {
+  const projected = parseTrial(
+    'time_ms,angle_deg,target_deg,signed_error_deg,source_track,source_manual,source_astra,pivot_x,pivot_y\n0,0.8,0.7,0.10000000000000009,1,0,0,0.2,0.3\n1,0.80001,0.7,0.10001,1,0,0,0.2,0.3',
+    'pose.csv',
+  );
+  for (const key of ['angle_deg', 'error_deg', 'signed_error_deg']) {
+    const max = key === 'angle_deg' ? 0.7 + 0.1 : 0.1;
+    const stats = analyzeTrial(projected, key, { max });
+    assert.equal(stats.events.length, 1);
+    assert.equal(stats.events[0].start, 1);
+  }
+  const sensor = parseTrial('time_ms,angle_deg\n0,0.8', 'raw.csv');
+  assert.equal(analyzeTrial(sensor, 'angle_deg', { max: 0.7 + 0.1 }).events.length, 1);
+});

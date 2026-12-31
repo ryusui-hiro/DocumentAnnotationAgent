@@ -16,6 +16,7 @@ export type TrialAnalysis = {
 };
 
 export const trialLimits = { bytes: 10 * 1024 * 1024, samples: 100_000, metrics: 32, cells: 1_000_000, fieldLength: 256 } as const;
+export const POSE_ANGLE_SLACK = 1e-9;
 const timeKeys = new Set(['time_ms', 'time_s', 'timestamp_ms']);
 
 function invalid(line: number, message: string): never {
@@ -126,12 +127,15 @@ const knownUnits = new Set([
   'µs',
 ]);
 
+// C is also the symbol for coulomb, so only a temperature name makes it °C.
+const temperatureName = /(?:^|[^a-z])temp(?:erature)?(?![a-z])/i;
+
 function metric(header: string): Metric {
   if (header === 'current_A') return { key: 'current_mA', unit: 'mA' };
   const suffix = header.match(/\[([^\]]+)\]$|\(([^()]+)\)$|_([^_\s]+)$/);
   const tail = suffix?.[3] ?? '';
   const unit = header === 'rpm' ? 'rpm' : (suffix?.[1] ?? suffix?.[2] ?? (knownUnits.has(tail) ? tail : '')).trim();
-  return { key: header, unit: unit === 'C' ? '°C' : unit };
+  return { key: header, unit: unit === 'C' && temperatureName.test(header) ? '°C' : unit };
 }
 
 const decimal = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))(?:[eE]([+-]?\d+))?$/;
@@ -141,7 +145,19 @@ function readNumber(text: string, line: number, column: number, scaleByThousand:
   // Shift the decimal point before parsing so 1.001 s and 1001 ms compare equally.
   const value = Number(scaleByThousand ? `${parts[1]}e${Number(parts[2] ?? 0) + 3}` : text);
   if (!Number.isFinite(value)) invalid(line, `Non-finite value in column ${column}.`);
+  if (value === 0 && /[1-9]/.test(parts[1])) invalid(line, `Value too small to represent in column ${column}.`);
   return value;
+}
+
+/** Check the validated decimal text, since Number() can round a fraction to an integer. */
+function isIntegerText(text: string) {
+  const [, mantissa, exponent = '0'] = decimal.exec(text)!;
+  const [whole, fraction = ''] = mantissa.split('.');
+  const digits = whole + fraction;
+  const lastNonzero = digits.search(/[1-9]0*$/);
+  if (lastNonzero < 0) return true;
+  const trailingZeros = digits.length - 1 - lastNonzero;
+  return trailingZeros - fraction.length + Number(exponent) >= 0;
 }
 
 export function parseTrial(csv: string, name: string): Trial {
@@ -176,9 +192,12 @@ export function parseTrial(csv: string, name: string): Trial {
       invalid(line, 'Too many samples or cells.');
     }
     const timeMs = readNumber(cells[time], line, time + 1, headers[time] === 'time_s');
-    if (ordinal && (!Number.isSafeInteger(timeMs) || timeMs < 0)) invalid(line, 'Expected a non-negative integer sample index.');
+    if (ordinal && (!Number.isSafeInteger(timeMs) || timeMs < 0 || !isIntegerText(cells[time])))
+      invalid(line, 'Expected a non-negative integer sample index.');
     if (samples.length && timeMs <= samples[samples.length - 1].timeMs)
       invalid(line, ordinal ? 'Sample index must increase strictly.' : 'Time must increase strictly.');
+    // Times increase, so a finite total span also makes every interval finite.
+    if (samples.length && !Number.isFinite(timeMs - samples[0].timeMs)) invalid(line, 'Elapsed time is not finite.');
     const values = Object.fromEntries(
       columns.map(({ key, index }) => [
         key,
@@ -203,6 +222,27 @@ function subtractionSlack(a: number, b: number) {
   return Number.isSafeInteger(a) && Number.isSafeInteger(b) ? 0 : Number.EPSILON * Math.max(Math.abs(a), Math.abs(b));
 }
 
+/** Neumaier summation keeps small residuals; scaling by a power of two prevents overflow. */
+function sampleMean(samples: Sample[], key: string, min: number, max: number) {
+  const downscale = 2 ** -32; // Enough for any JavaScript array length.
+  const largest = Math.max(Math.abs(min), Math.abs(max));
+  const scale = largest > Number.MAX_VALUE * downscale ? downscale : 1;
+  let sum = 0;
+  let correction = 0;
+  let count = 0;
+  for (const sample of samples) {
+    const reading = sample.values[key];
+    if (reading === null) continue;
+    const value = reading * scale;
+    const next = sum + value;
+    correction += Math.abs(sum) >= Math.abs(value) ? sum - next + value : value - next + sum;
+    sum = next;
+    count++;
+  }
+  // Final rounding must not move the mean outside the observed range.
+  return Math.min(max, Math.max(min, (sum + correction) / count / scale));
+}
+
 /** Bounds are inclusive. Gaps mark the first sample after a long interval; never interpolate. */
 export function analyzeTrial(trial: Trial, key: string, range: TrialRange = {}): TrialAnalysis {
   if (!trial.metrics.some((metric) => metric.key === key)) throw new Error('Unknown measurement.');
@@ -215,6 +255,13 @@ export function analyzeTrial(trial: Trial, key: string, range: TrialRange = {}):
     throw new Error('Invalid bounds or gap duration.');
   }
   const result: TrialAnalysis = { count: 0, missing: 0, min: null, max: null, mean: null, gaps: [], events: [] };
+  // Keep the same floating-point allowance used by the pose viewer, but
+  // only for its exported angles. Ordinary sensor limits remain strict.
+  const projected =
+    ['angle_deg', 'signed_error_deg', 'error_deg'].includes(key) &&
+    ['angle_deg', 'signed_error_deg', 'source_track', 'source_manual', 'source_astra', 'pivot_x', 'pivot_y'].every((k) =>
+      trial.metrics.some((m) => m.key === k),
+    );
   let active: Excursion | undefined;
   for (const [index, sample] of trial.samples.entries()) {
     if (index && gapMs !== undefined) {
@@ -233,13 +280,12 @@ export function analyzeTrial(trial: Trial, key: string, range: TrialRange = {}):
     result.count++;
     result.min = Math.min(result.min ?? value, value);
     result.max = Math.max(result.max ?? value, value);
-    const mean: number = result.mean ?? value;
-    const diff = value - mean;
-    result.mean = Number.isFinite(diff)
-      ? mean + diff / result.count
-      : mean * ((result.count - 1) / result.count) + value / result.count;
     const { target_deg, angle_deg } = sample.values;
-    const slack = key === 'error_deg' && target_deg != null && angle_deg != null ? subtractionSlack(target_deg, angle_deg) : 0;
+    const slack = projected
+      ? POSE_ANGLE_SLACK
+      : key === 'error_deg' && target_deg != null && angle_deg != null
+        ? subtractionSlack(target_deg, angle_deg)
+        : 0;
     const kind = min !== undefined && min - value > slack ? 'low' : max !== undefined && value - max > slack ? 'high' : undefined;
     if (!kind) {
       active = undefined;
@@ -255,6 +301,9 @@ export function analyzeTrial(trial: Trial, key: string, range: TrialRange = {}):
         active.peakIndex = index;
       }
     }
+  }
+  if (result.min !== null && result.max !== null) {
+    result.mean = sampleMean(trial.samples, key, result.min, result.max);
   }
   return result;
 }
