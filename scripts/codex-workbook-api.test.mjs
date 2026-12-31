@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { createServer as createPortProbe } from 'node:net';
+import { randomUUID } from 'node:crypto';
+import { createServer } from 'node:http';
 import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,20 +11,9 @@ import ExcelJS from 'exceljs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 
-async function availablePort() {
-  const probe = createPortProbe();
-  await new Promise((resolveListen, reject) => {
-    probe.once('error', reject);
-    probe.listen(0, '127.0.0.1', resolveListen);
-  });
-  const address = probe.address();
-  assert.ok(address && typeof address === 'object');
-  const port = address.port;
-  await new Promise((resolveClose, reject) => probe.close((error) => error ? reject(error) : resolveClose()));
-  return port;
-}
-
-function startApiServer(port, dataDirectory, codexBinary, capturePath) {
+// Port 0 lets the OS assign the port atomically, with no probe-then-bind race.
+function startApiServer(dataDirectory, codexBinary, capturePath, port = 0) {
+  const startupToken = randomUUID();
   const child = spawn(process.execPath, ['--import', 'tsx', 'server/index.ts'], {
     cwd: root,
     env: {
@@ -35,6 +25,7 @@ function startApiServer(port, dataDirectory, codexBinary, capturePath) {
       AZURE_OPENAI_DEPLOYMENT_GPT56_TERRA: '', AZURE_OPENAI_DEPLOYMENT_GPT56_LUNA: '',
       CODEX_APP_SERVER_DISABLED: 'false', CODEX_APP_SERVER_BIN: codexBinary,
       CODEX_APP_SERVER_CAPTURE: capturePath, ANNOTATION_STUDIO_DATA_DIR: dataDirectory,
+      ANNOTATION_STUDIO_STARTUP_TOKEN: startupToken,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
@@ -42,19 +33,24 @@ function startApiServer(port, dataDirectory, codexBinary, capturePath) {
   let output = '';
   child.stdout.setEncoding('utf8').on('data', (chunk) => { output = `${output}${chunk}`.slice(-6000); });
   child.stderr.setEncoding('utf8').on('data', (chunk) => { output = `${output}${chunk}`.slice(-6000); });
-  return { child, get output() { return output; } };
+  return { child, startupToken, get output() { return output; } };
 }
 
-async function waitForApi(baseUrl, api, timeoutMs = 30_000) {
+/** Returns the URL announced by this child; another server's health response is not enough. */
+async function waitForApi(api, timeoutMs = 30_000) {
   const deadline = Date.now() + timeoutMs;
   let lastError = 'not ready';
   while (Date.now() < deadline) {
     if (api.child.exitCode !== null) throw new Error(`API exited before readiness (${api.child.exitCode}).\n${api.output}`);
-    try {
-      const response = await fetch(`${baseUrl}/api/health`, { signal: AbortSignal.timeout(1_000) });
-      if (response.ok) return;
-      lastError = `HTTP ${response.status}`;
-    } catch (error) { lastError = error instanceof Error ? error.message : String(error); }
+    const announced = api.output.includes(`ANNOTATION_STUDIO_READY:${api.startupToken}`);
+    const baseUrl = announced ? api.output.match(/API listening on (http:\/\/127\.0\.0\.1:\d+)/u)?.[1] : undefined;
+    if (baseUrl) {
+      try {
+        const response = await fetch(`${baseUrl}/api/health`, { signal: AbortSignal.timeout(1_000) });
+        if (response.ok) return baseUrl;
+        lastError = `HTTP ${response.status}`;
+      } catch (error) { lastError = error instanceof Error ? error.message : String(error); }
+    }
     await new Promise((resolveWait) => setTimeout(resolveWait, 100));
   }
   throw new Error(`API did not become ready: ${lastError}.\n${api.output}`);
@@ -72,10 +68,37 @@ async function stopApi(api) {
 
 function readSseResult(text) {
   const frame = text.split(/\r?\n\r?\n/u).find((item) => item.split(/\r?\n/u).some((line) => line === 'event: result'));
-  assert.ok(frame, 'Codex workbook stream omitted its final result event.');
+  assert.ok(frame, `Codex workbook stream omitted its final result event (events: ${[...text.matchAll(/^event: ([a-z_-]+)/gmu)].map(m => m[1]).join(', ')}).`);
   const data = frame.split(/\r?\n/u).filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trimStart()).join('\n');
   return JSON.parse(data);
 }
+
+test('API readiness rejects a healthy server that is not the spawned child', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'annotation-studio-port-owner-'));
+  let foreignRequests = 0;
+  const foreign = createServer((_request, response) => {
+    foreignRequests += 1;
+    response.writeHead(200, { 'Content-Type': 'application/json' }).end('{"ok":true}');
+  });
+  let api;
+  try {
+    await new Promise((resolveListen, reject) => {
+      foreign.once('error', reject);
+      foreign.listen(0, '127.0.0.1', resolveListen);
+    });
+    const address = foreign.address();
+    assert.ok(address && typeof address === 'object');
+    api = startApiServer(join(directory, 'api-state'), 'unused-codex', join(directory, 'unused'), address.port);
+    await assert.rejects(waitForApi(api), /API exited before readiness/);
+    assert.notEqual(api.child.exitCode, 0, 'A bind failure must be a startup failure.');
+    assert.doesNotMatch(api.output, /ANNOTATION_STUDIO_READY:/);
+    assert.equal(foreignRequests, 0, 'The harness contacted a server it did not start.');
+  } finally {
+    await stopApi(api);
+    if (foreign.listening) await new Promise((resolveClose) => foreign.close(resolveClose));
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 test('Codex connection test checks sign-in before its catalog and hides account details', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'annotation-studio-codex-auth-api-'));
@@ -97,10 +120,8 @@ lines.on('line', (line) => {
 });
 `, { mode: 0o755 });
     await writeFile(statePath, JSON.stringify({ account: null, requiresOpenaiAuth: true }));
-    const port = await availablePort();
-    const baseUrl = `http://127.0.0.1:${port}`;
-    api = startApiServer(port, join(directory, 'api-state'), binary, statePath);
-    await waitForApi(baseUrl, api);
+    api = startApiServer(join(directory, 'api-state'), binary, statePath);
+    const baseUrl = await waitForApi(api);
     const check = (model = 'gpt-6-astra', reasoningEffort = 'low') => fetch(`${baseUrl}/api/ai/test`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ model, settings: { provider: 'codex-app-server', reasoningEffort } }),
@@ -188,10 +209,8 @@ lines.on('line', (line) => {
   try {
     await writeFile(codexBinary, fakeServer, { mode: 0o755 });
     await chmod(codexBinary, 0o755);
-    const apiPort = await availablePort();
-    const apiUrl = `http://127.0.0.1:${apiPort}`;
-    api = startApiServer(apiPort, dataDirectory, codexBinary, capturePath);
-    await waitForApi(apiUrl, api);
+    api = startApiServer(dataDirectory, codexBinary, capturePath);
+    let apiUrl = await waitForApi(api);
 
     const workbook = new ExcelJS.Workbook();
     workbook.addWorksheet('Customers').addRows([['Account', 'Last Login'], ['Aki', '2024-01-01'], ['Mika', '2025-01-01']]);
@@ -301,8 +320,8 @@ lines.on('line', (line) => {
     assert.equal(autopilotWorkbook.getWorksheet('Customers')?.getCell('F1').value, 'HIGH PRIORITY', 'clear high-priority Autopilot output was not applied');
 
     await stopApi(api);
-    api = startApiServer(apiPort, dataDirectory, codexBinary, capturePath);
-    await waitForApi(apiUrl, api);
+    api = startApiServer(dataDirectory, codexBinary, capturePath);
+    apiUrl = await waitForApi(api);
     const summaryResponse = await fetch(`${apiUrl}/api/documents/${encodeURIComponent(document.documentId)}/workbook`);
     assert.equal(summaryResponse.status, 200, 'pending Codex proposals were not restored with the source session');
     const restoredSummary = await summaryResponse.json();

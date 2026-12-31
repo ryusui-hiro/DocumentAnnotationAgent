@@ -2078,8 +2078,12 @@ app.use((error: unknown, _request: express.Request, response: express.Response, 
   response.status(status).json({ error: status === 500 ? '処理に失敗しました。対応形式とファイル内容を確認してください。' : detail });
 });
 
-app.listen(port, host, () => {
-  console.log(`Annotation Studio API listening on http://${host}:${port}`);
+const httpServer = app.listen(port, host, (error?: Error) => {
+  // Express 5 reports bind failures here. Never announce readiness for a port we do not own.
+  if (error) throw error;
+  const address = httpServer.address();
+  const boundPort = address && typeof address === 'object' ? address.port : port;
+  console.log(`Annotation Studio API listening on http://${host}:${boundPort}`);
   const startupToken = process.env.ANNOTATION_STUDIO_STARTUP_TOKEN;
   if (startupToken) console.log(`ANNOTATION_STUDIO_READY:${startupToken}`);
 });

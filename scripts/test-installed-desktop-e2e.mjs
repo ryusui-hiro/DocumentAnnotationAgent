@@ -571,6 +571,27 @@ async function runPackageAcceptance() {
   assert.deepEqual(welcomeResources.filter((url) => /\/api\/(?:ai|codex)\//i.test(url) && url !== `${apiBaseUrl}/api/codex/models`), [], 'The welcome screen attempted a model inference endpoint.');
   assert.deepEqual(welcomeResources.filter((url) => /^https?:\/\//i.test(url) && !url.startsWith(`${apiBaseUrl}/`)), [], 'The welcome screen requested non-local HTTP resources.');
 
+  // A clean test-owned HOME and XDG directories must never see the user's recovery copy.
+  // Verify the packaged native IPC, version check and cleanup, independently of React.
+  const recovery = await executeAsyncScript(`
+    const done = arguments[arguments.length - 1];
+    (async () => {
+      const call = (name, args = {}) => window.__TAURI_INTERNALS__.invoke('recovery_' + name, args);
+      if (await call('status') !== null) throw new Error('Expected empty recovery storage');
+      const content = JSON.stringify({ format: 'astra-bench/1', purpose: 'package check' });
+      const saved = await call('save', { expected: null, content });
+      const current = await call('status');
+      if (!current || current.damaged || current.version !== saved.version) throw new Error('Missing recovery copy');
+      let conflict = false;
+      try { await call('save', { expected: null, content: '{}' }); }
+      catch (error) { conflict = error === 'conflict'; }
+      const restored = await call('read', { version: saved.version });
+      await call('discard', { version: saved.version });
+      return { restored: restored === content, conflict, removed: await call('status') === null };
+    })().then(done, error => done({ error: String(error) }));
+  `);
+  assert.deepEqual(recovery, { restored: true, conflict: true, removed: true });
+
   // The full review workflow remains available in the advanced view. Use an
   // explicit locale for its Japanese fixture assertions, independently of the
   // English first-launch contract verified above.

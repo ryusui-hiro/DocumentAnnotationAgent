@@ -11,13 +11,31 @@ interface Options {
   instruction: string;
   labelRules: LibraryEntry['labelRules'];
 }
-interface Link { entry: LibraryEntry; pages: PaperOcrDemo['pages']; file?: File; dirty: boolean }
+interface Link { entry: LibraryEntry; file?: File; dirty: boolean }
 export interface LibraryStatus { state: 'idle' | 'saving' | 'saved' | 'error'; error: string }
 
 const SAVE_DELAY_MS = 120;
 const message = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
 const upsert = (entries: LibraryEntry[], changed: LibraryEntry[]) =>
   [...changed, ...entries.filter((item) => !changed.some((next) => next.id === item.id))].sort((a, b) => b.updatedAt - a.updatedAt);
+
+type LibraryDraft = Pick<LibraryEntry, 'instruction' | 'labelRules'>;
+interface ComposerDraft { activeId: string | null; key: string }
+export const draftKeyOf = ({ instruction, labelRules }: LibraryDraft) =>
+  JSON.stringify([instruction, labelRules.map(({ name, description }) => ({ name, description }))]);
+
+/** Neither page activity (stream, undo, agent) nor changing focus is a draft edit. */
+export function updatedEntry(
+  entry: LibraryEntry, documentId: string, pages: LibraryEntry['pages'],
+  previous: ComposerDraft, current: ComposerDraft, now: number,
+): LibraryEntry | null {
+  const edited = documentId === current.activeId && previous.activeId === current.activeId
+    && previous.key !== current.key && draftKeyOf(entry) !== current.key;
+  if (!edited && entry.pages === pages) return null;
+  const next = { ...entry, pages, updatedAt: now };
+  if (edited) [next.instruction, next.labelRules] = JSON.parse(current.key) as [string, LibraryEntry['labelRules']];
+  return next;
+}
 
 export function useDesktopLibrary({ enabled, sessions, activeId, instruction, labelRules }: Options) {
   const [entries, setEntries] = useState<LibraryEntry[]>([]);
@@ -27,7 +45,7 @@ export function useDesktopLibrary({ enabled, sessions, activeId, instruction, la
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   // Compared by content, because callers may build a new rules array on every render.
-  const draftKey = JSON.stringify([instruction, labelRules.map(({ name, description }) => ({ name, description }))]);
+  const draftKey = draftKeyOf({ instruction, labelRules });
   const draft = useRef({ activeId, key: draftKey });
 
   const enqueue = useCallback(<T>(task: () => Promise<T>): Promise<T> => {
@@ -76,29 +94,28 @@ export function useDesktopLibrary({ enabled, sessions, activeId, instruction, la
   }, [enabled, flush, load]);
 
   useEffect(() => {
-    // Switching documents only sets a new baseline; it is not an edit to either draft.
-    const edited = draft.current.activeId === activeId && draft.current.key !== draftKey;
+    const previous = draft.current;
     draft.current = { activeId, key: draftKey };
     if (!enabled) return;
     const changed: LibraryEntry[] = [];
     for (const session of sessions) {
-      const link = links.current.get(session.document.documentId);
-      const draftEdited = session.document.documentId === activeId && (edited || link?.pages !== session.pages);
-      if (!link || (link.pages === session.pages && !draftEdited)) continue;
-      const next = { ...link.entry, pages: session.pages, updatedAt: Date.now() };
-      if (draftEdited) [next.instruction, next.labelRules] = JSON.parse(draftKey) as [string, LibraryEntry['labelRules']];
-      Object.assign(link, { entry: next, pages: session.pages, dirty: true });
+      const id = session.document.documentId;
+      const link = links.current.get(id);
+      if (!link) continue;
+      const next = updatedEntry(link.entry, id, session.pages, previous, draft.current, Date.now());
+      if (!next) continue;
+      Object.assign(link, { entry: next, dirty: true });
       changed.push(next);
     }
     if (changed.length) { setEntries((previous) => upsert(previous, changed)); schedule(); }
   }, [enabled, sessions, activeId, draftKey, schedule]);
 
-  const register = useCallback((session: PaperOcrDemo, file: File, worksheets: LibraryEntry['worksheets'], existing?: LibraryEntry) => {
+  const register = useCallback((session: PaperOcrDemo, file: File, worksheets: LibraryEntry['worksheets'], existing?: LibraryEntry, initial?: LibraryDraft) => {
     const { document: doc, pages } = session;
     if (!enabled || doc.demo) return null;
-    const [text, rules] = JSON.parse(draft.current.key) as [string, LibraryEntry['labelRules']];
+    const [text, rules] = JSON.parse(initial ? draftKeyOf(initial) : draft.current.key) as [string, LibraryEntry['labelRules']];
     const migrate = existing && layoutChanged(existing, doc);
-    const dirty = !existing || existing.worksheets !== worksheets || existing.layout !== layoutOf(doc);
+    const dirty = !existing || existing.pages !== pages || existing.worksheets !== worksheets || existing.layout !== layoutOf(doc);
     const previousLayouts = [...(existing?.previousLayouts ?? [])];
     if (existing && migrate && existing.pages.length) {
       previousLayouts.push({ updatedAt: existing.updatedAt, pageCount: existing.pageCount, pages: existing.pages });
@@ -110,7 +127,7 @@ export function useDesktopLibrary({ enabled, sessions, activeId, instruction, la
       instruction: existing?.instruction ?? text, labelRules: existing?.labelRules ?? rules, pages,
     };
     for (const [id, link] of links.current) if (link.entry.id === entry.id) links.current.delete(id);
-    links.current.set(doc.documentId, { entry, pages, file: existing ? undefined : file, dirty });
+    links.current.set(doc.documentId, { entry, file: existing ? undefined : file, dirty });
     setIds((previous) => ({ ...previous, [doc.documentId]: entry.id }));
     setEntries((previous) => upsert(previous, [entry]));
     if (dirty) void flush();

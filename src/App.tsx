@@ -2,7 +2,7 @@ import { STATIC_BUILD, assetUrl } from './runtime';
 import { createDocumentRunScope } from './documentRunScope';
 import { readResponseJson } from './responseJson';
 import { translate as t, tr, useI18n, languages, type UiLanguage } from './i18n';
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent as ReactDragEvent, type PointerEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent as ReactDragEvent, type PointerEvent } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -699,7 +699,11 @@ function App() {
   const lastInRunValidatorRef = useRef<InRunValidatorResult | null>(null);
   const pageFrameRef = useRef<HTMLDivElement>(null);
   const pageScrollAreaRef = useRef<HTMLDivElement>(null);
-  const pageImageRef = useRef<HTMLImageElement>(null);
+  // Keep the detached image until its preview effect has released its URL.
+  const pageImageRef = useRef<HTMLImageElement | null>(null);
+  const rememberPageImage = useCallback((image: HTMLImageElement | null) => {
+    if (image) pageImageRef.current = image;
+  }, []);
   const candidateSectionRef = useRef<HTMLDivElement>(null);
   const workbookPanelRef = useRef<HTMLElement>(null);
   const exportMenuRef = useRef<HTMLDivElement>(null);
@@ -864,6 +868,25 @@ function App() {
     setWorkspaceSaveFailed(!persisted);
     return persisted;
   };
+
+  // Two animation frames are not a React commit barrier. Enqueue the save alongside
+  // the final review state so the snapshot already contains its pending candidates.
+  const [runSaves, setRunSaves] = useState<Array<{
+    documentId: string; fileName: string; isCurrent: () => boolean; resolve: () => void;
+  }>>([]);
+  const saveRunAfterCommit = ({ documentId, fileName }: ConvertedDocument, isCurrent: () => boolean) =>
+    new Promise<void>(resolve => setRunSaves(queue => [...queue, { documentId, fileName, isCurrent, resolve }]));
+
+  useLayoutEffect(() => {
+    if (!runSaves.length) return;
+    for (const request of runSaves) {
+      if (request.isCurrent() && documentWorkspaceStateRef.current.documentId === request.documentId) {
+        saveActiveDocumentWorkspace(request.fileName);
+      }
+      request.resolve();
+    }
+    setRunSaves(queue => queue.filter(request => !runSaves.includes(request)));
+  }, [runSaves]);
 
   const autoSaveDocumentWorkspace = (fileName: string) => {
     const documentId = documentWorkspaceStateRef.current.documentId;
@@ -1637,22 +1660,27 @@ function App() {
   const currentCandidates = useMemo(() => candidates.filter((item) => item.pageNumber === pageNumber), [candidates, pageNumber]);
   const confirmedExtractions = useMemo(() => extractableAnnotations(annotations), [annotations]);
   const selectedAnnotation = annotations.find((item) => item.id === selectedId) ?? null;
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  // A new page can commit before the previous effect cleans up. Never render its
+  // stale SVG, including when switching from a workbook grid back to an image.
+  const previewTarget = useMemo(() => ({
+    documentId: documentData?.documentId, page: currentPage, apiServerUrl: settings.apiServerUrl,
+  }), [documentData?.documentId, currentPage, settings.apiServerUrl]);
+  const [preview, setPreview] = useState<{ target: typeof previewTarget; url: string } | null>(null);
+  const previewUrl = preview?.target === previewTarget ? preview.url : null;
 
   useEffect(() => {
-    const documentId = documentData?.documentId;
-    const page = documentData?.pages.find((item) => item.pageNumber === pageNumber);
+    const { documentId, page, apiServerUrl } = previewTarget;
     if (!documentId || !page) {
-      setPreviewUrl(null);
+      setPreview(null);
       setPreviewLoading(false);
       return;
     }
     const controller = new AbortController();
     let objectUrl: string | null = null;
-    setPreviewUrl(null);
+    setPreview(null);
     setPreviewError('');
     setPreviewLoading(true);
-    apiFetch(`/api/documents/${documentId}/pages/${page.pageNumber}.svg`, { signal: controller.signal }, settings.apiServerUrl)
+    apiFetch(`/api/documents/${documentId}/pages/${page.pageNumber}.svg`, { signal: controller.signal }, apiServerUrl)
       .then(async (response) => {
         if (!response.ok) throw new Error(t("ページ画像を取得できませんでした。文書を開き直してください。"));
         return response.text();
@@ -1664,7 +1692,7 @@ function App() {
           return;
         }
         objectUrl = url;
-        setPreviewUrl(url);
+        setPreview({ target: previewTarget, url });
         setPreviewLoading(false);
       })
       .catch((error: unknown) => {
@@ -1677,9 +1705,21 @@ function App() {
       });
     return () => {
       controller.abort();
-      if (objectUrl) revokeSvgPreviewUrl(objectUrl);
+      if (!objectUrl) return;
+      const image = pageImageRef.current;
+      const url = objectUrl;
+      if (image?.getAttribute('src') === url) {
+        pageImageRef.current = null;
+        // Chromium may still be loading the detached image on fast navigation.
+        if (!image.complete) {
+          const release = () => revokeSvgPreviewUrl(url);
+          void image.decode().then(release, release);
+          return;
+        }
+      }
+      revokeSvgPreviewUrl(url);
     };
-  }, [documentData?.documentId, documentData?.pages, pageNumber, settings.apiServerUrl]);
+  }, [previewTarget]);
 
   useEffect(() => {
     if (!agentViewport || !previewUrl) return;
@@ -3391,9 +3431,8 @@ function App() {
         persistRunHistoryEntry({ ...activeAgentRunRef.current, status: finalStatus, endedAt: Date.now(), completedPages, summary: runSummary });
         activeAgentRunRef.current = null;
       }
-      await waitForRender();
+      await saveRunAfterCommit(documentData, isCurrent);
       if (!isCurrent()) return;
-      saveActiveDocumentWorkspace(documentData.fileName);
       return { status: finalStatus === 'error' ? 'error' : finalStatus === 'waiting' ? 'waiting' : 'complete', completedPages: invocationCompletedPages, totalPages: runTotalPages };
     } catch (error) {
       if (!isCurrent()) return;
@@ -3405,9 +3444,8 @@ function App() {
         persistRunHistoryEntry({ ...activeAgentRunRef.current, status: 'error', endedAt: Date.now(), summary: detail });
         activeAgentRunRef.current = null;
       }
-      await waitForRender();
+      await saveRunAfterCommit(documentData, isCurrent);
       if (!isCurrent()) return;
-      saveActiveDocumentWorkspace(documentData.fileName);
       return { status: 'error', completedPages, totalPages: runTotalPages };
     } finally {
       if (isCurrent()) {
@@ -4352,7 +4390,7 @@ function App() {
               ) : currentPage && previewUrl ? (
                 <div className={`page-frame-wrap${agentViewport ? ' is-agent-viewport' : ''}`} style={pageStyle}>
                   <div className="page-frame" ref={pageFrameRef}>
-                    <img ref={pageImageRef} className="document-page-image" src={previewUrl} alt={t("{value1} の {value2} ページ", { value1: String(documentData?.fileName ?? t("文書")), value2: String(pageNumber) })} draggable={false} />
+                    <img ref={rememberPageImage} className="document-page-image" src={previewUrl} alt={t("{value1} の {value2} ページ", { value1: String(documentData?.fileName ?? t("文書")), value2: String(pageNumber) })} draggable={false} />
                     <div
                       className={`annotation-layer${activeTool !== 'select' ? ' is-drawing' : ''}`}
                       role="application"

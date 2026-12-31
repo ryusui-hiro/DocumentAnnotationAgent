@@ -533,3 +533,68 @@
 .bn-dialog .bn-quick b {
   overflow-wrap: anywhere;
 }
+
+.bn-header > .bn-save-status {
+  grid-column: 1 / -1;
+  flex: 1 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px 12px;
+  color: #704009;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.bn-dialog .bn-message {
+  overflow-wrap: anywhere;
+}
+.bn-dialog .bn-message > span {
+  min-width: 0;
+}
+.bn-header .bn-unapplied {
+  max-height: 4.5em;
+  overflow: auto;
+}
+
+.bn-recovery {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  padding: 6px clamp(14px, 2.5vw, 42px);
+  border-bottom: 1px solid #dde4f0;
+  background: #fff;
+  color: #536585;
+  font-size: 13px;
+}
+.bn-recovery-copy {
+  margin-left: auto;
+}
+.bn-recovery-error {
+  color: #983f24;
+}
+
+.bn-recovery label,
+.bn-recovery-copy {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.bn-recovery input[type='checkbox'] {
+  width: 17px;
+  height: 17px;
+  margin: 0;
+  flex: none;
+}
+.bn-recovery label {
+  cursor: pointer;
+}
+.bn-recovery .bn-link {
+  min-height: 28px;
+  padding: 3px 6px;
+}
+.bn-recovery [data-testid='recovery-delete'] {
+  color: #8f3325;
+}

@@ -1,17 +1,27 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Download, Activity, RotateCcw, Send, X } from 'lucide-react';
-import { z } from 'zod';
+import { Download, Activity, FolderOpen, Send, X } from 'lucide-react';
+import PoseEditor, { noEdits } from './PoseEditor';
+import { archivePose, restorePose, reviewSchema, samePoints, type PoseReview } from './poseArchive';
+import { readBook, restoreSelection } from './notebook';
 import { apiFetch } from '../api';
 import { useI18n } from '../i18n';
-import { sampleFrames } from '../videoPose';
+import { readVideoBlob,sampleFrames,trustedVideoSource } from '../videoPose';
 import type { VideoSession } from '../components/VideoWorkspace';
 import { txt as t } from './summary';
 import { canReviewFrames, timesAround } from './localFrames';
-import { pixelSensitive, span, measureRows, trackRows, type Point, type Joint, type PoseRow } from './poseMeasurements';
+import { pixelSensitive, span, measureRows, trackRows, type Joint, type PoseRow } from './poseMeasurements';
 import { matchesVideo, poseGap, studyCsv, studyFile } from './poseNotebook';
 import { postureStats } from './postureStats';
 import './pose-studio.css';
+
+function download(data: Blob, name: string) {
+  const a = document.createElement('a');
+  a.download = name;
+  a.href = URL.createObjectURL(data);
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
 
 type Props = {
   session: VideoSession;
@@ -22,150 +32,8 @@ type Props = {
   onSeek: (time: number) => void;
 };
 type Frame = { t: number; imageDataUrl: string };
-const norm = z.number().min(0).max(1);
-const proposal = z.object({
-  provider: z.literal('codex-app-server'),
-  model: z.string().min(1).max(180),
-  observations: z.string().min(1).max(1600),
-  uncertainty: z.string().min(1).max(800),
-  proposals: z
-    .array(
-      z.object({
-        points: z
-          .array(z.object({ x: norm, y: norm }))
-          .length(3)
-          .nullable(),
-      }),
-    )
-    .min(1)
-    .max(3),
-});
 const fmt = (n: number | null, suffix = '°') => (n === null ? '—' : Number(n.toFixed(2)) + suffix);
 const degrees = (raw: string) => (raw.trim() !== '' && Number.isFinite(+raw) && +raw >= 0 && +raw <= 180 ? +raw : null);
-
-function FrameEditor({
-  frames,
-  rows,
-  labels,
-  onChange,
-}: {
-  frames: Frame[];
-  rows: PoseRow[];
-  labels: string[];
-  onChange: (i: number, points: Point[]) => void;
-}) {
-  const [active, setActive] = useState(0);
-  const [change, setChange] = useState<number | null>(null);
-  const points = rows[active].points ?? [];
-  const slot = change ?? points.length;
-  const add = (point: Point) => {
-    if (slot >= 3) return;
-    const next = points.slice();
-    next[slot] = point;
-    onChange(active, next);
-    setChange(null);
-  };
-  const selected = points[slot];
-  return (
-    <>
-      <div className="ps-previews">
-        {frames.map(({ t: time, imageDataUrl }, i) => (
-          <button
-            key={time}
-            type="button"
-            aria-pressed={active === i}
-            onClick={() => {
-              setActive(i);
-              setChange(null);
-            }}
-          >
-            <img src={imageDataUrl} alt="" />
-            <span>
-              {time.toFixed(3)} s · {rows[i].points?.length ?? 0}/3
-            </span>
-          </button>
-        ))}
-      </div>
-      <div
-        className="ps-editor"
-        data-testid="pose-points"
-        role="button"
-        tabIndex={0}
-        aria-label={t(
-          '画像上に点を置く。矢印で調整、Enterで中央に追加',
-          'Place points. Adjust with arrows, Enter to add at center',
-          '放置点。方向键调整，回车在中央添加',
-        )}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            if (!selected) add({ x: 0.5, y: 0.5 });
-            return;
-          }
-          if (!selected || !e.key.startsWith('Arrow')) return;
-          e.preventDefault();
-          const step = e.shiftKey ? 0.01 : 0.001;
-          const clamp = (v: number) => Math.max(0, Math.min(1, v));
-          const next = points.slice();
-          next[slot] = {
-            x: clamp(selected.x + (e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0)),
-            y: clamp(selected.y + (e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0)),
-          };
-          onChange(active, next);
-        }}
-        onClick={(e) => {
-          const rect = e.currentTarget.getBoundingClientRect();
-          const point = { x: (e.clientX - rect.left) / rect.width, y: (e.clientY - rect.top) / rect.height };
-          if (slot === 3) {
-            const i = points.findIndex((p) => Math.hypot((p.x - point.x) * rect.width, (p.y - point.y) * rect.height) < 18);
-            if (i >= 0) setChange(i);
-            return;
-          }
-          add(point);
-        }}
-      >
-        <img draggable={false} src={frames[active].imageDataUrl} alt="" />
-        <svg viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true">
-          <polyline
-            vectorEffect="non-scaling-stroke"
-            points={points.map((p) => [p.x, p.y].join(',')).join(' ')}
-            fill="none"
-            stroke="#ffcf48"
-            strokeWidth="3"
-          />
-        </svg>
-        {points.map((p, i) => (
-          <b key={i} style={{ left: p.x * 100 + '%', top: p.y * 100 + '%' }}>
-            {i + 1}
-          </b>
-        ))}
-      </div>
-      <div className="ps-row">
-        {labels.map((label, i) => (
-          <button key={i} aria-pressed={i === slot} disabled={i > points.length} onClick={() => setChange(change === i ? null : i)}>
-            {i + 1} · {label}
-          </button>
-        ))}
-        <button
-          disabled={!points.length}
-          onClick={() => {
-            setChange(null);
-            onChange(active, []);
-          }}
-        >
-          <RotateCcw size={14} />
-          {t('この画像を消去', 'Clear points', '清除当前点')}
-        </button>
-      </div>
-      <p>
-        {slot >= 3
-          ? t('番号を選ぶと点を置き直せます。', 'Pick a number to reposition a point.', '选择编号可重新放置。')
-          : t('画像をクリックして指定', 'Click to place', '单击图像标记') + ' · ' + labels[slot]}{' '}
-        {points.map((p, i) => ' ' + (i + 1) + ' (' + p.x.toFixed(3) + ', ' + p.y.toFixed(3) + ')').join('  ')}
-      </p>
-    </>
-  );
-}
 
 export default function PoseStudio({ session, center, apiServerUrl, onClose, onOpen, onSeek }: Props) {
   const { language } = useI18n();
@@ -176,22 +44,42 @@ export default function PoseStudio({ session, center, apiServerUrl, onClose, onO
   const [linked, link] = useState(false);
   const needsLink = all && track?.source === 'imported' && !linked;
   const [goal, setGoal] = useState('');
+  const [bad, setBad] = useState([false, false]);
   const [band, setBand] = useState('');
   const [error, fail] = useState('');
   const [loading, wait] = useState(true);
   const [sending, setSending] = useState(false);
   const [frames, view] = useState<Frame[]>([]);
   const [drafts, update] = useState<PoseRow[]>([]);
-  const [result, setResult] = useState<z.infer<typeof proposal>>();
-  const [dirty, flag] = useState(false);
-  const [pending, confirm] = useState<{ go: () => void }>();
+  const [result, setResult] = useState<PoseReview>();
+  const [history, setHistory] = useState(noEdits);
+  const [revision, bump] = useState(0);
+  const input = useRef<HTMLInputElement>(null);
+  const [notice, tell] = useState('');
+  const [downloaded, markDownloaded] = useState(false);
+  const [working, setWorking] = useState(false);
+  const [active, activate] = useState(0);
+  const [dirty, setDirty] = useState(false);
+  function flag(state: boolean) {
+    setDirty(state);
+    markDownloaded(false);
+    tell('');
+  }
+  const [pending, confirm] = useState<{ go: () => void; previous: Element | null }>();
+  const keep = () => {
+    const previous = pending?.previous;
+    confirm(undefined);
+    if (previous instanceof HTMLElement)
+      requestAnimationFrame(() => previous.isConnected && previous.focus({ preventScroll: true }));
+  };
   const dialog = useRef<HTMLDialogElement>(null);
   const controller = useRef<AbortController | null>(null);
   const [anchor] = useState(center);
-  const replace = (go: () => void) => (dirty ? confirm({ go }) : go());
+  const replace = (go: () => void) => (dirty ? confirm({ go, previous: document.activeElement }) : go());
   const target = degrees(goal),
     tolerance = target === null ? null : degrees(band);
-  const invalid = !!((goal && target === null) || (target !== null && band && tolerance === null));
+  const invalid =
+    bad[0] || (target !== null && bad[1]) || !!((goal && target === null) || (target !== null && band && tolerance === null));
   const joints: Record<Joint, string> = {
     gripper: t('グリッパーの開き', 'Gripper opening', '夹爪张开度'),
     robot: t('ロボットの関節', 'Robot joint', '机器人关节'),
@@ -222,7 +110,17 @@ export default function PoseStudio({ session, center, apiServerUrl, onClose, onO
       : 'manual';
   const partial = rows.some((r) => r.points && r.points.length !== 3);
   const blocked = needsLink || invalid || !summary.count || partial || sending;
-  const close = () => replace(onClose);
+  const close = () => {
+    if (pending) {
+      confirm(undefined);
+      return;
+    }
+    if (working || sending) {
+      controller.current?.abort();
+      return;
+    }
+    replace(onClose);
+  };
   useEffect(() => {
     const d = dialog.current!;
     d.showModal();
@@ -247,6 +145,7 @@ export default function PoseStudio({ session, center, apiServerUrl, onClose, onO
       .then((stills) => {
         if (abort.signal.aborted) return;
         view(stills);
+        activate(stills.reduce((best, f, i) => (Math.abs(f.t - anchor) < Math.abs(stills[best].t - anchor) ? i : best), 0));
         update(stills.map(({ t }) => ({ t, points: null, source: 'manual' })));
         wait(false);
       })
@@ -272,17 +171,19 @@ export default function PoseStudio({ session, center, apiServerUrl, onClose, onO
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           signal: abort.signal,
-          body: JSON.stringify({ frames, language, joint, center: Math.min(frames.at(-1)!.t, Math.max(frames[0].t, anchor)) }),
+          body: JSON.stringify({ frames, language, joint, center: frames[active].t }),
         },
         apiServerUrl,
       );
       if (!res.ok) throw Error();
-      const body = proposal.parse(await res.json());
+      const body = reviewSchema.strip().parse(await res.json());
       if (body.proposals.length !== frames.length) throw Error();
       if (!abort.signal.aborted) {
         setResult(body);
+        setHistory(noEdits);
+        bump((v) => v + 1);
         update(body.proposals.map(({ points }, i) => ({ t: frames[i].t, points, source: 'astra' })));
-        flag(body.proposals.some((p) => !!p.points));
+        flag(true);
       }
     } catch {
       if (!abort.signal.aborted)
@@ -297,27 +198,142 @@ export default function PoseStudio({ session, center, apiServerUrl, onClose, onO
       if (controller.current === abort) setSending(false);
     }
   };
-  const exportStudy = async (open: boolean) => {
-    if (blocked) return;
-    const study = { fileName: session.fileName, width, height, duration, joint, rows, target, tolerance, origin };
+  const sourceBlob = async (signal: AbortSignal) => {
+    if (session.file) return session.file;
+    if (!session.demo) throw Error();
+    return readVideoBlob(url,'The video could not be read.',signal);
+  };
+  const withData = async (action: (signal: AbortSignal) => Promise<void>) => {
+    if (working || sending || loading) return;
+    const abort = new AbortController();
+    controller.current = abort;
+    setWorking(true);
+    fail('');
+    tell('');
     try {
-      if (open) {
-        const file = await studyFile(study);
-        onOpen(file);
-      } else {
-        const a = document.createElement('a');
-        a.download = session.fileName.slice(0, 140) + '-' + joint + '-2D.csv';
-        a.href = URL.createObjectURL(new Blob([studyCsv(study)], { type: 'text/csv;charset=utf-8' }));
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-        if (!all) flag(false);
-      }
+      await action(abort.signal);
     } catch {
-      fail(
-        t('書き出せません。時刻とファイル容量を確認してください。', 'Check timestamps and file size.', '请检查时间和文件大小。'),
-      );
+      if (!abort.signal.aborted)
+        fail(
+          t(
+            'データを処理できません。ノートの形式と元の動画を確認してください。',
+            'Cannot process data. Check the notebook and original video.',
+            '无法处理数据。请检查笔记格式与原始视频。',
+          ),
+        );
+    } finally {
+      if (controller.current === abort) {
+        controller.current = null;
+        setWorking(false);
+      }
     }
   };
+  const resume = (file: File) =>
+    withData(async (signal) => {
+      if (file.size > 48 * 1024 * 1024) throw Error();
+      const book = await readBook(await file.text());
+      const records = book.runs.filter((r) => !!r.pose);
+      if (!records.length) {
+        fail(
+          t(
+            'このノートに編集用の動画座標はありません。静止画の「作業を保存」で保存したノートを選んでください。',
+            'No editable stills found. Choose a notebook from Save work.',
+            '没有可编辑的静帧。请选择由“保存工作”生成的笔记。',
+          ),
+        );
+        return;
+      }
+      const source = await sourceBlob(signal);
+      const found = [];
+      for (const r of records) {
+        try {
+          found.push({
+            pose: await restorePose(r.pose, r.trial, source, { width, height, duration }, signal),
+            run: book.runs.indexOf(r),
+          });
+        } catch {
+          signal.throwIfAborted();
+        }
+      }
+      if (found.length !== 1) {
+        fail(
+          t(
+            'この動画と一致する計測を1件に特定できません。元の動画とノートの組み合わせを確認してください。',
+            'Cannot match a single study to this clip. Check the original video and notebook.',
+            '无法匹配唯一记录。请核对原始视频与笔记。',
+          ),
+        );
+        return;
+      }
+      const saved = found[0].pose;
+      const selection = restoreSelection(book, book.selection);
+      const savedIndex = selection?.trial === found[0].run ? selection.index : saved.rows.findIndex((r) => !!r.points);
+      const stills = await sampleFrames(
+        url,
+        null,
+        saved.rows.map((r) => r.t),
+        { maxSide: 960, quality: 0.87, signal },
+      );
+      if (stills.length !== saved.rows.length || stills.some((f, i) => Math.abs(f.t - saved.rows[i].t) > 0.00051)) throw Error();
+      signal.throwIfAborted();
+      const apply = () => {
+        choose(saved.joint);
+        setAll(false);
+        setBad([false, false]);
+        setGoal(saved.target?.toString() ?? '');
+        setBand(saved.tolerance?.toString() ?? '');
+        setResult(saved.review ?? undefined);
+        update(saved.rows);
+        view(stills);
+        activate(savedIndex >= 0 ? savedIndex : Math.floor(stills.length / 2));
+        setHistory(noEdits);
+        bump((v) => v + 1);
+        flag(false);
+        fail('');
+        tell(
+          t(
+            '元動画を照合しました。計測点と目標を復元しました。ノートのメモは元ファイルに残ります。',
+            'Clip matched. Measurements restored. Other notebook notes stay in the original file.',
+            '视频匹配，已恢复测量点和目标。笔记中的其他备注保留在原文件中。',
+          ),
+        );
+      };
+      replace(apply);
+    });
+  const exportStudy = (how: 'open' | 'save' | 'csv') =>
+    withData(async (signal) => {
+      const study = {
+        fileName: session.fileName,
+        width,
+        height,
+        duration,
+        joint,
+        rows,
+        target,
+        tolerance,
+        origin,
+        selected: all ? shown : active,
+      };
+      const stem = session.fileName.slice(0, 140) + '-' + joint;
+      if (how === 'csv') {
+        if (!blocked) download(new Blob([studyCsv(study)], { type: 'text/csv;charset=utf-8' }), stem + '-2D.csv');
+        return;
+      }
+      const pose = all ? undefined : await archivePose(await sourceBlob(signal), { ...study, review: result ?? null }, signal);
+      const file = await studyFile({ ...study, pose });
+      signal.throwIfAborted();
+      if (how === 'save') {
+        download(file, stem + '-' + Math.round(rows[0].t * 1000) + '.astra.json');
+        markDownloaded(true);
+        tell(
+          t(
+            '保存先に .astra.json があれば、この動画と「作業を再開」で続けられます。',
+            'Check that the .astra.json was saved. Resume work with the same video.',
+            '请确认已保存 .astra.json。可使用相同视频继续工作。',
+          ),
+        );
+      } else onOpen(file);
+    });
   const worst = summary.worstIndex;
   const nearest = tracked.reduce((best, row, i) => (Math.abs(row.t - anchor) < Math.abs(tracked[best].t - anchor) ? i : best), 0);
   const [index, select] = useState<number | null>(null);
@@ -341,11 +357,13 @@ export default function PoseStudio({ session, center, apiServerUrl, onClose, onO
       className="ps-dialog"
       aria-labelledby="ps-title"
       onCancel={(e) => {
+        if (e.target !== e.currentTarget) return;
         e.preventDefault();
-        if (pending) confirm(undefined);
+        if (pending) keep();
         else close();
       }}
-      onClose={() => {
+      onClose={(e) => {
+        if (e.target !== e.currentTarget) return;
         const d = dialog.current;
         if (d?.isConnected && !d.open) d.showModal();
       }}
@@ -356,21 +374,66 @@ export default function PoseStudio({ session, center, apiServerUrl, onClose, onO
       }}
       onDragOver={(e) => e.preventDefault()}
     >
-      <header>
+      <header inert={!!pending}>
         <div>
           <h2 id="ps-title">{t('姿勢を計測', 'Measure posture', '测量姿态')}</h2>
           <p>
             {session.fileName} · {width} × {height} px
           </p>
         </div>
-        <button aria-label={t('閉じる', 'Close', '关闭')} onClick={close}>
+        <div className="ps-resume">
+          <input
+            type="file"
+            accept=".json"
+            hidden
+            ref={input}
+            data-testid="pose-resume-file"
+            onChange={(e) => {
+              const file = e.currentTarget.files?.[0];
+              e.currentTarget.value = '';
+              if (file) void resume(file);
+            }}
+          />
+          <button data-testid="pose-resume" disabled={loading || sending || working} onClick={() => input.current?.click()}>
+            <FolderOpen size={15} />
+            {t('作業を再開', 'Resume work', '继续工作')}
+          </button>
+          {!all && (
+            <button
+              data-testid="pose-save"
+              disabled={working || sending || loading || invalid || (!result && !drafts.some((r) => r.points))}
+              onClick={() => void exportStudy('save')}
+            >
+              <Download size={15} />
+              {t('作業を保存', 'Save work', '保存工作')}
+              {dirty ? ' *' : ''}
+            </button>
+          )}
+        </div>
+        <button disabled={working || sending} aria-label={t('閉じる', 'Close', '关闭')} onClick={close}>
           <X size={18} />
         </button>
       </header>
+      {working && (
+        <div className="ps-progress ps-row" role="status">
+          {t('動画と計測データを照合中…', 'Checking video and measurement data…', '正在核对视频与测量数据…')}
+          <button onClick={() => controller.current?.abort()}>{t('中止', 'Cancel', '取消')}</button>
+        </div>
+      )}
+      {notice && (
+        <div className="ps-progress ps-row" role="status">
+          {notice}
+          {dirty && downloaded && (
+            <button data-testid="pose-saved" onClick={() => flag(false)}>
+              {t('保存を確認しました', 'I verified the save', '已确认保存')}
+            </button>
+          )}
+        </div>
+      )}
       {pending && (
         <div role="alert" className="ps-row ps-warn">
           {t('保存していない候補や修正を破棄しますか？', 'Discard unsaved proposals and edits?', '放弃未保存的候选点和修改？')}
-          <button onClick={() => confirm(undefined)} autoFocus>
+          <button onClick={keep} autoFocus>
             {t('戻る', 'Back', '返回')}
           </button>
           <button
@@ -384,7 +447,7 @@ export default function PoseStudio({ session, center, apiServerUrl, onClose, onO
           </button>
         </div>
       )}
-      <section inert={!!pending}>
+      <section inert={!!pending || working}>
         <div className="ps-panel">
           <div className="ps-row">
             <select
@@ -398,8 +461,12 @@ export default function PoseStudio({ session, center, apiServerUrl, onClose, onO
                   choose(next);
                   setAll(aligned && next !== 'robot' && next !== 'gripper');
                   select(null);
+                  activate(0);
+                  flag(false);
+                  setHistory(noEdits);
                   setResult(undefined);
                   update(frames.map(({ t }) => ({ t, points: null, source: 'manual' })));
+                  setBad([false, false]);
                   setGoal('');
                   setBand('');
                   fail('');
@@ -467,8 +534,10 @@ export default function PoseStudio({ session, center, apiServerUrl, onClose, onO
                 </b>
                 <button
                   onClick={() => {
-                    onSeek(rows[shown].t);
-                    close();
+                    replace(() => {
+                      onSeek(rows[shown].t);
+                      onClose();
+                    });
                   }}
                 >
                   {t('動画で確認', 'Show in video', '在视频中查看')}
@@ -495,8 +564,15 @@ export default function PoseStudio({ session, center, apiServerUrl, onClose, onO
               {!!frames.length && (
                 <>
                   <div inert={sending}>
-                    <FrameEditor
-                      key={joint + String(!!result)}
+                    <PoseEditor
+                      width={width}
+                      height={height}
+                      history={history}
+                      onHistory={setHistory}
+                      original={result?.proposals[active]?.points}
+                      key={joint + revision}
+                      active={active}
+                      onActive={activate}
                       frames={frames}
                       rows={drafts}
                       labels={labels}
@@ -507,7 +583,12 @@ export default function PoseStudio({ session, center, apiServerUrl, onClose, onO
                               ? {
                                   t: r.t,
                                   points: points.length ? points : null,
-                                  source: result?.proposals[i]?.points && points.length ? 'corrected' : 'manual',
+                                  source:
+                                    result && samePoints(points.length ? points : null, result.proposals[i].points)
+                                      ? 'astra'
+                                      : result?.proposals[i]?.points && points.length
+                                        ? 'corrected'
+                                        : 'manual',
                                 }
                               : r,
                           ),
@@ -552,6 +633,15 @@ export default function PoseStudio({ session, center, apiServerUrl, onClose, onO
           )}
         </div>
         <div className="ps-panel">
+          {all && dirty && (
+            <p className="ps-status">
+              {t(
+                '静止画に未保存の修正があります。「前後の画像で指定」に戻ると保存できます。',
+                'Unsaved changes in the stills. Return to Annotate stills to save them.',
+                '静帧有未保存的修改。请返回“标记静帧”保存。',
+              )}
+            </p>
+          )}
           <h3>{t('目標姿勢との差', 'Compare with a target', '与目标姿态比较')}</h3>
           <div className="ps-row">
             {[t('目標角度', 'Target', '目标角度'), t('許容幅 ±', 'Tolerance ±', '容差 ±')].map((label, i) => (
@@ -559,6 +649,12 @@ export default function PoseStudio({ session, center, apiServerUrl, onClose, onO
                 {label}{' '}
                 <input
                   type="number"
+                  key={joint + ':' + revision + ':' + i}
+                  aria-invalid={bad[i] || undefined}
+                  onInput={(e) => {
+                    const invalid = e.currentTarget.validity.badInput;
+                    setBad((prev) => prev.map((b, j) => (i === j ? invalid : b)));
+                  }}
                   data-testid={i ? 'pose-band' : 'pose-goal'}
                   disabled={!!i && target === null}
                   inputMode="decimal"
@@ -567,7 +663,10 @@ export default function PoseStudio({ session, center, apiServerUrl, onClose, onO
                   step="any"
                   placeholder="—"
                   value={i ? band : goal}
-                  onChange={(e) => (i ? setBand : setGoal)(e.target.value)}
+                  onChange={(e) => {
+                    if (result || drafts.some((r) => r.points)) flag(true);
+                    (i ? setBand : setGoal)(e.target.value);
+                  }}
                 />{' '}
                 °
               </label>
@@ -589,7 +688,7 @@ export default function PoseStudio({ session, center, apiServerUrl, onClose, onO
                   <th>s</th>
                   <th>{t('内角', 'Angle', '内角')} °</th>
                   <th>°/s</th>
-                  <th>px/s</th>
+                  <th>{t('点3', 'Point 3', '点3')} px/s</th>
                   {joint === 'gripper' && <th>{t('爪幅', 'Span', '爪距')} px</th>}
                   <th>Δ °</th>
                 </tr>
@@ -598,8 +697,18 @@ export default function PoseStudio({ session, center, apiServerUrl, onClose, onO
                 {rows.slice(shown, shown + 3).map((r, i) => {
                   const m = metrics[shown + i];
                   return (
-                    <tr key={r.t}>
-                      <td>{r.t.toFixed(3)}</td>
+                    <tr key={r.t} className={(all ? i === 0 : i === active) ? 'ps-highlight' : ''}>
+                      <td>
+                        <button
+                          className="ps-time"
+                          disabled={sending}
+                          aria-pressed={all ? i === 0 : i === active}
+                          data-testid="pose-time"
+                          onClick={() => (all ? select(shown + i) : activate(i))}
+                        >
+                          {r.t.toFixed(3)}
+                        </button>
+                      </td>
                       {[m.angle, m.speed, m.tipSpeed, ...(joint === 'gripper' ? [span(r, width, height)] : []), m.error].map(
                         (n, j) => (
                           <td key={j}>{fmt(n, '')}</td>
@@ -613,7 +722,18 @@ export default function PoseStudio({ session, center, apiServerUrl, onClose, onO
           </div>
           {!!unstable.length && (
             <p className="ps-caution" data-testid="pose-sensitive">
-              {unstable.map((r) => r.t.toFixed(3) + ' s').join(' / ')} ·{' '}
+              {unstable.map((r) => (
+                <button
+                  key={r.t}
+                  className="ps-time"
+                  type="button"
+                  disabled={sending}
+                  onClick={() => (all ? select(rows.indexOf(r)) : activate(rows.indexOf(r)))}
+                >
+                  {r.t.toFixed(3)} s
+                </button>
+              ))}{' '}
+              ·{' '}
               {t(
                 '1点を上下左右に1 px動かすと、許容範囲の内外が変わる場合があります。画像の点を確認してください。',
                 'Shifting one point by 1 px along one axis can change the result. Check the landmarks.',
@@ -623,9 +743,9 @@ export default function PoseStudio({ session, center, apiServerUrl, onClose, onO
           )}
           <p>
             {t(
-              '画面上の内角と先端の速さです。Δ は内角 − 目標。欠測・0.5秒超の間隔は連続扱いせず、間の動きは推定しません。',
-              'Image-plane angle and tip speed. Δ = angle − target. Missing or >0.5 s gaps break runs. No interpolation.',
-              '图像平面内角和末端速度。Δ 为内角减目标值。缺失或超过 0.5 秒时中断，不插值。',
+              '画像上の内角と点3の速さです。Δ は内角 − 目標。欠測・0.5秒超の間隔は連続扱いせず、間の動きは推定しません。',
+              'Image-plane angle and speed of point 3. Δ = angle − target. Missing or >0.5 s gaps break runs. No interpolation.',
+              '图像平面内角和点3的速度。Δ 为内角减目标值。缺失或超过 0.5 秒时中断，不插值。',
             )}
           </p>
           <p>
@@ -655,7 +775,7 @@ export default function PoseStudio({ session, center, apiServerUrl, onClose, onO
           )}
           {error && <p role="alert">{error}</p>}
           <div className="ps-row">
-            <button disabled={blocked} data-testid="pose-csv" onClick={() => void exportStudy(false)}>
+            <button disabled={blocked} data-testid="pose-csv" onClick={() => void exportStudy('csv')}>
               <Download size={15} />
               CSV
             </button>
@@ -663,7 +783,7 @@ export default function PoseStudio({ session, center, apiServerUrl, onClose, onO
               className="ps-primary"
               data-testid="pose-open"
               disabled={blocked || (dirty && all)}
-              onClick={() => void exportStudy(true)}
+              onClick={() => void exportStudy('open')}
             >
               <Activity size={16} />
               {t('実験ノートで開く', 'Open in notebook', '在实验笔记中打开')}
@@ -678,19 +798,38 @@ export default function PoseStudio({ session, center, apiServerUrl, onClose, onO
 
 function TrackView({ session, row }: { session: VideoSession; row: PoseRow }) {
   const ref = useRef<HTMLVideoElement>(null);
+  const [ready, decoded] = useState<number | null>(null);
+  const [failed, broke] = useState(false);
   useEffect(() => {
     const player = ref.current!;
-    const seek = () => {
-      player.currentTime = row.t;
+    decoded(null);
+    broke(false);
+    const settle = () => {
+      if (!player.seeking && player.readyState >= 2 && Math.abs(player.currentTime - row.t) < 0.001) decoded(row.t);
     };
+    const seek = () => {
+      try {
+        player.currentTime = row.t;
+        settle();
+      } catch {
+        broke(true);
+      }
+    };
+    player.addEventListener('seeked', settle);
+    player.addEventListener('loadeddata', settle);
     if (player.readyState) seek();
     else player.addEventListener('loadedmetadata', seek);
-    return () => player.removeEventListener('loadedmetadata', seek);
-  }, [row.t]);
+    return () => {
+      player.removeEventListener('loadedmetadata', seek);
+      player.removeEventListener('loadeddata', settle);
+      player.removeEventListener('seeked', settle);
+    };
+  }, [row.t, session.url]);
   return (
     <div className="ps-editor ps-track">
-      <video ref={ref} src={session.url} muted playsInline preload="auto" />
-      {row.points && (
+      <video ref={ref} src={trustedVideoSource(session.url)} muted playsInline preload="auto" onError={() => broke(true)} />
+      {failed && <p role="alert">{t('動画を表示できません。', 'Cannot show video.', '无法显示视频。')}</p>}
+      {!failed && ready === row.t && row.points && (
         <>
           <svg viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true">
             <polyline

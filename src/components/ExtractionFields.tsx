@@ -2,13 +2,13 @@ import { useId, useRef, useState } from 'react';
 import { humanLabelRuleLimits as limits, prepareHumanLabelRules } from '../documentLabelRules';
 import type { HumanLabelRule, LabelRuleIssue } from '../documentLabelRules';
 import { fieldPresets, presetRules, type FieldPreset } from '../fieldPresets';
-import { parseFields, fieldsYaml } from '../extractionFields';
+import { FieldYamlError, parseFields, fieldsYaml, readFieldsFile, yamlForFields } from '../extractionFields';
 import { tr } from '../i18n';
 import './ExtractionFields.css';
 
 type Row = HumanLabelRule & { id: number };
 type Props = {
-  rules: HumanLabelRule[]; disabled: boolean; canExport: boolean;
+  rules: HumanLabelRule[]; disabled: boolean; canExport: boolean; resultInfo?: string;
   onApply: (rules: HumanLabelRule[]) => void; onExport: (format: 'json' | 'csv') => void;
 };
 
@@ -20,12 +20,20 @@ const issueText = (issue: LabelRuleIssue) => ({
   duplicate_name: tr({ ja: '項目名が重複しています。', en: 'Field names must be unique.', 'zh-CN': '字段名称不能重复。' }),
 })[issue];
 
-export function ExtractionFields({ rules, disabled, onApply, onExport, canExport }: Props) {
+const errorText = (cause: unknown) => cause instanceof FieldYamlError ? ({
+  too_large: tr({ ja: '項目の定義は64 KBまでです。', en: 'Field definitions can be up to 64 KB.', 'zh-CN': '字段定义不能超过 64 KB。' }),
+  not_utf8: tr({ ja: 'UTF-8で保存したYAMLを選択してください。', en: 'Choose a YAML file saved as UTF-8.', 'zh-CN': '请选择以 UTF-8 保存的 YAML 文件。' }),
+  multiline_name: tr({ ja: '項目名は改行を含めず1行で入力してください。', en: 'Use a single line for each field name.', 'zh-CN': '每个字段名称必须在一行内。' }),
+})[cause.issue] : cause instanceof Error ? cause.message : String(cause);
+
+export function ExtractionFields({ rules, disabled, onApply, onExport, canExport, resultInfo }: Props) {
   const uid = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const file = useRef<HTMLInputElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
   const nextId = useRef(1);
+  const revision = useRef(0);
+  const [pending, setPending] = useState<{ question: string; accept: () => void }>();
   const [preset, setPreset] = useState<FieldPreset>(fieldPresets[0]);
   const [mode, setMode] = useState<'form' | 'yaml'>('form');
   const [rows, setRows] = useState<Row[]>([]);
@@ -44,38 +52,58 @@ export function ExtractionFields({ rules, disabled, onApply, onExport, canExport
     return result.rules;
   };
   const attempt = (action: () => void) => {
-    try { setError(''); action(); } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+    try { setError(''); action(); } catch (cause) { setError(errorText(cause)); }
   };
   const readDraft = () => check(mode === 'form' ? rows : yaml.trim() ? parseFields(yaml) : []);
-  const edited = () => { setDirty(true); setError(''); };
+  const edited = () => { revision.current++; setDirty(true); setError(''); };
   const open = () => {
+    revision.current++; setPending(undefined);
     setRows(toRows(rules)); setYaml(''); setMode('form'); setDirty(false); setError(''); setFocusId(0);
     dialog.current?.showModal();
   };
   const close = () => {
-    if (!dirty || window.confirm(tr({ ja: '未適用の変更を破棄しますか？', en: 'Discard unapplied changes?', 'zh-CN': '放弃未应用的更改？' }))) dialog.current?.close();
+    revision.current++;
+    if (pending) setPending(undefined);
+    else if (dirty) setPending({
+      question: tr({ ja: '未適用の変更を破棄しますか？', en: 'Discard unapplied changes?', 'zh-CN': '放弃未应用的更改？' }),
+      accept: () => dialog.current?.close(),
+    });
+    else dialog.current?.close();
   };
   const switchMode = (next: 'form' | 'yaml') => {
     if (next === mode) return;
+    revision.current++;
     attempt(() => {
       const draft = readDraft();
-      if (next === 'yaml') setYaml(draft.length ? fieldsYaml(draft) : ''); else setRows(toRows(draft));
+      if (next === 'yaml') setYaml(draft.length || yaml.trim() ? yamlForFields(draft, yaml) : '');
+      else setRows(toRows(draft));
       setFocusId(0); setMode(next);
     });
   };
   const replaceDraft = (list: HumanLabelRule[], text = fieldsYaml(list)) => {
+    revision.current++;
+    const accept = () => { setRows(toRows(list)); setYaml(text); setFocusId(0); edited(); };
     const hasDraft = mode === 'yaml' ? yaml.trim() : rows.some((row) => row.name.trim() || row.description.trim());
-    if (hasDraft && !window.confirm(tr({ ja: '編集中の項目をすべて置き換えますか？', en: 'Replace all fields in this draft?', 'zh-CN': '替换草稿中的所有字段？' }))) return;
-    setRows(toRows(list)); setYaml(text); setFocusId(0); edited();
+    if (hasDraft) setPending({
+      question: tr({ ja: '編集中の項目をすべて置き換えますか？', en: 'Replace all fields in this draft?', 'zh-CN': '替换草稿中的所有字段？' }),
+      accept,
+    });
+    else accept();
   };
   const load = async (picked?: File) => {
     if (!picked) return;
-    try { const text = await picked.text(); attempt(() => replaceDraft(check(parseFields(text)), text)); }
-    catch { setError(tr({ ja: 'ファイルを読み込めませんでした。', en: 'Could not read the file.', 'zh-CN': '无法读取文件。' })); }
+    const request = ++revision.current;
+    try {
+      const text = await readFieldsFile(picked);
+      if (request === revision.current && dialog.current?.open) attempt(() => replaceDraft(check(parseFields(text)), text));
+    } catch (cause) {
+      if (request === revision.current && dialog.current?.open) setError(cause instanceof FieldYamlError ? errorText(cause)
+        : tr({ ja: 'ファイルを読み込めませんでした。', en: 'Could not read the file.', 'zh-CN': '无法读取文件。' }));
+    }
   };
   const download = () => attempt(() => {
     const draft = readDraft();
-    const url = URL.createObjectURL(new Blob([mode === 'yaml' ? yaml : fieldsYaml(draft)], { type: 'application/yaml' }));
+    const url = URL.createObjectURL(new Blob([yamlForFields(draft, yaml)], { type: 'application/yaml' }));
     const link = document.createElement('a');
     link.href = url; link.download = 'extraction-fields.yaml'; link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -83,16 +111,33 @@ export function ExtractionFields({ rules, disabled, onApply, onExport, canExport
   const update = (id: number, patch: Partial<HumanLabelRule>) => { setRows((all) => all.map((row) => row.id === id ? { ...row, ...patch } : row)); edited(); };
   const add = () => { const id = nextId.current++; setRows((all) => [...all, { id, name: '', description: '' }]); setFocusId(id); edited(); };
   const remove = (id: number) => { setRows((all) => all.filter((row) => row.id !== id)); edited(); requestAnimationFrame(() => addButton.current?.focus()); };
-  const apply = () => attempt(() => { onApply(readDraft()); setDirty(false); dialog.current?.close(); });
+  const apply = () => attempt(() => {
+    revision.current++;
+    const draft = readDraft();
+    const accept = () => { onApply(draft); setDirty(false); dialog.current?.close(); };
+    if (!draft.length && rules.length) setPending({
+      question: tr({ ja: '適用中の抽出項目をすべて外しますか？', en: 'Remove all applied fields?', 'zh-CN': '移除所有已应用的字段？' }),
+      accept,
+    });
+    else accept();
+  });
 
   return <>
-    <button type="button" className="ef-trigger" aria-haspopup="dialog" onClick={open}>{title}<span className="ef-count">{rules.length}</span></button>
+    <button type="button" className="ef-trigger" aria-haspopup="dialog" disabled={disabled} onClick={open}>{title}<span className="ef-count">{rules.length}</span></button>
     <dialog ref={dialog} className="ef-dialog" aria-labelledby={`${uid}-title`} aria-describedby={`${uid}-note`}
-      onCancel={(event) => { if (event.target === event.currentTarget) { event.preventDefault(); close(); } }} onKeyDown={(event) => event.stopPropagation()}>
+      onCancel={(event) => { if (event.target === event.currentTarget) { event.preventDefault(); close(); } }} onKeyDown={(event) => {
+        event.stopPropagation();
+        if (event.key === 'Escape' && !event.nativeEvent.isComposing) { event.preventDefault(); close(); }
+      }}>
       <header className="ef-bar"><h2 id={`${uid}-title`}>{title}</h2>
         <button type="button" onClick={close}>{tr({ ja: '閉じる', en: 'Close', 'zh-CN': '关闭' })}</button></header>
-      <div className="ef-body">
-        <p id={`${uid}-note`} className="ef-note">{tr({ ja: '適用すると、現在の文書のラベルと抽出指示が変更されます。', en: "Applying changes the active document's labels and extraction instruction.", 'zh-CN': '应用后将更改当前文档的标签和提取指令。' })}</p>
+      {pending && <div className="ef-bar ef-confirm" role="alert">
+        <span>{pending.question}</span>
+        <button type="button" autoFocus onClick={() => setPending(undefined)}>{tr({ ja: 'キャンセル', en: 'Cancel', 'zh-CN': '取消' })}</button>
+        <button type="button" disabled={disabled} onClick={() => { setPending(undefined); pending.accept(); }}>{tr({ ja: '続ける', en: 'Continue', 'zh-CN': '继续' })}</button>
+      </div>}
+      <div className="ef-body" inert={!!pending}>
+        <p id={`${uid}-note`} className="ef-note">{tr({ ja: '適用するとラベルを更新します。入力済みの指示はそのまま使います。', en: "Applying updates the labels and keeps any custom instruction.", 'zh-CN': '应用后会更新标签，保留已输入的指令。' })}</p>
         <div className="ef-preset">
           <label htmlFor={`${uid}-preset`}>{tr({ ja: 'テンプレート', en: 'Template', 'zh-CN': '模板' })}</label>
           <select id={`${uid}-preset`} disabled={disabled} value={preset.id}
@@ -127,7 +172,8 @@ export function ExtractionFields({ rules, disabled, onApply, onExport, canExport
             <textarea className="ef-yaml" value={yaml} rows={14} spellCheck={false} autoCapitalize="off" placeholder={fieldsYaml(presetRules(preset, tr))} onChange={(event) => { setYaml(event.target.value); edited(); }} /></label>}
         </fieldset>
       </div>
-      <footer className="ef-bar">
+      <footer className="ef-bar" inert={!!pending}>
+        {resultInfo && <small className="ef-result-info">{resultInfo}</small>}
         <div className="ef-export" role="group" aria-label={tr({ ja: '前回の抽出結果を書き出す', en: 'Export last extraction results', 'zh-CN': '导出上次提取结果' })}>
           <span>{tr({ ja: '前回の抽出結果', en: 'Last results', 'zh-CN': '上次提取结果' })}</span>
           <button type="button" disabled={!canExport} onClick={() => onExport('json')}>JSON</button>

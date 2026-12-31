@@ -1,3 +1,5 @@
+import { contiguous, inBand, poseTimeMs, validTarget, validTolerance } from './poseMeasurements';
+
 /** Descriptive statistics for annotated video kinematics (not for command generation). */
 export interface PostureStats {
   /** Samples with a finite time and a finite angle in 0..180. Only these are used. */
@@ -16,9 +18,6 @@ export interface PostureStats {
   worstIndex: number | null;
 }
 
-/** Rounding slack in degrees and seconds; also covers epoch-second timestamps. */
-const SLACK = 1e-6;
-
 const isAngle = (x: number | null | undefined): x is number => typeof x === 'number' && Number.isFinite(x) && x >= 0 && x <= 180;
 
 /**
@@ -33,8 +32,8 @@ export function postureStats(
   tolerance: number | null,
   maxGap: number,
 ): PostureStats {
-  const goal = isAngle(target) ? target : null;
-  const tol = goal !== null && tolerance !== null && Number.isFinite(tolerance) && tolerance >= 0 ? tolerance : null;
+  const goal = validTarget(target);
+  const tol = goal === null ? null : validTolerance(tolerance);
 
   let count = 0;
   let min: number | null = null;
@@ -47,7 +46,7 @@ export function postureStats(
   let worstIndex: number | null = null;
   let worstError = -1;
   let runStart: number | null = null;
-  let previousT = 0; // Only read while a run is open.
+  let previousMs = 0; // Only read while a run is open.
 
   const length = Math.min(rows.length, metrics.length);
   for (let i = 0; i < length; i++) {
@@ -55,7 +54,8 @@ export function postureStats(
     const angle = metrics[i]?.angle;
     const speed = metrics[i]?.speed;
 
-    if (typeof t !== 'number' || !Number.isFinite(t) || !isAngle(angle)) {
+    const ms = poseTimeMs(t);
+    if (ms === null || !isAngle(angle)) {
       runStart = null;
       continue;
     }
@@ -77,16 +77,15 @@ export function postureStats(
     }
 
     if (tol === null) continue;
-    if (error > tol + SLACK) {
+    if (!inBand(angle, goal, tol)) {
       runStart = null;
       continue;
     }
 
     within++;
-    const dt = t - previousT;
-    if (runStart === null || !(dt > 0 && dt <= maxGap + SLACK)) runStart = t;
+    if (runStart === null || !contiguous(previousMs, ms, maxGap)) runStart = t;
     longest = Math.max(longest, t - runStart);
-    previousT = t;
+    previousMs = ms;
   }
 
   const hasErrors = goal !== null && count > 0;

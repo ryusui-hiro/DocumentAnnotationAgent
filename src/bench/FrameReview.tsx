@@ -127,7 +127,10 @@ function ReviewPanel({ source, center, duration, apiServerUrl, onAdd }: Props) {
 
   function append() {
     if (!review || added) return;
-    const heading = '[AI · Codex CLI · ' + review.model + ' · ' + seconds(center) + '] ';
+    // Cite the stills actually reviewed, including the clamped clip end.
+    const stills = frames.map(({ t }) => seconds(t)).join(' / ');
+    const heading =
+      '[AI · Codex CLI · ' + review.model + ' · ' + tr({ ja: '動画', en: 'Video', 'zh-CN': '视频' }) + ' ' + stills + '] ';
     const uncertainty = review.uncertainty
       ? '\n' + tr({ ja: '不確かな点', en: 'Uncertainty', 'zh-CN': '不确定之处' }) + ' · ' + shorten(review.uncertainty, 300)
       : '';

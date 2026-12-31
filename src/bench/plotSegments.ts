@@ -2,15 +2,20 @@ import type { Sample } from './measurements';
 type Point = { timeMs: number; value: number };
 
 /** Find an actual row, even when the chart omits that point for display. Earlier wins on a tie. */
-export function nearestIndex(samples: readonly Pick<Sample, 'timeMs'>[], time: number): number {
+export function nearestIndex(
+  samples: readonly Pick<Sample, 'timeMs'>[],
+  time: number,
+  coordinate: (originalMs: number) => number = (t) => t,
+): number {
   let lo = 0,
     hi = samples.length;
   while (lo < hi) {
     const mid = Math.floor((lo + hi) / 2);
-    if (samples[mid].timeMs < time) lo = mid + 1;
+    if (coordinate(samples[mid].timeMs) < time) lo = mid + 1;
     else hi = mid;
   }
-  if (lo === samples.length || (lo > 0 && time - samples[lo - 1].timeMs <= samples[lo].timeMs - time)) return lo - 1;
+  if (lo === samples.length || (lo > 0 && time - coordinate(samples[lo - 1].timeMs) <= coordinate(samples[lo].timeMs) - time))
+    return lo - 1;
   return lo;
 }
 
@@ -79,4 +84,58 @@ export function plotSegments(
   }
   flush();
   return segments;
+}
+
+/** Use enough digits that rounding error is at most 0.1% of the tick spacing. */
+export function tickLabels(values: readonly number[]): string[] {
+  const steps = values
+    .slice(1)
+    .map((v, i) => Math.abs(v - values[i]!))
+    .filter((n) => n > 0);
+  if (!steps.length) return values.map(String);
+  const tolerance = Math.min(...steps) / 1000;
+  for (let digits = 5; digits < 17; digits++) {
+    const rounded = values.map((v) => Number(v.toPrecision(digits)));
+    if (rounded.every((v, i) => Number.isFinite(v) && Math.abs(v - values[i]!) <= tolerance)) return rounded.map(String);
+  }
+  return values.map(String);
+}
+
+function decimalPlaces(value: number) {
+  const [mantissa = '', exponent = '0'] = String(value).split('e');
+  return Math.max(0, (mantissa.split('.')[1]?.length ?? 0) - Number(exponent));
+}
+
+/** Display only: remove binary subtraction noise without dropping recorded decimals. */
+export function elapsedMs(time: number, start: number): number {
+  const places = Math.max(decimalPlaces(time), decimalPlaces(start));
+  return places > 100 ? time - start : Number((time - start).toFixed(places));
+}
+
+/** Nearest actual reading within a pixel radius, or -1. `nearby` is the nearest row in time. */
+export function hitIndex(
+  samples: readonly Pick<Sample, 'timeMs' | 'values'>[],
+  key: string,
+  nearby: number,
+  dx: (timeMs: number) => number,
+  dy: (value: number) => number,
+  radius = 8,
+): number {
+  let best = -1;
+  let distance = radius;
+  const visit = (i: number) => {
+    const x = dx(samples[i]!.timeMs);
+    if (Math.abs(x) > radius) return false;
+    const value = samples[i]!.values[key];
+    if (typeof value !== 'number' || !Number.isFinite(value)) return true;
+    const d = Math.hypot(x, dy(value));
+    if (d < distance || (d === distance && (best < 0 || i < best))) {
+      best = i;
+      distance = d;
+    }
+    return true;
+  };
+  for (let i = nearby; i >= 0 && visit(i); i--);
+  for (let i = nearby + 1; i < samples.length && visit(i); i++);
+  return best;
 }

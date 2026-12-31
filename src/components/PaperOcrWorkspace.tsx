@@ -1,3 +1,4 @@
+import {createObjectUrlOwner} from '../objectUrls';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from 'react';
 import { Activity, ArrowLeft, ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, CircleDot, Copy, FolderInput, Download, ExternalLink, Eye, FileText, FileSpreadsheet, Presentation, Film, GitFork, Globe2, LoaderCircle, Maximize2, MessageSquareText, MousePointer2, MoveHorizontal, MoveUpRight, Pencil, Pentagon, ScanLine, Search, Settings2, Shapes, Sparkles, Spline, Square, StopCircle, TextSelect, Trash2, Undo2, Upload, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { createSvgPreviewUrl, revokeSvgPreviewUrl } from 'document-svg/preview-ui';
@@ -7,7 +8,10 @@ import { useDesktopLibrary } from '../useDesktopLibrary';
 import { readFile as readSavedFile, type LibraryEntry } from '../desktopLibrary';
 import { DesktopLibrary } from './DesktopLibrary';
 import { ExtractionFields } from './ExtractionFields';
-import { extractionRows, extractionCsv } from '../extractionFields';
+import {
+  extractionRows, extractionCsv, latestFields, planExtraction, reviewRedefinedFields, sameFields, scopedDocument,
+  type ExtractionScope, type PagePlan,
+} from '../extractionFields';
 import { AnalysisDialog } from './AnalysisDialog';
 import { readResponseJson } from '../responseJson';
 import { runDocumentPagePool, type PagePoolProgress } from '../documentPagePool';
@@ -75,16 +79,14 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
   const { language, setLanguage, tr } = useI18n();
   const desktop = shouldResolveManagedApiUrl(settings.apiServerUrl, isTauriRuntime());
   const [batchProgress, setBatchProgress] = useState('');
-  const [scope, setScope] = useState<{ids:string[]; rules:HumanLabelRule[]} | null>(null);
+  const [scope, setScope] = useState<ExtractionScope | null>(null);
   const [referenceBlock,setReferenceBlock]=useState<string|null>(null);
   const [benchFiles,setBenchFiles]=useState<File[]>([]);
   const [bench, setBench] = useState<"new" | "open" | "closed">("new");
   const [currentOnly, setCurrentOnly] = useState(false);
   const [useOpus, setUseOpus] = useState(true);
   const opusAvailable = desktop || import.meta.env?.VITE_ASTRA_OPUS === '1' && !settings.apiServerUrl && !usesBrowserRuntime(settings.apiServerUrl);
-  const opus = opusAvailable && useOpus;
   const model = requestModel(settings);
-  const modelLabel = opus ? 'Claude Opus 5.6' : modelCatalog.find((item) => item.id === model)?.label ?? model;
   const [sessions, setSessions] = useState<PaperOcrDemo[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [pageNumber, setPageNumber] = useState(1);
@@ -120,9 +122,12 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
   const [activities, setActivities] = useState<IntentActivity[]>([]);
   // The starter instruction follows the UI language until the user edits it.
   const [instructionDraft, setInstruction] = useState<string | null>(null);
-  const instruction = instructionDraft ?? tr({ ja: '重要な情報を探して該当箇所を囲み、短いラベルとメモを付けてください。引用は原文の言語のままにしてください。', en: 'Find the important information, annotate the relevant passages, and add concise labels and notes. Keep quoted text in its original language.', 'zh-CN': '找出重要信息，标注相关段落，并添加简短的标签和备注。引用保持原文语言。' });
+  const starterInstruction = tr({ ja: '重要な情報を探して該当箇所を囲み、短いラベルとメモを付けてください。引用は原文の言語のままにしてください。', en: 'Find the important information, annotate the relevant passages, and add concise labels and notes. Keep quoted text in its original language.', 'zh-CN': '找出重要信息，标注相关段落，并添加简短的标签和备注。引用保持原文语言。' });
+  const instruction = instructionDraft ?? starterInstruction;
   const [composerPinned, setComposerPinned] = useState(false);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [videoUrls] = useState(createObjectUrlOwner);
+  useEffect(() => () => videoUrls.releaseAll(), [videoUrls]);
   const [videos, setVideos] = useState<VideoSession[]>([]);
   const [activeVideoId, setActiveVideoId] = useState<string | null>(null);
   const [videoBusy, setVideoBusy] = useState(false);
@@ -147,6 +152,9 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
   /** Browser runtime only: original files, so an Excel workbook can be reopened with a different sheet scope. */
   const sourceFiles = useRef(new Map<string, File>());
   const activeVideo = videos.find((item) => item.id === activeVideoId) ?? null;
+  // The Opus switch applies only to document extraction. Video uses the provider in Settings.
+  const opus = !activeVideo && opusAvailable && useOpus;
+  const modelLabel = opus ? 'Claude Opus 5.6' : modelCatalog.find((item) => item.id === model)?.label ?? model;
   const session = activeVideo ? null : sessions.find((item) => item.document.documentId === activeId) ?? null;
   const ownsPreview = Boolean(session && session.document.documentId === previewOwner);
   const previewUrls = ownsPreview ? loadedPreviewUrls : {};
@@ -163,7 +171,12 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
   const locked = busy || loading || videoBusy;
   const navigationLocked = loading || (busy && operation === 'export');
   const preparedLabelRules = prepareHumanLabelRules(labelRuleDrafts);
-  const library = useDesktopLibrary({ enabled: desktop, sessions, activeId, instruction, labelRules: labelRuleDrafts });
+  const library = useDesktopLibrary({ enabled: desktop, sessions, activeId: activeVideo?.id ?? activeId, instruction, labelRules: labelRuleDrafts });
+  const resultId = (docId: string) => library.entryForDocument(docId)?.id ?? docId;
+  const followDocument = (docId: string) => {
+    const id = resultId(docId);
+    setScope(previous => previous?.ids.includes(id) ? previous : null);
+  };
   const restoreDraft = (entry?: LibraryEntry) => {
     if (!entry) return;
     setInstruction(entry.instruction);
@@ -206,7 +219,8 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
     return !current || (current.mcpUrl === state.mcpUrl && current.error === state.error) ? previous : { ...previous, [id]: state };
   });
   const openSession = (value: PaperOcrDemo) => {
-    setSessions((previous) => [...previous.filter((item) => item.document.documentId !== value.document.documentId), value]);
+    // While another batch item was running the open copy could have received edits from an agent.
+    setSessions(previous => previous.some(item => item.document.documentId === value.document.documentId) ? previous : [...previous, value]);
     setActiveVideoId(null); setActiveId(value.document.documentId); setPageNumber(1); setSelectedId(null); setFilter('all'); setZoom(1); setActiveTool('select'); setActivities([]); setRunProgress(null); setNotice(''); setComposerPinned(false); setSearchQuery('');
   };
   const applyRecipe = (documentId: string, layout: string, planned: PlannedAnnotation[]) => {
@@ -243,6 +257,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
       const response = await apiFetch('/api/demo/paper-ocr', { signal: abort.signal }, settings.apiServerUrl);
       const payload = await readResponseJson<PaperOcrDemo & { error?: string }>(response);
       if (!response.ok) throw new Error(payload.error || 'Could not load the paper demo.');
+      setScope(null);
       openSession({ ...payload, pages: payload.pages.map((page) => ({ ...page, status: 'complete', blocks: page.blocks.map((block) => ({ ...block, source: 'ai', provisional: false })) })) });
     } catch (cause) { if (!abort.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause)); }
     finally { if (abortRef.current === abort) setLoading(false); }
@@ -401,7 +416,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
     }
     if (incoming.length === 1 && annotationFiles.test(incoming[0]!.name)) { await openAnnotations(incoming[0]!); return true; }
     if (incoming.some((file) => !supportedFiles.test(file.name))) { setError(tr({ ja: 'PDF、Office文書、画像、または動画を選択してください。', en: 'Choose PDF, Office documents, images, or videos.', 'zh-CN': '请选择 PDF、Office 文档、图像或视频。' })); return false; }
-    for (const file of incoming.filter((item) => videoFiles.test(item.name))) openVideo({ id: `video-${crypto.randomUUID()}`, fileName: file.name, url: URL.createObjectURL(file), file, durationS: 0, width: 0, height: 0, track: null, segments: [] });
+    for (const file of incoming.filter((item) => videoFiles.test(item.name))) openVideo({ id: `video-${crypto.randomUUID()}`, fileName: file.name, url: videoUrls.open(file), file, durationS: 0, width: 0, height: 0, track: null, segments: [] });
     const files = incoming.filter((item) => !videoFiles.test(item.name));
     if (!files.length) { if (fileRef.current) fileRef.current.value = ''; return true; }
     const abort = new AbortController(); abortRef.current = abort; setLoading(true); setError('');
@@ -415,7 +430,12 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
         if (!doc.documentId || !doc.pages?.length) throw new Error('The document contains no readable pages.');
         if (doc.worksheets) sourceFiles.current.set(doc.documentId, file);
         const opened: PaperOcrDemo = { document: doc, paper: doc.paperSource ?? { title: file.name, sourceUrl: '', pdfUrl: '', sourcePages: doc.pages.map((page) => page.pageNumber) }, pages: [], provenance: { kind: 'user-upload', uploadedAt: new Date().toISOString(), sourceFileName: file.name } };
-        library.register(opened, file, worksheets ?? 'visible');
+        // A draft prepared before the import belongs to the whole selection. Never copy
+        // an earlier document's private instructions into an unrelated desktop upload.
+        const fresh = desktop && activeId && !worksheets;
+        library.register(opened, file, worksheets ?? 'visible', undefined, fresh ? { instruction: starterInstruction, labelRules: [] } : undefined);
+        if (fresh) { setInstruction(null); setLabelRuleDrafts([]); }
+        setScope(null);
         openSession(opened);
       }
       return true;
@@ -431,7 +451,12 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
     sourceFiles.current.delete(previousId);
     setSessions((previous) => previous.filter((item) => item.document.documentId !== previousId));
   };
-  const dropFiles = (event: DragEvent<HTMLDivElement>) => { event.preventDefault(); dragDepth.current = 0; setDragging(false); void openFiles(Array.from(event.dataTransfer.files)); };
+  const dropFiles = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault(); dragDepth.current = 0; setDragging(false);
+    // Files dropped onto a modal must never switch the document behind the user's draft.
+    if (document.querySelector('dialog[open]')) return;
+    void openFiles(Array.from(event.dataTransfer.files));
+  };
 
   const restore = async (entry: LibraryEntry, signal: AbortSignal, batch = false) => {
     const current = sessions.find(item => library.entryForDocument(item.document.documentId)?.id === entry.id);
@@ -440,11 +465,13 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
     const file = await readSavedFile(entry.id);
     const form = new FormData(); form.append('file', file); form.append('worksheets', entry.worksheets);
     const response = await apiFetch('/api/convert', { method: 'POST', body: form, signal }, settings.apiServerUrl);
-    const document = await readResponseJson<ConvertedDocument>(response);
+    const document = await readResponseJson<ConvertedDocument & { paperSource?: PaperOcrDemo['paper'] }>(response);
     if (!response.ok || !document.sourceHash || document.sourceHash !== entry.sourceHash) {
       throw new Error(tr({ja:'元文書またはページ構成が一致しません。',en:'The source or pagination has changed.', 'zh-CN':'原文档或分页已改变。'}));
     }
-    const restored: PaperOcrDemo = { document, paper: { title: entry.fileName, sourceUrl: '', pdfUrl: '', sourcePages: document.pages.map(p => p.pageNumber) }, pages: entry.pages, provenance: {kind: 'user-upload'} };
+    // Subset PDFs can have nonconsecutive page numbers in the original paper.
+    const paper = document.paperSource ?? { title: entry.fileName, sourceUrl: '', pdfUrl: '', sourcePages: document.pages.map(p => p.pageNumber) };
+    const restored: PaperOcrDemo = { document, paper, pages: entry.pages, provenance: { kind: 'user-upload' } };
     if (layoutChanged(entry, document)) {
       if (batch) throw new Error(tr({ ja: '配置が変わりました。先に文書を開いてください。', en: 'Layout changed. Open this document before processing it.', 'zh-CN': '版式已变化，请先打开文档。' }));
       if (entry.pages.some(page => page.blocks.length)) {
@@ -453,6 +480,9 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
       } else restored.pages = [];
     }
     signal.throwIfAborted();
+    if (document.paperSource && restored.pages.some(p => p.sourcePageNumber !== sourceNumber(restored, p.pageNumber))) {
+      restored.pages = restored.pages.map(p => ({ ...p, sourcePageNumber: sourceNumber(restored, p.pageNumber) }));
+    }
     library.register(restored, file, entry.worksheets, entry);
     return restored;
   };
@@ -461,7 +491,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
     const controller = new AbortController(); abortRef.current = controller;
     try {
       const item = await restore(entry, controller.signal);
-      restoreDraft(entry); openSession(item);
+      restoreDraft(library.entryForDocument(item.document.documentId) ?? entry); openSession(item);
       if (layoutChanged(entry, item.document)) {
         setScope(null);
         const total = entry.pages.reduce((n, page) => n + page.blocks.length, 0);
@@ -481,34 +511,53 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
     if ((!session && !batch?.length) || locked || !instruction.trim() || preparedLabelRules.issue) return;
     if (!opus && missingApiKey(settings, apiKey)) { onOpenSettings?.(); setError(tr({ ja: '設定にAPIエンドポイントとキーを入力してください。', en: 'Enter your API endpoint and key in Settings to run AI.', 'zh-CN': '请在设置中输入 API 端点和密钥以运行 AI。' })); return; }
     const abort = new AbortController(); abortRef.current = abort; stopRef.current = false;
-    const runId = crypto.randomUUID();
     const labelRules = structuredClone(preparedLabelRules.rules);
     setBusy(true); setOperation('ai'); setError(''); setNotice(''); setActivities([]); setFilter('all'); setShowBoxes(true); setActiveTool('select'); setComposerPinned(false);
     const failures: string[] = [];
-    const ids = batch?.map(entry=>entry.id) ?? [];
-    setScope(null);
+    const ids = batch?.map(entry => entry.id) ?? [resultId(session!.document.documentId)];
+    // Private to this invocation. Publish once, after all page callbacks have settled.
+    const documents = new Map<string, PagePlan | 'failed'>();
+    setScope({ ids: [], rules: [] });
+    setRunProgress(null); setLastUndo(null);
     try {
       for (const [index, entry] of (batch ?? [null]).entries()) {
         if (abort.signal.aborted) break;
         let source: PaperOcrDemo;
         if (entry) {
+          setRunProgress(null);
           setBatchProgress(`${index + 1} / ${batch!.length} · ${entry.fileName}`);
           try { source = await restore(entry, abort.signal, true); }
-          catch (cause) { if (!abort.signal.aborted) failures.push(entry.fileName + (cause instanceof Error ? ` (${cause.message})` : '')); continue; }
+          catch (cause) {
+            if (!abort.signal.aborted) {
+              documents.set(entry.id, 'failed');
+              failures.push(entry.fileName + (cause instanceof Error ? ` (${cause.message})` : ''));
+            }
+            continue;
+          }
+          if (abort.signal.aborted) break;
+          restoreDraft(library.entryForDocument(source.document.documentId) ?? entry);
           openSession(source);
         } else { source = session!; }
-        if (!batch) ids.push(library.entryForDocument(source.document.documentId)?.id ?? source.document.documentId);
-        setScope({ids:[...ids], rules:labelRules});
-        updateSession(source.document.documentId, (previous) => ({ ...previous, provenance: { ...previous.provenance, lastInstruction: instruction, labelRules, lastRunStartedAt: new Date().toISOString() } }));
-        const failPage = (target: number, detail: string) => updateSession(source.document.documentId, (previous) => {
-          const page = previous.pages.find((item) => item.pageNumber === target) ?? freshPage(previous, target);
-          return replacePage(previous, markIntentPageIncomplete(page, detail));
-        });
-        const pages = !batch && currentOnly ? [pageNumber] : source.document.pages.map(page=>page.pageNumber).filter(number => {
-          const previous = source.pages.find(p=>p.pageNumber === number);
-          return !resume || previous?.status !== 'complete' || previous.extractionInstruction !== instruction || JSON.stringify(previous.extractionFields) !== JSON.stringify(labelRules);
-        });
+        const requested = !batch && currentOnly ? [pageNumber] : source.document.pages.map(page => page.pageNumber);
+        const plan = planExtraction(source.pages, requested, labelRules, instruction, resume, number => sourceNumber(source, number));
+        documents.set(entry?.id ?? resultId(source.document.documentId), plan);
+        const pages = requested.filter(number => plan.get(number) === 'requested');
+        const failPage = (target: number, detail: string, state: 'failed' | 'cancelled') => {
+          plan.set(target, state);
+          updateSession(source.document.documentId, (previous) => {
+            const page = previous.pages.find(item => item.pageNumber === target) ?? freshPage(previous, target);
+            return replacePage(previous, markIntentPageIncomplete(page, detail));
+          });
+        };
         if (!pages.length) continue;
+        const redefined = tr({
+          ja: '指示または項目の定義が変わりました。以前の注釈を再確認してください。',
+          en: 'The instruction or field definition changed. Recheck this earlier annotation.',
+          'zh-CN': '指令或字段定义已更改，请重新核对之前的标注。',
+        });
+        updateSession(source.document.documentId, previous => ({ ...previous, provenance: { ...previous.provenance, lastInstruction: instruction, labelRules, lastRunStartedAt: new Date().toISOString() } }));
+        // Two documents can both return the same block ID on their first page.
+        const runId = crypto.randomUUID();
         const outcome = await runDocumentPagePool({
             pages, concurrency: 3, signal: abort.signal,
             onProgress: setRunProgress,
@@ -524,7 +573,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
               }, settings.apiServerUrl);
               const result = await consumeIntentStream(response, {
                 pageNumber: target, labelRules,
-                onStart: (value) => setActivities((items) => [...items, { phase: 'Connected', message: `${String(value.model ?? modelLabel)} · ${String(value.provider ?? settings.provider)}`, pageNumber: target }].slice(-60)),
+                onStart: (value) => setActivities((items) => [...items, { phase: 'Connected', message: `${String(value.model ?? modelLabel)} · ${String(value.provider ?? (opus ? 'anthropic' : settings.provider))}`, pageNumber: target }].slice(-60)),
                 onActivity: (value) => setActivities((items) => [...items, value].slice(-60)),
                 onBlock: (block) => updateSession(source.document.documentId, (previous) => {
                   const page = previous.pages.find((item) => item.pageNumber === target) ?? freshPage(previous, target);
@@ -543,18 +592,40 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
               }) }, pageRunId);
             },
             onComplete: (target, result) => {
-              updateSession(source.document.documentId, (previous) => replacePage(previous, reconcileIntentPage(previous.pages.find((page) => page.pageNumber === target), { ...result, extractionInstruction: instruction, extractionFields: labelRules })));
+              plan.set(target, 'accepted');
+              updateSession(source.document.documentId, previous => {
+                const old = previous.pages.find(page => page.pageNumber === target);
+                const merged = reconcileIntentPage(old, { ...result, extractionInstruction: instruction, extractionFields: labelRules });
+                return replacePage(previous, reviewRedefinedFields(old, merged, redefined));
+              });
               if (result.usage) onUsage?.(result.provider as ProviderId | 'anthropic', result.model, result.usage);
             },
-            onFailure: (target, cause) => failPage(target, cause instanceof Error ? cause.message : String(cause)),
-            onCancel: (target) => failPage(target, tr({ ja: '停止しました。このページの途中結果は未確認です。', en: 'Stopped. Partial results on this page still need review.', 'zh-CN': '已停止。此页的部分结果仍待审核。' })),
+            onFailure: (target, cause) => failPage(target, cause instanceof Error ? cause.message : String(cause), 'failed'),
+            onCancel: (target) => failPage(target, tr({ ja: '停止しました。このページの途中結果は未確認です。', en: 'Stopped. Partial results on this page still need review.', 'zh-CN': '已停止。此页的部分结果仍待审核。' }), 'cancelled'),
           });
           if (outcome.failedPages.length) failures.push(source.document.fileName);
       }
       if (abort.signal.aborted) setNotice(tr({ ja: '処理を停止しました。完了分は保持しています。', en: 'Stopped. Completed pages were kept.', 'zh-CN': '已停止，保留已完成的页面。' }));
+      else if (batch && !failures.length) {
+        const states = [...documents.values()].flatMap(plan => plan === 'failed' ? [] : [...plan.values()]);
+        setNotice(tr({
+          ja: '一括処理が完了しました。新規 {done}ページ、保存結果の再利用 {reused}ページ。',
+          en: 'Batch complete. Processed {done} pages and reused {reused} saved pages.',
+          'zh-CN': '批量处理完成。新处理 {done} 页，复用已保存结果 {reused} 页。',
+        }, { done: states.filter(state => state === 'accepted').length, reused: states.filter(state => state === 'reused').length }));
+      }
       if (failures.length) setError(tr({ ja: '処理が未完了の文書', en: 'Incomplete documents', 'zh-CN': '未完成的文档' }) + ' · ' + failures.join(', '));
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
-    finally { setBusy(false); setBatchProgress(''); }
+    finally {
+      setScope({ ids, rules: labelRules, run: { instruction, documents } });
+      // A retry must use the shared prompt that launched this batch, not the last file's draft.
+      if (batch) {
+        setActiveId(activeId); setPageNumber(pageNumber); setSelectedId(null);
+        setInstruction(instructionDraft); setLabelRuleDrafts(labelRuleDrafts);
+        setRunProgress(null); setActivities([]);
+      }
+      setBusy(false); setBatchProgress('');
+    }
   };
 
   const rasterCanvas = async (url: string) => {
@@ -751,13 +822,16 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
     </div>;
   })() : null;
 
-  const collectSaved = (entries:LibraryEntry[]) => {
+  const collectSaved = (entries: LibraryEntry[]) => {
+    setError(''); setNotice('');
+    // A failed collection must not leave the previous selection ready to export.
+    setScope({ ids: [], rules: [] });
     if (entries.some(entry => !entry.layout && /\.(docx|pptx|xlsx)$/i.test(entry.fileName))) {
       setError(tr({ja:'更新前の文書を一度開き、配置を確認してから集計してください。', en:'Open older documents once to check their layout before collecting results.', 'zh-CN':'请先打开旧文档并检查版式再汇总。'})); return;
     }
     const fields = entries.flatMap(item=>item.pages.map(page=>page.extractionFields)).filter((rules): rules is HumanLabelRule[]=>!!rules?.length);
     const rules = preparedLabelRules.rules.length ? preparedLabelRules.rules : fields[0];
-    if (!rules || !fields.some(item=>JSON.stringify(item)===JSON.stringify(rules))) {
+    if (preparedLabelRules.issue || !rules || !fields.some(item => sameFields(item, rules))) {
       setError(tr({ja:'一致する抽出結果がありません。抽出項目と定義を確認してください。',en:'No results match these field definitions.', 'zh-CN':'没有匹配的提取结果。'})); return;
     }
     setScope({ids:entries.map(item=>item.id), rules});
@@ -767,36 +841,50 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
     const entry = library.entries.find(item=>item.id===id);
     if (entry) { void openSaved(entry, {page,blockId}); return; }
     const item = sessions.find(item=>item.document.documentId===id);
-    if (item) { openSession(item);setPageNumber(page);setSelectedId(blockId);setShowBoxes(true); }
+    if (item) {
+      followDocument(id); restoreDraft(library.entryForDocument(id)); openSession(item);
+      setPageNumber(page); setSelectedId(blockId); setShowBoxes(true);
+    }
   };
-  const rows = useMemo(() => {
-    const rules = scope?.rules ?? session?.pages.find(page => page.extractionFields?.length)?.extractionFields;
-    if (!rules?.length) return [];
-    const ids = scope?.ids ?? (session ? [library.entryForDocument(session.document.documentId)?.id ?? session.document.documentId] : []);
-    const docs = ids.flatMap(id=>{
-      const saved = library.entries.find(item=>item.id===id);
-      const live = sessions.find(item=>(library.entryForDocument(item.document.documentId)?.id ?? item.document.documentId)===id);
+  const results = useMemo(() => {
+    const selection = scope ?? (session && {
+      ids: [resultId(session.document.documentId)], rules: latestFields(session.pages) ?? [],
+    });
+    if (!selection?.rules.length) return { rules: [], rows: [], names: [] };
+    const docs = selection.ids.flatMap(id => {
+      const saved = library.entries.find(item => item.id === id);
+      const live = sessions.find(item => resultId(item.document.documentId) === id);
       const doc = live?.document ?? saved;
       if (!doc) return [];
-      const pages = (live?.pages ?? saved?.pages ?? []).filter(p => JSON.stringify(p.extractionFields) === JSON.stringify(rules));
-      return [{id, fileName: doc.fileName, sourceHash: doc.sourceHash ?? '', pageCount: doc.pageCount, pages}];
+      return [scopedDocument({
+        id, fileName: doc.fileName, sourceHash: doc.sourceHash ?? '', pageCount: doc.pageCount,
+        sourcePages: live?.paper.sourcePages, pages: live?.pages ?? saved?.pages ?? [],
+      }, selection)];
     });
-    return extractionRows(docs, rules);
+    return { rules: selection.rules, rows: extractionRows(docs, selection.rules), names: docs.map(doc => doc.fileName) };
   }, [sessions, scope, session, library.entries, library.entryForDocument]);
+  const { rows } = results;
+  const resultInfo = results.names.length ? [
+    results.names.join(' · '),
+    results.rules.map(rule => rule.name).join(' / '),
+    tr({ ja: '値 {n}件', en: 'Values {n}', 'zh-CN': '值 {n} 个' }, { n: rows.filter(row => row.record === 'value').length }),
+    tr({ ja: '未完了・対象外 {n}ページ', en: 'Incomplete or outside scope {n} pages', 'zh-CN': '未完成或未选中 {n} 页' },
+      { n: rows.filter(row => row.record === 'page').length }),
+  ].join(' · ') : undefined;
   const exportFields = (format: 'json'|'csv') => {
     const json = format === 'json';
-    const text = json ? JSON.stringify({fields:scope?.rules ?? session?.pages.find(p=>p.extractionFields?.length)?.extractionFields,coordinates:'normalized top-left x, y, width, height', rows}, null, 2) : '\uFEFF'+extractionCsv(rows);
+    const text = json ? JSON.stringify({fields:results.rules,coordinates:'normalized top-left x, y, width, height', rows}, null, 2) : '\uFEFF'+extractionCsv(rows);
     download(new Blob([text], {type: json ? 'application/json' : 'text/csv;charset=utf-8'}), 'extraction.'+format);
   };
   const prior = session && library.entryForDocument(session.document.documentId)?.previousLayouts;
   const openItemCount = sessions.length + videos.length;
   const fileList = openItemCount > 1 ? <div className="ocr-file-list" aria-label={tr({ ja: '開いているファイル', en: 'Open files', 'zh-CN': '已打开的文件' })}>
-    {sessions.map((item) => { const current = !activeVideo && item.document.documentId === activeId; return <button key={item.document.documentId} className={current ? 'is-selected' : ''} aria-current={current ? 'true' : undefined} disabled={locked} onClick={() => { setActiveVideoId(null); setActiveId(item.document.documentId); restoreDraft(library.entryForDocument(item.document.documentId)); setPageNumber(1); setSelectedId(null); setFilter('all'); setZoom(1); setActivities([]); setError(''); setRunProgress(null); setComposerPinned(false); }}><FileText size={14} /><span title={item.document.fileName}>{item.document.fileName}</span></button>; })}
+    {sessions.map((item) => { const current = !activeVideo && item.document.documentId === activeId; return <button key={item.document.documentId} className={current ? 'is-selected' : ''} aria-current={current ? 'true' : undefined} disabled={locked} onClick={() => { setActiveVideoId(null); setActiveId(item.document.documentId); followDocument(item.document.documentId); restoreDraft(library.entryForDocument(item.document.documentId)); setPageNumber(1); setSelectedId(null); setFilter('all'); setZoom(1); setActivities([]); setError(''); setRunProgress(null); setComposerPinned(false); }}><FileText size={14} /><span title={item.document.fileName}>{item.document.fileName}</span></button>; })}
     {videos.map((item) => { const current = item.id === activeVideoId; return <button key={item.id} className={current ? 'is-selected' : ''} aria-current={current ? 'true' : undefined} disabled={locked} onClick={() => { setActiveVideoId(item.id); setError(''); }}><Film size={14} /><span title={item.fileName}>{item.fileName}</span></button>; })}
   </div> : null;
 
   return <div className={`ocr-shell ocr-doc-dropzone${dragging ? ' is-dragging' : ''}`} data-testid="paper-ocr-workspace"
-    onDragEnter={(event) => { if (event.dataTransfer.types.includes('Files')) { event.preventDefault(); dragDepth.current++; setDragging(true); } }}
+    onDragEnter={(event) => { if (event.dataTransfer.types.includes('Files') && !document.querySelector('dialog[open]')) { event.preventDefault(); dragDepth.current++; setDragging(true); } }}
     onDragLeave={() => { dragDepth.current = Math.max(0, dragDepth.current - 1); if (!dragDepth.current) setDragging(false); }}
     onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }} onDrop={dropFiles}>
     <header className="ocr-topbar">
@@ -807,13 +895,13 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
       </div>
       <div className="ocr-header-actions">
         <button className="ocr-bench-open" disabled={locked} aria-haspopup="dialog" onClick={()=>setBench('open')}><Activity size={15}/>{tr({ja:'実験ノート',en:'Experiments','zh-CN':'实验笔记'})}</button>
-        {desktop && <DesktopLibrary entries={library.entries} openIds={library.openIds} disabled={locked} instruction={instruction + (preparedLabelRules.rules.length ? '\n' + preparedLabelRules.rules.map(r=>r.name).join(' · ') : '')} provider={providerName + ' · ' + modelLabel} canRun={!preparedLabelRules.issue && !!instruction.trim() && !activeVideo} onOpen={entry=>void openSaved(entry)} onDelete={entry=>void library.remove(entry.id)} onCollect={collectSaved} onRun={(entries,resume)=>void runIntent(entries,resume)} />}
-        {!activeVideo && <ExtractionFields rules={preparedLabelRules.rules} disabled={locked} canExport={!locked && !!rows.length} onExport={exportFields} onApply={rules => {
+        {desktop && <DesktopLibrary entries={library.entries} openIds={library.openIds} disabled={locked} instruction={instruction + (preparedLabelRules.rules.length ? '\n' + preparedLabelRules.rules.map(r => [r.name, r.description].filter(Boolean).join(' · ')).join('\n') : '')} provider={providerName + ' · ' + modelLabel} canRun={!preparedLabelRules.issue && !!instruction.trim() && !activeVideo} onOpen={entry=>void openSaved(entry)} onDelete={entry=>void library.remove(entry.id)} onCollect={collectSaved} onRun={(entries,resume)=>void runIntent(entries,resume)} />}
+        {!activeVideo && <ExtractionFields rules={preparedLabelRules.rules} resultInfo={resultInfo} disabled={locked} canExport={!locked && !!rows.length} onExport={exportFields} onApply={rules => {
           setLabelRuleDrafts(rules.map(rule => ({...rule,id:crypto.randomUUID()})));
-          if (rules.length) setInstruction(tr({ja:'定義した項目ごとに該当する値をすべて囲み、値は単位を含め原文どおりに抜き出してください。根拠のない項目は省き、補足はメモに記載してください。',en:'Extract all matching values exactly, including units. Mark each occurrence, omit absent fields and put context in notes.', 'zh-CN':'按字段框选所有匹配的值，原样提取并保留单位。缺失的字段略过，补充信息放入备注。'}));
+          if (rules.length && (!instructionDraft?.trim() || instructionDraft === starterInstruction)) setInstruction(tr({ja:'定義した項目ごとに該当する値をすべて囲み、値は単位を含め原文どおりに抜き出してください。根拠のない項目は省き、補足はメモに記載してください。',en:'Extract all matching values exactly, including units. Mark each occurrence, omit absent fields and put context in notes.', 'zh-CN':'按字段框选所有匹配的值，原样提取并保留单位。缺失的字段略过，补充信息放入备注。'}));
           setComposerPinned(true);
         }}/>}
-        {opusAvailable && !activeVideo && <AnalysisDialog onSource={revealSource} rows={rows} disabled={locked} apiServerUrl={settings.apiServerUrl} />}
+        {opusAvailable && <span hidden={!!activeVideo}><AnalysisDialog onUsage={onUsage} onSource={revealSource} rows={rows} disabled={locked} apiServerUrl={settings.apiServerUrl} /></span>}
         <a className="ocr-github-link" href={REPOSITORY_URL} target="_blank" rel="noreferrer" aria-label={tr({ ja: 'GitHubでソースコードを見る', en: 'View source on GitHub', 'zh-CN': '在GitHub查看源代码' })}><GitFork size={15} /><span>GitHub</span></a>
         <span className="ocr-model" title={providerName}><Sparkles size={13} />{modelLabel}</span>
         <label className="ocr-language"><Globe2 size={15} /><select aria-label="Language" value={language} onChange={(event) => setLanguage(event.target.value as typeof language)}>{languages.map((item) => <option value={item.id} key={item.id}>{item.label}</option>)}</select></label>
@@ -841,14 +929,19 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
     {sessions.filter((item) => agentShares[item.document.documentId]).map((item) => <AgentSync key={item.document.documentId} session={item} apiServerUrl={settings.apiServerUrl} onChanges={applyFromAgent} onState={updateAgentShare} onEnded={(id, reason) => toggleAgentShare(id, false, reason)} />)}
     {desktop && <div className="desktop-save-bar" role="status">
       <span>{batchProgress || (library.status.state === 'error' ? tr({ja:'保存できませんでした',en:'Save failed','zh-CN':'保存失败'}) : library.status.state === 'saving' ? tr({ja:'保存中…',en:'Saving…','zh-CN':'保存中…'}) : tr({ja:'文書と注釈をこの端末に自動保存',en:'Documents and annotations autosave on this device','zh-CN':'文档和标注自动保存在本设备'}))}</span>
+      {batchProgress && busy && !runProgress && <button onClick={() => abortRef.current?.abort()}>
+        {tr({ ja: '停止', en: 'Stop', 'zh-CN': '停止' })}
+      </button>}
       {session && prior?.length ? <button onClick={() => download(new Blob([JSON.stringify({fileName:session.document.fileName, sourceHash: session.document.sourceHash, previousLayouts:prior},null,2)],{type:'application/json'}), session.document.fileName+'-previous.json')}>{tr({ja:'旧配置のJSON',en:'Previous layout JSON','zh-CN':'旧版式 JSON'})}</button> : null}
       {library.status.state === 'error' && <button onClick={()=>void library.retry()}>{tr({ja:'再試行',en:'Retry','zh-CN':'重试'})}</button>}
       {session && library.entryForDocument(session.document.documentId) && <button disabled={locked} onClick={async () => {
-        if (!await library.flush()) return;
+        setLoading(true);
+        try { if (!await library.flush()) return; }
+        finally { setLoading(false); }
         const remaining = sessions.filter(item=>item !== session);
-        setSessions(remaining);
-        if (remaining.length) { const next = remaining[0]; restoreDraft(library.entryForDocument(next.document.documentId)); openSession(next); }
-        else {setActiveId(null); setRunProgress(null);}
+        setSessions(current => current.filter(item => item.document.documentId !== session.document.documentId));
+        if (remaining.length) { const next = remaining[0]; followDocument(next.document.documentId); restoreDraft(library.entryForDocument(next.document.documentId)); openSession(next); }
+        else { setActiveId(null); setScope(null); setRunProgress(null); setInstruction(null); setLabelRuleDrafts([]); }
       }}>{tr({ja:'文書を閉じる',en:'Close document','zh-CN':'关闭文档'})}</button>}
     </div>}
     <input ref={fileRef} className="visually-hidden" data-testid="document-file-input" type="file" multiple accept={acceptFiles} onChange={(event) => void openFiles(Array.from(event.target.files ?? []))} />
@@ -1020,7 +1113,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
         {(activities.length > 0 || conversionWarnings.length > 0 || (pageResult?.warnings.length ?? 0) > 0 || pageResult?.generatedAt) && <div className="ocr-quality-note">{conversionWarnings.length > 0 && <details className="ocr-preview-warnings"><summary>{tr({ ja: 'プレビューの警告（{count}件）', en: 'Preview warnings ({count})', 'zh-CN': '预览警告（{count} 条）' }, { count: conversionWarnings.length })}</summary>{conversionWarnings.map((warning, index) => <p key={index}>{warning}</p>)}</details>}{pageResult?.warnings.map((warning, index) => <p key={index}>{warning}</p>)}{activities.length > 0 && <details><summary>{tr({ ja: '実行ログ', en: 'Run activity', 'zh-CN': '运行记录' })}</summary>{activities.map((item, index) => <p key={index}>P.{item.pageNumber} · {item.phase}: {item.message}</p>)}</details>}{pageResult?.generatedAt && <small>{new Date(pageResult.generatedAt).toLocaleString(language)}{pageResult.usage ? ` · ${pageResult.usage.totalTokens.toLocaleString(language)} tokens` : ''}</small>}</div>}
       </aside>}
     </div>
-    {bench !== 'new' && <Suspense fallback={null}><BenchWorkspace incoming={benchFiles} consumed={()=>setBenchFiles([])} open={bench==='open'} onClose={()=>setBench('closed')} rows={rows} onSource={(id,page,blockId)=>{setReferenceBlock(blockId);revealSource(id,page,blockId)}} opusAvailable={opusAvailable} apiServerUrl={settings.apiServerUrl}/></Suspense>}
+    {bench !== 'new' && <Suspense fallback={null}><BenchWorkspace onUsage={onUsage} incoming={benchFiles} consumed={()=>setBenchFiles([])} open={bench==='open'} onClose={()=>setBench('closed')} rows={rows} onSource={(id,page,blockId)=>{setReferenceBlock(blockId);revealSource(id,page,blockId)}} opusAvailable={opusAvailable} apiServerUrl={settings.apiServerUrl}/></Suspense>}
     {checksOpen && session && <Suspense fallback={null}><RecipeChecks key={session.document.documentId} session={session} opened={checkRecipe} file={recipeFile} instruction={instructionDraft ?? ''} labels={preparedLabelRules.issue ? [] : preparedLabelRules.rules} apiServerUrl={settings.apiServerUrl} locked={locked}
       onLoad={setCheckRecipe} onOpen={loadRecipe} onApply={applyRecipe} onPropose={proposeSteps} onSave={saveRecipeFile}
       onShow={(number) => { movePage(number); }} onClose={() => setChecksOpen(false)} /></Suspense>}

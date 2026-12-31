@@ -4,8 +4,23 @@ import { prepareHumanLabelRules, type HumanLabelRule } from './documentLabelRule
 import { needsReview, type PaperBlock, type PaperPageResult } from './paperOcrTypes';
 
 const maxYamlBytes = 64 * 1024;
+export class FieldYamlError extends Error {
+  constructor(readonly issue: 'too_large' | 'not_utf8' | 'multiline_name', message: string) { super(message); }
+}
+
+/** Read a bounded file, rejecting undecodable bytes instead of changing the dictionary silently. */
+export async function readFieldsFile(file: Blob): Promise<string> {
+  if (file.size > maxYamlBytes) throw new FieldYamlError('too_large', 'Field definitions exceed 64 KB.');
+  const bytes = await file.arrayBuffer();
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
+  catch { throw new FieldYamlError('not_utf8', 'Field YAML must be saved as UTF-8.'); }
+}
+
 export type ExtractionPageStatus = 'complete' | 'manual' | 'running' | 'incomplete' | 'unprocessed' | 'failed' | 'missing' | 'unknown';
-export interface ExtractionDocument { id: string; fileName: string; sourceHash: string; pageCount: number; pages: PaperPageResult[] }
+type ExtractionPage = Omit<PaperPageResult, 'sourcePageNumber'> & { sourcePageNumber: number | null };
+export interface ExtractionDocument {
+  id: string; fileName: string; sourceHash: string; pageCount: number; pages: ExtractionPage[]; sourcePages?: number[];
+}
 export interface ExtractionRow {
   /** value: a field occurrence; page: a page that is not complete; field: a field with no occurrence in the document. */
   record: 'value' | 'page' | 'field';
@@ -20,11 +35,13 @@ export interface ExtractionRow {
 }
 
 function checkSize(text: string) {
-  if (text.length > maxYamlBytes || new TextEncoder().encode(text).length > maxYamlBytes) throw new Error('Field definitions exceed 64 KB.');
+  if (text.length > maxYamlBytes || new TextEncoder().encode(text).length > maxYamlBytes) throw new FieldYamlError('too_large', 'Field definitions exceed 64 KB.');
 }
-function checkedRules(input: HumanLabelRule[]): HumanLabelRule[] {
+function checkedRules(input: HumanLabelRule[], forEditor = false): HumanLabelRule[] {
   const { rules, issue } = prepareHumanLabelRules(input);
   if (issue) throw new Error(`Invalid field definitions: ${issue}.`);
+  // An HTML text input would remove these characters without changing the underlying rule.
+  if (forEditor && rules.some((rule) => /[\r\n\0]/u.test(rule.name))) throw new FieldYamlError('multiline_name', 'Use a single line for each field name.');
   return rules;
 }
 function hasExactly(value: unknown, keys: string[]): value is Record<string, unknown> {
@@ -55,16 +72,105 @@ export function parseFields(text: string): HumanLabelRule[] {
     if (!field.name.trim()) throw new Error(`Field ${index + 1} has no name.`);
     return { name: field.name, description: field.description };
   });
-  return checkedRules(rules);
+  return checkedRules(rules, true);
 }
 
 export function fieldsYaml(rules: HumanLabelRule[]): string {
-  const text = stringify({ version: 1, fields: checkedRules(rules) }, { schema: 'core', lineWidth: 0, aliasDuplicateObjects: false });
+  const text = stringify({ version: 1, fields: checkedRules(rules, true) }, { schema: 'core', lineWidth: 0, aliasDuplicateObjects: false });
   checkSize(text);
   return text;
 }
 
-function pageStatusOf(page: PaperPageResult): ExtractionPageStatus {
+/** Field order matters, key order and editor-only IDs do not. */
+export function sameFields(a?: readonly HumanLabelRule[], b?: readonly HumanLabelRule[]): boolean {
+  return !!a && !!b && a.length === b.length
+    && a.every((rule, i) => rule.name === b[i].name && rule.description === b[i].description);
+}
+
+/** Preserve comments and quoting if switching through the form did not change any fields. */
+export function yamlForFields(rules: HumanLabelRule[], source: string): string {
+  if (source.trim() && sameFields(parseFields(source), checkedRules(rules))) return source;
+  return fieldsYaml(rules);
+}
+
+/** Entries are created only after a source has been restored and its layout has been verified. */
+export type PagePlan = Map<number, 'requested' | 'accepted' | 'reused' | 'failed' | 'cancelled'>;
+export interface ExtractionScope {
+  ids: string[];
+  rules: HumanLabelRule[];
+  /** Only explicit saved-result collections may combine instructions under matching field definitions. */
+  run?: { instruction: string; documents: Map<string, PagePlan | 'failed'> };
+}
+
+export function planExtraction(
+  pages: readonly PaperPageResult[], numbers: readonly number[], rules: HumanLabelRule[], instruction: string,
+  resume: boolean, sourceNumber: (number: number) => number,
+): PagePlan {
+  const stored = new Map(pages.map(page => [page.pageNumber, page]));
+  const plan: PagePlan = new Map();
+  for (const number of numbers) {
+    const page = stored.get(number);
+    const reuse = resume && page?.status === 'complete' && !page.error && page.sourcePageNumber === sourceNumber(number)
+      && page.extractionInstruction === instruction && sameFields(page.extractionFields, rules);
+    plan.set(number, reuse ? 'reused' : 'requested');
+  }
+  return plan;
+}
+
+/** A canceled rerun must not export earlier values, even with identical instructions and fields. */
+export function scopedDocument(doc: ExtractionDocument, scope: ExtractionScope): ExtractionDocument {
+  if (!scope.run) return { ...doc, pages: doc.pages.filter(p => sameFields(p.extractionFields, scope.rules)) };
+  const plan = scope.run.documents.get(doc.id);
+  const stored = new Map(doc.pages.map(p => [p.pageNumber, p]));
+  const { instruction } = scope.run;
+  const pages = Array.from({ length: doc.pageCount }, (_, index): ExtractionPage => {
+    const pageNumber = index + 1;
+    const page = stored.get(pageNumber);
+    const state = plan === 'failed' ? 'failed' : plan?.get(pageNumber);
+    if ((state === 'accepted' || state === 'reused') && page?.status === 'complete' && !page.error
+      && page.extractionInstruction === instruction && sameFields(page.extractionFields, scope.rules)) return page;
+    // Avoid leaking either a previous page's contents or raw provider diagnostics.
+    return {
+      pageNumber, sourcePageNumber: doc.sourcePages?.[index] ?? page?.sourcePageNumber ?? null,
+      blocks: [], warnings: [], model: '', provider: '', generatedAt: '',
+      status: state === 'failed' || state === 'cancelled' ? 'incomplete' : 'unprocessed',
+      ...(state === 'failed' ? { error: 'Extraction failed' } : {}),
+    };
+  });
+  return { ...doc, pages };
+}
+
+/** Prefer a recorded recent result over the first page, which may have used an older schema. */
+export function latestFields(pages: readonly PaperPageResult[]): HumanLabelRule[] | undefined {
+  const time = (page: PaperPageResult) => Date.parse(page.generatedAt) || 0;
+  let latest: PaperPageResult | undefined;
+  for (const page of pages) {
+    if (page.extractionFields?.length && (!latest || time(page) > time(latest))) latest = page;
+  }
+  return latest?.extractionFields;
+}
+
+/** Keep human edits but ask for review if a retained value is now attached to a different definition. */
+export function reviewRedefinedFields(previous: PaperPageResult | undefined, merged: PaperPageResult, reason: string): PaperPageResult {
+  if (!previous || !merged.extractionFields?.length) return merged;
+  // A streaming block can share its ID with the new final result.
+  const kept = new Set(previous.blocks.filter(block => !block.provisional).map(block => block.id));
+  const changedInstruction = previous.extractionInstruction !== merged.extractionInstruction;
+  const before = new Map(previous.extractionFields?.map(rule => [rule.name, rule.description]));
+  const after = new Map(merged.extractionFields.map(rule => [rule.name, rule.description]));
+  return {
+    ...merged,
+    blocks: merged.blocks.map(block => {
+      if (!kept.has(block.id) || !block.label || !after.has(block.label)
+        || (!changedInstruction && before.get(block.label) === after.get(block.label))) return block;
+      const uncertaintyReason = block.uncertaintyReason.includes(reason)
+        ? block.uncertaintyReason : [reason, block.uncertaintyReason].filter(Boolean).join(' ');
+      return { ...block, uncertain: true, uncertaintyReason };
+    }),
+  };
+}
+
+function pageStatusOf(page: ExtractionPage): ExtractionPageStatus {
   // Results without a recorded status are never assumed to be complete.
   return page.error ? 'failed' : page.status ?? 'unknown';
 }
@@ -73,14 +179,14 @@ function reviewStatusOf(block: PaperBlock, status: ExtractionPageStatus): Extrac
   if (block.editedByHuman) return 'corrected';
   return block.source === 'manual' && !block.agent && !block.imported ? 'approved' : 'auto';
 }
-function originOf(block: PaperBlock, page: PaperPageResult) {
+function originOf(block: PaperBlock, page: ExtractionPage) {
   if (block.run) return block.run;
   // The page's model did not write manual, recipe, agent or imported annotations.
   const fromPage = (!block.source || block.source === 'ai') && !block.agent && !block.imported;
   return fromPage ? page : { provider: null, model: null };
 }
 
-/** "missing" means no match on fully processed pages; stored results do not record which field definitions a run used. */
+/** "missing" requires a complete page set. Page gaps and failed runs leave absence unknown. */
 export function extractionRows(docs: ExtractionDocument[], rules: HumanLabelRule[]): ExtractionRow[] {
   const names = checkedRules(rules).map((rule) => rule.name);
   return docs.flatMap((doc) => {
@@ -96,6 +202,7 @@ export function extractionRows(docs: ExtractionDocument[], rules: HumanLabelRule
     for (const page of [...doc.pages].sort((a, b) => a.pageNumber - b.pageNumber)) {
       const pageStatus = pageStatusOf(page);
       const location = { ...empty, pageNumber: page.pageNumber, sourcePageNumber: page.sourcePageNumber, pageStatus, error: page.error || null };
+      if (seen.has(page.pageNumber)) processed = false;
       seen.add(page.pageNumber);
       if (pageStatus !== 'complete') rows.push({ ...location, record: 'page', provider: page.provider || null, model: page.model || null });
       if (pageStatus !== 'complete' || !Number.isInteger(page.pageNumber) || page.pageNumber < 1 || page.pageNumber > doc.pageCount) processed = false;

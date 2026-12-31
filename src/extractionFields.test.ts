@@ -1,7 +1,7 @@
 // src/extractionFields.test.ts
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { extractionCsv, extractionRows, fieldsYaml, parseFields } from './extractionFields';
+import { extractionCsv, extractionRows, fieldsYaml, parseFields, readFieldsFile, sameFields, yamlForFields } from './extractionFields';
 import type { PaperBlock, PaperPageResult } from './paperOcrTypes';
 
 const rules = [{ name: 'Total', description: 'Amount: due\n"incl. tax"' }, { name: '日付', description: '' }];
@@ -72,4 +72,25 @@ test('CSV escapes delimiters, quotes, line breaks and formulas', () => {
   assert.ok(csv('a,"b"\nc').includes('"a,""b""\nc"'));
   for (const text of ['=1+1', '+1', '-1', '@x', '  =1', '\tx', '＝1']) assert.ok(csv(text).includes(`"'${text}"`), text);
   assert.ok(extractionCsv([]).startsWith('record,documentId,'));
+});
+
+test('preserve YAML comments and quoting until the user edits fields', () => {
+  const source = '# invoices\nversion: 1\nfields:\n  - name: "請求 #1" # invoice\n    description: |-\n      one\n      two\n';
+  const fields = parseFields(source);
+  assert.equal(yamlForFields(fields, source), source);
+  const changed = [{ name: fields[0].name, description: 'revised' }];
+  assert.deepEqual(parseFields(yamlForFields(changed, source)), changed);
+  assert.deepEqual(parseFields(yamlForFields([], '')), []);
+  assert.ok(sameFields([{ description: 'revised', name: '請求 #1' }], changed));
+  assert.ok(!sameFields(changed, fields));
+});
+
+test('reject unsupported single-line names and invalid encodings without losing the current draft', async () => {
+  assert.throws(() => parseFields('version: 1\nfields:\n  - name: "A\\nB"\n    description: ""\n'), /single line/);
+  const src = fieldsYaml(rules);
+  assert.equal(await readFieldsFile(new Blob(['\uFEFF' + src])), src);
+  await assert.rejects(readFieldsFile(new Blob([Uint8Array.of(0xff, 0xfe)])), /UTF-8/);
+  const large = new Blob(['x'.repeat(64 * 1024 + 1)]);
+  large.arrayBuffer = async () => { throw new Error('should not read the oversized file'); };
+  await assert.rejects(readFieldsFile(large), /64 KB/);
 });

@@ -20,3 +20,13 @@
   height: 100%;
   fill: currentColor;
 }
+
+.signal-chart-time {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: #51617b;
+  overflow-wrap: anywhere;
+}

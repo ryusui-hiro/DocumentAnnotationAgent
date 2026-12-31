@@ -134,6 +134,34 @@ async function browserFlow(page) {
     }
     unexpectedRequests.push(url); return route.abort();
   });
+  // The production browser API is a module, not a fetch to /api. Wrap only
+  // its page-2 response in the test browser; the real importer, page 1,
+  // native export, and all other requests still use the original module.
+  await page.addInitScript(() => {
+    window.__staticPreviewGate = { enabled: false, entered: 0, aborted: 0, released: false };
+  });
+  await page.route(/\/assets\/staticApi-[^/]+\.js$/u, async route => {
+    const url = new URL(route.request().url());
+    check(url.href.startsWith(config.appUrl), 'unexpected static API module origin');
+    url.searchParams.set('e2e-original', '1');
+    return route.fulfill({ contentType: 'text/javascript', body: `
+      import { staticApiFetch as original } from ${JSON.stringify(url.href)};
+      export async function staticApiFetch(path, init) {
+        const gate = window.__staticPreviewGate;
+        const match = /\\/api\\/documents\\/([^/]+)\\/pages\\/2\\.svg$/.exec(path);
+        if (gate.enabled && match && (!gate.documentId || gate.documentId === match[1]) && !gate.released) {
+          gate.documentId = match[1]; gate.entered++;
+          await new Promise((resolve, reject) => {
+            const abort = () => { gate.aborted++; reject(init.signal.reason); };
+            gate.release = () => { init?.signal?.removeEventListener('abort', abort); resolve(); };
+            if (init?.signal?.aborted) abort();
+            else init?.signal?.addEventListener('abort', abort, { once: true });
+          });
+        }
+        return original(path, init);
+      }
+    ` });
+  });
   const ready = async (name) => {
     await page.locator('.ocr-documents h1').filter({ hasText: name }).waitFor();
     await page.waitForFunction(name => { const image = document.querySelector('.ocr-page > img'); return image?.alt.startsWith(name) && image.complete && image.naturalWidth > 0; }, name, { timeout: 45000 });
@@ -163,10 +191,12 @@ async function browserFlow(page) {
     await page.reload();
     await page.getByRole('heading', { name: 'Your documents. Your direction.' }).waitFor();
 
+    await page.evaluate(() => { window.__staticPreviewGate.enabled = true; });
     await open(config.pdf, 'pages-static-contract.pdf');
+    await page.waitForFunction(() => window.__staticPreviewGate.entered === 1);
     check(await page.locator('.ocr-thumbnail').count() === 3, 'local PDF import lost pages');
     await page.getByTestId('preview-progress').waitFor();
-    check((await page.getByTestId('preview-progress').innerText()).includes('/3 previews ready'), 'progressive PDF page readiness is not visible');
+    check((await page.getByTestId('preview-progress').innerText()).includes('1/3 previews ready'), 'page 1 must be usable while the second page response is held');
     await page.getByRole('button', { name: 'Rectangle', exact: true }).click();
     const box = await page.locator('.ocr-page').boundingBox(); check(box, 'the page is not visible');
     await page.mouse.move(box.x + box.width * .12, box.y + box.height * .18); await page.mouse.down();
@@ -178,10 +208,13 @@ async function browserFlow(page) {
     const previewState = await page.getByTestId('preview-progress').innerText();
     check(previewState.includes('failed') && previewState.includes('not loaded'), 'pending and failed previews must not be labeled complete');
     await download('Annotated PDF', 'manual-annotated.pdf');
+    check((await page.getByTestId('preview-progress').innerText()).includes('1/3 previews ready'), 'JSON and native PDF exports must finish before the second preview arrives');
     await download('Excerpts and notes (Markdown)', 'manual-notes.md');
     await download('Confirmed PNG regions + notes (ZIP)', 'manual-extraction.zip');
 
     await open(config.image, 'static-image.png');
+    await page.waitForFunction(() => window.__staticPreviewGate.aborted === 1);
+    await page.evaluate(() => { const gate = window.__staticPreviewGate; gate.released = true; gate.release?.(); });
     check(await page.locator('.ocr-thumbnail').count() === 1, 'image import should produce one page');
     for (const office of config.office) {
       await open(office.path, office.name);

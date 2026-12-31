@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod recovery;
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
@@ -299,7 +301,13 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .manage(LocalApi::new())
-        .invoke_handler(tauri::generate_handler![local_api_base_url])
+        .invoke_handler(tauri::generate_handler![
+            local_api_base_url,
+            recovery::recovery_status,
+            recovery::recovery_read,
+            recovery::recovery_save,
+            recovery::recovery_discard,
+        ])
         .setup(|app| {
             if let Err(error) = start_local_api(app) {
                 eprintln!("Annotation Studio API startup failed: {error}");
