@@ -556,3 +556,45 @@
   max-height: 4.5em;
   overflow: auto;
 }
+
+.bn-recovery {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  padding: 6px clamp(14px, 2.5vw, 42px);
+  border-bottom: 1px solid #dde4f0;
+  background: #fff;
+  color: #536585;
+  font-size: 13px;
+}
+.bn-recovery-copy {
+  margin-left: auto;
+}
+.bn-recovery-error {
+  color: #983f24;
+}
+
+.bn-recovery label,
+.bn-recovery-copy {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.bn-recovery input[type='checkbox'] {
+  width: 17px;
+  height: 17px;
+  margin: 0;
+  flex: none;
+}
+.bn-recovery label {
+  cursor: pointer;
+}
+.bn-recovery .bn-link {
+  min-height: 28px;
+  padding: 3px 6px;
+}
+.bn-recovery [data-testid='recovery-delete'] {
+  color: #8f3325;
+}

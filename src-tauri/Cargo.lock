@@ -36,6 +36,8 @@ dependencies = [
 name = "annotation-studio"
 version = "0.1.3"
 dependencies = [
+ "crc32fast",
+ "serde",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
