@@ -1,12 +1,14 @@
 import { assetUrl } from './runtime';
-import { importStaticDocument } from './staticDocuments';
+import { importStaticDocument, type StaticDocumentImport } from './staticDocuments';
 import { runStaticIntent, runStaticStepProposals, runStaticVideoAnalysis, staticTestConnection } from './staticProvider';
 import { createSvgPreviewUrl, revokeSvgPreviewUrl } from 'document-svg/preview-ui';
 import type { ConvertedDocument } from './types';
 import type { PaperOcrDemo } from './paperOcrTypes';
+import { paper as publishedPaper } from '../public/demos/openai-paper-ocr.json';
 import { modelIds } from './modelCapabilities';
+import { PreviewPageError } from './staticPageLoader';
 
-type LocalDocument = { document: ConvertedDocument; sourceBuffer: Uint8Array; svgs: string[]; pdfTransforms?: number[][] };
+type LocalDocument = StaticDocumentImport;
 const documents = new Map<string, LocalDocument>();
 const activePages = new Map<string, Set<number>>();
 let demoId: string | undefined;
@@ -65,7 +67,8 @@ function streamIntent(body: Record<string, any>, signal?: AbortSignal | null) {
           const sourcePageNumber = (source.document as ConvertedDocument & { paperSource?: PaperOcrDemo['paper'] }).paperSource?.sourcePages[pageNumber - 1] ?? pageNumber;
           emit('start', { pageNumber, sourcePageNumber, provider: body.settings.provider, model: body.model });
           emit('activity', { phase: 'analyzing', message: 'Rendering the page in your browser.', pageNumber });
-          const imageDataUrl = await pageImage(source.svgs[pageNumber - 1]);
+          const svg = source.loadPage ? await source.loadPage(pageNumber, abort.signal) : source.svgs[pageNumber - 1];
+          const imageDataUrl = await pageImage(svg);
           abort.signal.throwIfAborted();
           const result = await runStaticIntent({ imageDataUrl, instruction: body.instruction, labelRules: body.labelRules, pageNumber, sourcePageNumber, model: body.model, settings: body.settings, signal: abort.signal,
             onBlock: (block) => emit('block', { block, pageNumber }), onActivity: (activity) => emit('activity', { ...activity, pageNumber }) });
@@ -101,15 +104,35 @@ export async function staticApiFetch(path: string, init?: RequestInit): Promise<
     if (route === '/api/convert') {
       if (!(init?.body instanceof FormData)) throw failure('Choose a file to open.');
       const file=init.body.get('file'); if(!(file instanceof File))throw failure('Choose a file to open.');
-      const source=await importStaticDocument(file,{worksheets:init.body.get('worksheets')==='visible'?'visible':'all'});
-      if(source.document.fileType==='pdf'){
+      const source=await importStaticDocument(file,{worksheets:init.body.get('worksheets')==='visible'?'visible':'all',progressivePdf:init.body.get('progressivePdf')==='1',signal:init.signal??undefined});
+      // Only the exact published PDF needs paper-specific metadata. The bundled
+      // hash comes from the same demo manifest, independently of its availability
+      // over HTTP. Ordinary local PDFs must not wait for a demo asset request.
+      if(source.document.fileType==='pdf' && source.document.sourceHash===publishedPaper.selectedSha256){
         const demo=await publishedDemo().catch(()=>undefined);
         if(demo && source.document.sourceHash === (demo.paper as PaperOcrDemo['paper'] & {selectedSha256?:string}).selectedSha256) Object.assign(source.document,{paperSource:demo.paper});
       }
       return json(register(source));
     }
+    const cacheMatch=route.match(/^\/api\/documents\/([^/]+)\/preview-cache$/);
+    if(cacheMatch){
+      if(init?.method!=='POST')throw failure('Use POST to release preview data.',405);
+      const source=localDocument(cacheMatch[1]);
+      if(!source.releasePreviews)throw failure('This document does not use progressive previews.',409);
+      if(activePages.get(source.document.documentId)?.size)throw failure('Wait for active analysis before releasing previews.',409);
+      await source.releasePreviews();
+      init?.signal?.throwIfAborted();
+      return json({released:true});
+    }
     const pageMatch=route.match(/^\/api\/documents\/([^/]+)\/pages\/(\d+)\.svg$/);
-    if(pageMatch){const source=localDocument(pageMatch[1]);const svg=source.svgs[Number(pageMatch[2])-1];if(!svg)throw failure('Page not found.',404);return new Response(svg,{headers:{'Content-Type':'image/svg+xml'}});}
+    if(pageMatch){
+      const source=localDocument(pageMatch[1]); const number=Number(pageMatch[2]);
+      if(!Number.isSafeInteger(number)||number<1||number>source.document.pageCount)throw failure('Page not found.',404);
+      const svg=source.loadPage?await source.loadPage(number,init?.signal??undefined):source.svgs[number-1];
+      if(!svg)throw failure('Page not found.',404);
+      const layoutHash=source.document.pages[number-1]?.layoutHash;
+      return new Response(svg,{headers:{'Content-Type':'image/svg+xml',...(layoutHash?{'X-Page-Layout-Hash':layoutHash}:{})}});
+    }
     const identity=route.match(/^\/api\/documents\/([^/]+)\/identity$/);
     if(identity){const {document}=localDocument(identity[1]);return json({documentId:document.documentId,sourceHash:document.sourceHash,fileName:document.fileName});}
     const body=typeof init?.body==='string'?JSON.parse(init.body):{};
@@ -128,5 +151,5 @@ export async function staticApiFetch(path: string, init?: RequestInit): Promise<
     }
     if(route==='/api/codex/models')throw failure('Codex App Server needs a connected document API server. The static website cannot launch a CLI.',503);
     return json({error:'This advanced operation requires a connected document API server. The browser workspace supports local import, manual annotations and direct API analysis.'},501);
-  }catch(error){const status=error&&typeof error==='object'&&'status'in error?Number(error.status):500;return json({error:error instanceof Error?error.message:'The browser operation failed.'},status>=400&&status<=599?status:500);}
+  }catch(error){if(init?.signal?.aborted)throw init.signal.reason;const status=error&&typeof error==='object'&&'status'in error?Number(error.status):500;return json({error:error instanceof Error?error.message:'The browser operation failed.',...(error instanceof PreviewPageError?{code:error.code}:{})},status>=400&&status<=599?status:500);}
 }

@@ -62,7 +62,9 @@ async function browserFlow(page) {
   const downloads = {};
   const compatible = [];
   let active = 0, maxActive = 0, models = 0;
-  let releaseResponses, signalThree;
+  let releaseResponses, signalThree, releaseDemoMetadata;
+  let holdDemoMetadata = false, heldDemoRequests = 0;
+  const demoMetadataGate = new Promise(resolve => { releaseDemoMetadata = resolve; });
   const responseGate = new Promise(resolve => { releaseResponses = resolve; });
   const threeStarted = new Promise(resolve => { signalThree = resolve; });
   page.on('pageerror', error => browserErrors.push(error.message));
@@ -127,9 +129,46 @@ async function browserFlow(page) {
     if (url.startsWith(config.origin)) {
       if (!url.startsWith(config.appUrl) || /\/api\//.test(url.slice(config.origin.length))) { unexpectedRequests.push(url); return route.abort(); }
       check(!Object.values(request.headers()).some(value => value.includes(config.key)), 'the API key was sent to the static host');
+      if (holdDemoMetadata && url === config.appUrl + 'demos/openai-paper-ocr.json') { heldDemoRequests++; await demoMetadataGate; }
       return route.continue();
     }
     unexpectedRequests.push(url); return route.abort();
+  });
+  // The production browser API is a module, not a fetch to /api. Wrap only
+  // its page-2 response in the test browser; the real importer, page 1,
+  // native export, and all other requests still use the original module.
+  await page.addInitScript(() => {
+    window.__staticPreviewGate = { enabled: false, entered: 0, aborted: 0, released: false };
+  });
+  await page.route(/\/assets\/staticApi-[^/]+\.js$/u, async route => {
+    const url = new URL(route.request().url());
+    check(url.href.startsWith(config.appUrl), 'unexpected static API module origin');
+    url.searchParams.set('e2e-original', '1');
+    return route.fulfill({ contentType: 'text/javascript', body: `
+      import { staticApiFetch as original } from ${JSON.stringify(url.href)};
+      export async function staticApiFetch(path, init) {
+        const gate = window.__staticPreviewGate;
+        const match = /\\/api\\/documents\\/([^/]+)\\/pages\\/2\\.svg$/.exec(path);
+        if (gate.enabled && match && (!gate.documentId || gate.documentId === match[1]) && !gate.released) {
+          gate.documentId = match[1]; gate.entered++;
+          await new Promise((resolve, reject) => {
+            const abort = () => { gate.aborted++; reject(init.signal.reason); };
+            gate.release = () => { init?.signal?.removeEventListener('abort', abort); resolve(); };
+            if (init?.signal?.aborted) abort();
+            else init?.signal?.addEventListener('abort', abort, { once: true });
+          });
+        }
+        if (gate.simulateCapacity && match && gate.documentId === match[1]) {
+          return new Response(JSON.stringify({ error: 'Rendered pages exceed the browser memory limit.', code: 'PREVIEW_CAPACITY' }), { status: 413, headers: { 'content-type':'application/json' } });
+        }
+        if (path === '/api/documents/' + gate.documentId + '/preview-cache') {
+          const reply = await original(path, init);
+          if (reply.ok) { gate.simulateCapacity = false; gate.cleared = (gate.cleared || 0) + 1; }
+          return reply;
+        }
+        return original(path, init);
+      }
+    ` });
   });
   const ready = async (name) => {
     await page.locator('.ocr-documents h1').filter({ hasText: name }).waitFor();
@@ -156,11 +195,16 @@ async function browserFlow(page) {
     await ready('openai-paper-selected.pdf');
     check(await page.locator('.ocr-thumbnail').count() === 3, 'the published paper demo must show its three pages');
     check(await page.locator('.ocr-result').count() > 0, 'the paper demo is missing its published annotations');
+    holdDemoMetadata = true;
     await page.reload();
     await page.getByRole('heading', { name: 'Your documents. Your direction.' }).waitFor();
 
+    await page.evaluate(() => { window.__staticPreviewGate.enabled = true; });
     await open(config.pdf, 'pages-static-contract.pdf');
+    await page.waitForFunction(() => window.__staticPreviewGate.entered === 1);
     check(await page.locator('.ocr-thumbnail').count() === 3, 'local PDF import lost pages');
+    await page.getByTestId('preview-progress').waitFor();
+    check((await page.getByTestId('preview-progress').innerText()).includes('1/3 previews ready'), 'page 1 must be usable while the second page response is held');
     await page.getByRole('button', { name: 'Rectangle', exact: true }).click();
     const box = await page.locator('.ocr-page').boundingBox(); check(box, 'the page is not visible');
     await page.mouse.move(box.x + box.width * .12, box.y + box.height * .18); await page.mouse.down();
@@ -169,11 +213,16 @@ async function browserFlow(page) {
     await page.getByRole('textbox', { name: 'Annotation note', exact: true }).fill('Native PDF comment from the static website.');
     check(await page.locator('.ocr-result-origin').innerText() === 'Manual', 'manual annotation origin was not retained');
     await download('JSON', 'manual.json');
+    const previewState = await page.getByTestId('preview-progress').innerText();
+    check(previewState.includes('failed') && previewState.includes('not loaded'), 'pending and failed previews must not be labeled complete');
     await download('Annotated PDF', 'manual-annotated.pdf');
+    check((await page.getByTestId('preview-progress').innerText()).includes('1/3 previews ready'), 'JSON and native PDF exports must finish before the second preview arrives');
     await download('Excerpts and notes (Markdown)', 'manual-notes.md');
     await download('Confirmed PNG regions + notes (ZIP)', 'manual-extraction.zip');
 
     await open(config.image, 'static-image.png');
+    await page.waitForFunction(() => window.__staticPreviewGate.aborted === 1);
+    await page.evaluate(() => { const gate = window.__staticPreviewGate; gate.released = true; gate.simulateCapacity = true; gate.release?.(); });
     check(await page.locator('.ocr-thumbnail').count() === 1, 'image import should produce one page');
     for (const office of config.office) {
       await open(office.path, office.name);
@@ -183,6 +232,34 @@ async function browserFlow(page) {
     }
     await page.locator('.ocr-file-list button').filter({ hasText: 'pages-static-contract.pdf' }).click(); await ready('pages-static-contract.pdf');
     check(await page.locator('.ocr-result').count() === 1, 'switching documents lost the manual annotation');
+    await page.waitForFunction(() => document.querySelector('[data-testid="preview-progress"]')?.textContent?.includes('1 failed'));
+    // Page 2 has a deterministic unrelated capacity failure. Restoring the exact
+    // source PDF's saved page-1 annotation must not require that failed preview.
+    await page.locator('.ocr-result-preview').first().click();
+    await page.getByRole('button', { name: 'Delete annotation', exact: true }).click();
+    await page.locator('.ocr-result').waitFor({ state: 'detached' });
+    await page.getByTestId('document-file-input').setInputFiles(`${config.evidence}/manual.json`);
+    await page.locator('.ocr-result').waitFor();
+    check((await page.locator('.ocr-result').innerText()).includes('Manual check'), 'exact-source early annotation restoration lost its label');
+    check((await page.getByTestId('preview-progress').innerText()).includes('1 failed'), 'restoration must not claim the unrelated preview succeeded');
+    await download('JSON', 'manual-restored.json');
+    await page.locator('.ocr-thumbnail').nth(1).click();
+    await page.getByTestId('release-preview-cache').click();
+    await page.waitForFunction(() => {
+      const image = document.querySelector('.ocr-page > img');
+      return window.__staticPreviewGate.cleared === 1 && image?.alt.endsWith('Page 2') && image.complete && image.naturalWidth > 0;
+    });
+    await page.locator('.ocr-thumbnail').nth(0).click();
+    await page.waitForFunction(() => {
+      const image = document.querySelector('.ocr-page > img');
+      return image?.alt.endsWith('Page 1') && image.complete && image.naturalWidth > 0;
+    });
+    check(await page.locator('.ocr-result').count() === 1, 'releasing previews must retain the manual annotation');
+    await download('JSON', 'manual-after-release.json');
+    await download('Annotated PDF', 'manual-after-release.pdf');
+
+    check(heldDemoRequests === 0, 'opening and annotating ordinary local files must not request the published paper metadata');
+    holdDemoMetadata = false; releaseDemoMetadata();
     await page.getByRole('button', { name: 'Connection settings', exact: true }).click();
     const settings = page.getByRole('dialog');
     check(await settings.locator('#api-server-url').inputValue() === '', 'a document backend must not be configured for this test');
@@ -271,7 +348,8 @@ async function browserFlow(page) {
     check(await page.locator('.ocr-result').count() === 2, 'applying must add one annotation next to the manual one');
     check(!JSON.stringify(await page.evaluate(() => Object.entries(localStorage))).includes('No more than'), 'recipe text must not reach browser storage');
     return { success: true, maxActive, providerRequests: providerRequests.length, models, downloads, geometry, browserErrors, unexpectedRequests };
-  } finally { releaseResponses(); }
+  } finally {
+    releaseDemoMetadata(); releaseResponses(); }
 }
 
 let opened = false;
@@ -327,6 +405,23 @@ try {
     assert.equal(page.blocks.find(block => block.source === 'ai').label, 'Required label');
     assert.ok(page.blocks.every(block => !block.provisional));
   }
+  const manualPreview = JSON.parse(await readFile(join(evidenceDirectory, 'manual.json'), 'utf8'));
+  assert.equal(manualPreview.document.progressivePreview, true);
+  assert.match(manualPreview.document.pages[0].layoutHash, /^[a-f0-9]{32}$/u, 'Rendered page hash must survive an early manual annotation export.');
+  const afterRelease = JSON.parse(await readFile(join(evidenceDirectory, 'manual-after-release.json'), 'utf8'));
+  assert.equal(afterRelease.document.sourceHash, manualPreview.document.sourceHash);
+  assert.equal(afterRelease.document.pages[0].layoutHash, manualPreview.document.pages[0].layoutHash, 'rerendering must retain the verified layout identity');
+  const restored = JSON.parse(await readFile(join(evidenceDirectory, 'manual-restored.json'), 'utf8'));
+  assert.equal(restored.document.sourceHash, manual.document.sourceHash);
+  assert.equal(restored.document.pages[0].layoutHash, manual.document.pages[0].layoutHash);
+  assert.equal(restored.pages[0].blocks[0].id, manual.pages[0].blocks[0].id);
+  assert.equal(restored.pages[0].blocks[0].label, manual.pages[0].blocks[0].label);
+  assert.deepEqual(restored.pages[0].blocks[0].bbox, manual.pages[0].blocks[0].bbox);
+  assert.equal(restored.pages[0].blocks[0].uncertain, false);
+  assert.deepEqual(afterRelease.pages[0].blocks, restored.pages[0].blocks, 'releasing only previews must not alter annotation records');
+  const afterPdf = await PDFDocument.load(await readFile(join(evidenceDirectory, 'manual-after-release.pdf')));
+  assert.equal(afterPdf.getPageCount(), 3);
+  assert.equal(afterPdf.getPage(0).node.lookup(PDFName.of('Annots'), PDFArray).size(), 1);
   const annotated = await PDFDocument.load(await readFile(join(evidenceDirectory, 'manual-annotated.pdf')));
   assert.equal(annotated.getPageCount(), 3);
   const first = annotated.getPage(0);

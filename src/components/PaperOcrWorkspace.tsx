@@ -15,6 +15,7 @@ import {
 import { AnalysisDialog } from './AnalysisDialog';
 import { readResponseJson } from '../responseJson';
 import { runDocumentPagePool, type PagePoolProgress } from '../documentPagePool';
+import { nextPreviewPage } from '../staticPageLoader';
 import { humanLabelRuleLimits, prepareHumanLabelRules, type HumanLabelRule } from '../documentLabelRules';
 import { createRecipe, nextRevision, parseRecipe, recipeFileName, recipeFileText, type InspectionRecipe } from '../inspectionRecipe';
 import { applyPreview, type PlannedAnnotation } from '../recipeChecks';
@@ -53,6 +54,7 @@ const supportedFiles = /\.(pdf|docx|pptx|xlsx|png|jpe?g|webp|tiff?|mp4|m4v|webm|
 const videoFiles = /\.(mp4|m4v|webm|mov)$/iu;
 const annotationFiles = /\.jsonl?$/iu;
 const noElements: PageElements = [];
+const noPageElements: ReadonlyMap<number, PageElements> = new Map();
 const acceptFiles = '.csv,.astra.json,.pdf,.docx,.pptx,.xlsx,.png,.jpg,.jpeg,.webp,.tif,.tiff,.mp4,.m4v,.webm,.mov';
 type ManualTool = SurfaceTool;
 type UndoAction =
@@ -88,10 +90,18 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
   const [sessions, setSessions] = useState<PaperOcrDemo[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [pageNumber, setPageNumber] = useState(1);
+  const requestedPage = useRef(pageNumber);
+  requestedPage.current = pageNumber;
+  // Layout hashes follow the rendered page, not its slot in the request queue.
+  const renderedHashes = useRef(new Map<string, Map<number, string>>());
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [filter, setFilter] = useState<PaperBlockType | 'all'>('all');
-  const [previewUrls, setPreviewUrls] = useState<Record<number, string>>({});
-  const [previewErrors, setPreviewErrors] = useState<Record<number, string>>({});
+  const [previewOwner, setPreviewOwner] = useState<string>();
+  const [previewCycle, setPreviewCycle] = useState(0);
+  const previewControl = useRef<{ documentId: string; stop: () => void } | undefined>(undefined);
+  const inspectedDocument = useRef<string | undefined>(undefined);
+  const [loadedPreviewUrls, setPreviewUrls] = useState<Record<number, string>>({});
+  const [loadedPreviewErrors, setPreviewErrors] = useState<Record<number, { message: string; code?: string }>>({});
   const [zoom, setZoom] = useState(1);
   const [fitMode, setFitModeState] = useState<'width' | 'page'>(() => { try { return localStorage.getItem('astra.pageFit') === 'page' ? 'page' : 'width'; } catch { return 'width'; } });
   const setFitMode = (mode: 'width' | 'page') => { setFitModeState(mode); setZoom(1); try { localStorage.setItem('astra.pageFit', mode); } catch { /* storage can be unavailable */ } };
@@ -127,7 +137,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
   const [headerSlot, setHeaderSlot] = useState<HTMLElement | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   /** Text elements of the open document, by page. Filled while the previews load. */
-  const [elements, setElements] = useState<ReadonlyMap<number, PageElements>>(new Map());
+  const [loadedElements, setElements] = useState<ReadonlyMap<number, PageElements>>(new Map());
   const [spot, setSpot] = useState<{ pageNumber: number; bbox: NormalizedTextBox } | null>(null);
   const [shapesOpen, setShapesOpen] = useState(false);
   const [datasetOpen, setDatasetOpen] = useState(false);
@@ -149,6 +159,10 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
   const opus = !activeVideo && opusAvailable && useOpus;
   const modelLabel = opus ? 'Claude Opus 5.6' : modelCatalog.find((item) => item.id === model)?.label ?? model;
   const session = activeVideo ? null : sessions.find((item) => item.document.documentId === activeId) ?? null;
+  const ownsPreview = Boolean(session && session.document.documentId === previewOwner);
+  const previewUrls = ownsPreview ? loadedPreviewUrls : {};
+  const previewErrors = ownsPreview ? loadedPreviewErrors : {};
+  const elements = ownsPreview ? loadedElements : noPageElements;
   const activePage = session?.document.pages.find((page) => page.pageNumber === pageNumber);
   const pageResult = session?.pages.find((page) => page.pageNumber === pageNumber);
   const selected = pageResult?.blocks.find((block) => block.id === selectedId);
@@ -257,41 +271,103 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
   }, []);
   const fetchPage = async (documentId: string, page: number, signal?: AbortSignal) => {
     const response = await apiFetch(`/api/documents/${documentId}/pages/${page}.svg`, { signal }, settings.apiServerUrl);
-    if (!response.ok) throw new Error(`Page ${page}: HTTP ${response.status}`);
-    return response.text();
+    if (!response.ok) {
+      const detail = await readResponseJson<{ error?: string; code?: string }>(response).catch(() => ({} as { error?: string; code?: string }));
+      signal?.throwIfAborted();
+      if (detail.code === 'PREVIEW_LAYOUT_CHANGED') {
+        updateSession(documentId, previous => ({ ...previous, document: { ...previous.document, pages: previous.document.pages.map(item => item.pageNumber === page ? { ...item, layoutMismatch: true } : item) } }));
+      }
+      throw Object.assign(new Error(detail.error || `Page ${page}: HTTP ${response.status}`), { code: detail.code });
+    }
+    const svg = await response.text();
+    signal?.throwIfAborted();
+    const hash = response.headers.get('X-Page-Layout-Hash');
+    if (hash && /^[a-f0-9]{32}$/u.test(hash)) {
+      const known = renderedHashes.current.get(documentId) ?? new Map<number, string>();
+      known.set(page, hash); renderedHashes.current.set(documentId, known);
+      updateSession(documentId, previous => {
+        const knownPage = previous.document.pages.find(item => item.pageNumber === page);
+        if (!previous.document.progressivePreview || (knownPage?.layoutHash === hash && !knownPage.layoutMismatch)) return previous;
+        return { ...previous, document: { ...previous.document, pages: previous.document.pages.map(item => item.pageNumber === page ? { ...item, layoutHash: hash, layoutMismatch: undefined } : item) } };
+      });
+    }
+    return svg;
   };
   // Pages that are pictures have no text to read, and their data is large.
   const readElements = async (svg: string): Promise<PageElements> => /<text[\s>]/u.test(svg) ? (await import('../pageElements')).readPageElements(svg) : [];
-  const loadElements = async (target: PaperOcrDemo): Promise<ReadonlyMap<number, PageElements>> => {
+  const loadElements = async (target: PaperOcrDemo, onlyPages?: readonly number[]): Promise<ReadonlyMap<number, PageElements>> => {
     const { documentId, pages } = target.document;
+    if (onlyPages) {
+      // Exact-source PDF annotation import is atomic across its referenced pages.
+      // Unrelated preview failures are not relevant to their layout identity.
+      const found = new Map<number, PageElements>();
+      for (const number of onlyPages) {
+        try {
+          const existing = documentId === activeId ? elements.get(number) : undefined;
+          found.set(number, existing ?? await readElements(await fetchPage(documentId, number)));
+        } catch (cause) {
+          throw new Error(`Page ${number}: ${cause instanceof Error ? cause.message : String(cause)}`);
+        }
+      }
+      return found;
+    }
     if (documentId === activeId && pages.every((page) => elements.has(page.pageNumber))) return elements;
     const found = new Map<number, PageElements>();
     for (const page of pages) found.set(page.pageNumber, await readElements(await fetchPage(documentId, page.pageNumber)));
     return found;
   };
   useEffect(() => {
-    setPreviewUrls({}); setPreviewErrors({}); setElements(new Map()); setSpot(null);
+    const owner = session?.document.documentId;
+    setPreviewOwner(owner); setPreviewUrls({}); setPreviewErrors({}); setSpot(null);
+    // Clearing cached images is not a reason to erase already inspected text.
+    if (owner !== inspectedDocument.current) { setElements(new Map()); inspectedDocument.current = owner; }
     if (!session) return;
     const abort = new AbortController();
     const urls: string[] = [];
-    const pages = [...session.document.pages];
+    const pages = session.document.pages.map(page => page.pageNumber);
+    const progressive = session.document.progressivePreview;
     const documentId = session.document.documentId;
     const load = async () => {
       while (pages.length && !abort.signal.aborted) {
-        const page = pages.shift()!;
+        const number = progressive ? nextPreviewPage(pages, requestedPage.current)! : pages.shift()!;
         try {
-          const svg = await fetchPage(documentId, page.pageNumber, abort.signal);
+          const svg = await fetchPage(documentId, number, abort.signal);
           if (abort.signal.aborted) return;
           const url = createSvgPreviewUrl(svg); urls.push(url);
-          setPreviewUrls((previous) => ({ ...previous, [page.pageNumber]: url }));
-          const found = await readElements(svg).catch(() => noElements);
-          if (!abort.signal.aborted) setElements((previous) => new Map(previous).set(page.pageNumber, found));
-        } catch (cause) { if (!abort.signal.aborted) setPreviewErrors((previous) => ({ ...previous, [page.pageNumber]: String(cause) })); }
+          setPreviewUrls((previous) => ({ ...previous, [number]: url }));
+          const found = await readElements(svg);
+          if (!abort.signal.aborted) setElements((previous) => new Map(previous).set(number, found));
+        } catch (cause) {
+          if (abort.signal.aborted) return;
+          const code = cause && typeof cause === 'object' && 'code' in cause && typeof cause.code === 'string' ? cause.code : undefined;
+          if (code === 'PREVIEW_LAYOUT_CHANGED') setElements(previous => { const next = new Map(previous); next.delete(number); return next; });
+          setPreviewErrors(previous => ({ ...previous, [number]: { message: String(cause), code } }));
+        }
       }
     };
-    for (let worker = 0; worker < 4; worker++) void load();
-    return () => { abort.abort(); urls.forEach(revokeSvgPreviewUrl); };
-  }, [session?.document.documentId, settings.apiServerUrl]);
+    const control = { documentId, stop: () => { abort.abort(); urls.splice(0).forEach(revokeSvgPreviewUrl); } };
+    previewControl.current = control;
+    // Demand-driven PDFs keep only one render in flight; a jump reprioritizes the next request.
+    for (let worker = 0; worker < (progressive ? 1 : 4); worker++) void load();
+    return () => { control.stop(); if (previewControl.current === control) previewControl.current = undefined; };
+  }, [session?.document.documentId, settings.apiServerUrl, previewCycle]);
+
+  const releasePreviewCache = async () => {
+    if (!session?.document.progressivePreview || locked || previewErrors[pageNumber]?.code !== 'PREVIEW_CAPACITY') return;
+    const id = session.document.documentId;
+    setLoading(true); setError('');
+    // Stop this document's old request queue and revoke the displayed copies before
+    // asking the browser API to release its own ready cache. Annotations and hashes
+    // remain in the session; the selected page is the first requested after reset.
+    if (previewControl.current?.documentId === id) previewControl.current.stop();
+    setPreviewUrls({}); setPreviewErrors({});
+    try {
+      const reply = await apiFetch(`/api/documents/${id}/preview-cache`, { method: 'POST' }, settings.apiServerUrl);
+      const detail = await readResponseJson<{ error?: string; released?: boolean }>(reply);
+      if (!reply.ok || !detail.released) throw new Error(detail.error || 'Could not release the preview cache.');
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+    finally { setPreviewCycle(value => value + 1); setLoading(false); }
+  };
 
   const movePage = (value: number) => { if (!session) return; setPageNumber(Math.max(1, Math.min(session.document.pageCount, value))); setSelectedId(null); setSpot(null); setZoom(1); };
   const selectBlock = (block: PaperBlock) => {
@@ -349,11 +425,17 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
   /** Puts a saved annotation file on the open document. What can't be confirmed in its old place waits for review. */
   const openAnnotations = async (file: File) => {
     if (!session || locked) { setError(tr({ ja: '先に注釈の付いた文書を開いてください。', en: 'Open the annotated document first.', 'zh-CN': '请先打开带注释的文档。' })); return; }
-    const target = session; setLoading(true); setError(''); setNotice('');
+    let target = session; setLoading(true); setError(''); setNotice('');
     try {
-      const { parseAnnotationFile, placeAnnotations } = await import('../annotationContract');
+      const { parseAnnotationFile, placeAnnotations, annotationEvidencePages } = await import('../annotationContract');
       const saved = parseAnnotationFile(await file.text());
-      const placed = placeAnnotations(target, saved, await loadElements(target), {
+      const found = await loadElements(target, annotationEvidencePages(target.document, saved));
+      if (target.document.progressivePreview) {
+        const hashes = renderedHashes.current.get(target.document.documentId);
+        // loadElements awaits pages, but React's session snapshot may still have old metadata.
+        target = { ...target, document: { ...target.document, pages: target.document.pages.map(page => ({ ...page, layoutHash: hashes?.get(page.pageNumber) ?? page.layoutHash })) } };
+      }
+      const placed = placeAnnotations(target, saved, found, {
         moved: tr({ ja: '文書の表示が変わったため、引用文の位置に合わせました。', en: 'The document looks different now, so this was placed at its quoted text.', 'zh-CN': '文档显示已更改，已按引用文字定位。' }),
         unsure: tr({ ja: '文書の表示が変わり、元の位置を確かめられません。', en: 'The document looks different now, and the old place can’t be confirmed.', 'zh-CN': '文档显示已更改，无法确认原位置。' }),
       }, (number) => freshPage(target, number));
@@ -390,6 +472,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
     try {
       for (const file of files) {
         const form = new FormData(); form.append('file', file); if (worksheets) form.append('worksheets', worksheets);
+        if (usesBrowserRuntime(settings.apiServerUrl) && /\.pdf$/iu.test(file.name)) form.append('progressivePdf', '1');
         const response = await apiFetch('/api/convert', { method: 'POST', body: form, signal: abort.signal }, settings.apiServerUrl);
         const doc = await readResponseJson<ConvertedDocument & { error?: string; paperSource?: PaperOcrDemo['paper'] }>(response);
         if (!response.ok) throw new Error(doc.error || 'Could not open document.');
@@ -602,8 +685,11 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
     context.fillStyle = '#fff'; context.fillRect(0, 0, canvas.width, canvas.height); context.drawImage(image, 0, 0, canvas.width, canvas.height); return canvas;
   };
   const rasterPage = async (number: number) => {
-    const url = previewUrls[number]; if (!url) throw new Error('Page image is not ready.');
-    return (await rasterCanvas(url)).toDataURL('image/png');
+    const cached = previewUrls[number];
+    if (!session) throw new Error('Page image is not ready.');
+    const url = cached ?? createSvgPreviewUrl(await fetchPage(session.document.documentId, number));
+    try { return (await rasterCanvas(url)).toDataURL('image/png'); }
+    finally { if (!cached) revokeSvgPreviewUrl(url); }
   };
   /** Any page of any open document, for a training set. */
   const drawPage = async (documentId: string, number: number) => {
@@ -761,6 +847,8 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
   const pageElements = elements.get(pageNumber) ?? noElements;
   const capabilities = session ? documentCapabilities(session.document) : null;
   const readText = session?.document.pages.every((page) => elements.has(page.pageNumber)) ? [...elements.values()].some((page) => page.length > 0) : null;
+  const previewReady = Object.keys(previewUrls).length;
+  const previewFailed = Object.keys(previewErrors).filter(number => !previewUrls[Number(number)]).length;
   const examples = [
     [tr({ ja: '期限と金額', en: 'Dates and amounts', 'zh-CN': '期限与金额' }), tr({ ja: '期限と合計金額を別々に囲み、日付と金額を原文どおりに抜き出してください。', en: 'Mark deadlines and totals separately. Extract the dates and amounts exactly as printed.', 'zh-CN': '分别框选截止日期与合计金额，按原文提取日期和金额。' })],
     [tr({ ja: '重要な数値', en: 'Key figures', 'zh-CN': '关键数字' }), tr({ ja: '重要な数値を囲み、項目名をラベルにして、単位と対象期間をメモに残してください。', en: 'Mark key figures. Label each with its name and note the units and reporting period.', 'zh-CN': '框选关键数字，以项目名为标签并备注单位和期间。' })],
@@ -913,9 +1001,10 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
         <div className="ocr-doc-head">
           <h1 title={session.document.fileName}>{session.document.fileName}</h1>
           <p className="ocr-file-meta">{session.document.fileType.toUpperCase()} · {pageCountLabel(session.document.pageCount)}{session.paper.sourceUrl && <> · <a className="ocr-source" href={session.paper.sourceUrl} target="_blank" rel="noreferrer">{tr({ ja: '原文', en: 'Source', 'zh-CN': '原文' })}<ExternalLink size={11} /></a></>}</p>
+          {session.document.progressivePreview && <p className="ocr-file-meta" role="status" data-testid="preview-progress">{tr({ ja: '表示済み {ready}/{total} · 失敗 {failed} · 未読込 {pending}', en: '{ready}/{total} previews ready · {failed} failed · {pending} not loaded', 'zh-CN': '预览就绪 {ready}/{total} · 失败 {failed} · 未加载 {pending}' }, { ready: previewReady, total: session.document.pageCount, failed: previewFailed, pending: Math.max(0, session.document.pageCount - previewReady - previewFailed) })}</p>}
           {capabilities && <details className="ocr-capabilities"><summary>{tr({ ja: 'この表示について', en: 'About this view', 'zh-CN': '关于此显示' })}</summary><dl data-testid="document-capabilities">
             <dt>{tr({ ja: '配置', en: 'Layout', 'zh-CN': '版式' })}</dt><dd>{{ original: tr({ ja: '元のまま', en: 'Original', 'zh-CN': '原样' }), reflowed: tr({ ja: '組み直し', en: 'Reflowed', 'zh-CN': '重新排版' }), picture: tr({ ja: '画像', en: 'Picture', 'zh-CN': '图片' }) }[capabilities.layout]}</dd>
-            <dt>{tr({ ja: '元の要素', en: 'Source', 'zh-CN': '源元素' })}</dt><dd>{readText === false || capabilities.elements === 'none' ? tr({ ja: '位置のみ', en: 'Position only', 'zh-CN': '仅位置' }) : capabilities.elements === 'ids' ? tr({ ja: '文字とID', en: 'Text and IDs', 'zh-CN': '文字和 ID' }) : tr({ ja: '文字', en: 'Text', 'zh-CN': '文字' })}</dd>
+            <dt>{tr({ ja: '元の要素', en: 'Source', 'zh-CN': '源元素' })}</dt><dd>{session.document.progressivePreview || readText === false || capabilities.elements === 'none' ? tr({ ja: '位置のみ', en: 'Position only', 'zh-CN': '仅位置' }) : capabilities.elements === 'ids' ? tr({ ja: '文字とID', en: 'Text and IDs', 'zh-CN': '文字和 ID' }) : tr({ ja: '文字', en: 'Text', 'zh-CN': '文字' })}</dd>
             <dt>{tr({ ja: '動き', en: 'Motion', 'zh-CN': '动态' })}</dt><dd>{tr({ ja: '静止', en: 'Still', 'zh-CN': '静止' })}</dd>
           </dl></details>}
         </div>
@@ -975,7 +1064,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
             <div className="ocr-samples"><button className="ocr-button" onClick={() => void loadDemo()} data-testid="load-paper-demo">{tr({ ja: '論文デモを見る', en: 'Explore a paper', 'zh-CN': '查看论文演示' })}</button><button className="ocr-button" onClick={loadVideoDemo} data-testid="load-video-demo"><Film size={15} />{tr({ ja: '動画のサンプルを見る', en: 'Try a video sample', 'zh-CN': '查看视频示例' })}</button></div>
           </div> : activePage && previewUrls[pageNumber] ? <PageSurface key={`${session.document.documentId}:${pageNumber}`} image={previewUrls[pageNumber]!} alt={`${session.document.fileName} — ${tr({ ja: 'ページ', en: 'Page', 'zh-CN': '页面' })} ${sourcePage}`} width={activePage.width} height={activePage.height}
             blocks={visibleBlocks} showBoxes={showBoxes} selectedId={selectedId} hoveredId={hoveredId} tool={activeTool} editable={!locked&&(!referenceBlock||referenceBlock!==selectedId)} zoom={zoom} fit={fitMode} language={language}
-            onSelect={selectBlock} onHover={setHoveredId} onDrawStart={() => { setSelectedId(null); setShowBoxes(true); }} onCreate={createBlock} onMove={(id, bbox) => updateBlock(id, { bbox })} elements={pageElements} onPick={(element) => createBlock(element.boundingBox, undefined, element.text)} spot={spot?.pageNumber === pageNumber ? spot.bbox : null} /> : <div className="ocr-loading">{previewErrors[pageNumber] ? <><FileText size={25} /><span>{previewErrors[pageNumber]}</span></> : <><LoaderCircle className="spin" size={25} /><span>{tr({ ja: 'ページを準備しています', en: 'Preparing page', 'zh-CN': '正在准备页面' })}</span></>}</div>}
+            onSelect={selectBlock} onHover={setHoveredId} onDrawStart={() => { setSelectedId(null); setShowBoxes(true); }} onCreate={createBlock} onMove={(id, bbox) => updateBlock(id, { bbox })} elements={pageElements} onPick={(element) => createBlock(element.boundingBox, undefined, element.text)} spot={spot?.pageNumber === pageNumber ? spot.bbox : null} /> : <div className="ocr-loading">{previewErrors[pageNumber] ? <><FileText size={25} /><span>{previewErrors[pageNumber].message}</span>{previewErrors[pageNumber].code === 'PREVIEW_CAPACITY' && <button className="ocr-button" data-testid="release-preview-cache" disabled={locked} onClick={() => void releasePreviewCache()}>{tr({ ja: 'プレビューを解放してこのページを再読込', en: 'Free previews and reload this page', 'zh-CN': '释放预览并重新加载此页' })}</button>}</> : <><LoaderCircle className="spin" size={25} /><span>{tr({ ja: 'ページを準備しています', en: 'Preparing page', 'zh-CN': '正在准备页面' })}</span></>}</div>}
         </div>
       </main>}
       {session && <aside className="ocr-inspector" aria-label={tr({ ja: '指示と注釈', en: 'Instruction and annotations', 'zh-CN': '指令与注释' })}>

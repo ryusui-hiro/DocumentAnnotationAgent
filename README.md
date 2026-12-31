@@ -64,6 +64,8 @@ The website is a static GitHub Pages app. Files are processed in your browser; p
 | Annotated PDF / PNG / JSON / CSV / Markdown | Yes | Yes |
 | Native DOCX / PPTX exports; spreadsheet cell workflows | Connect a document API server | Supported in the relevant local workflows |
 
+In the browser document workspace, PDFs open page by page, with the selected page prioritized. The browser accepts up to 120 pages and limits cached preview SVG data to 128 MiB per PDF. If a page runs out of preview capacity, choose **Free previews and reload this page**. This discards derived previews, not the source, annotations or previously verified layout hashes; a changed rerender is refused. Split larger PDFs or use a connected document server.
+
 Browser Office previews do not preserve the original page layout. They make the content available for annotation and extraction. For native Office output or Codex, run the local version or enter an accessible **Document server** URL in Settings. GitHub Pages itself cannot start a CLI. A remote document server must allow the Pages origin through CORS; use HTTPS and authentication when exposing one remotely.
 
 ## Run locally

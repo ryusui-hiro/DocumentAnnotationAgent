@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { convertDocumentBuffer } from '../server/documentConversion';
-import { humanReviewed, parseAnnotationFile, placeAnnotations, toRecord, toWebAnnotation } from './annotationContract';
+import { annotationEvidencePages, humanReviewed, parseAnnotationFile, placeAnnotations, toRecord, toWebAnnotation } from './annotationContract';
 import { elementName, flagUngrounded, groundBlock, readPageElements, type PageElements } from './pageElements';
 import type { PaperBlock, PaperOcrDemo, PaperPageResult } from './paperOcrTypes';
 import { parseShape, shapeBox, withBox } from './shapes';
@@ -167,4 +167,46 @@ test('worksheet text uses the anchor of the entire tspan run before scaling', ()
   assert.equal(groundBlock({ ...cell, bbox: { ...cell.bbox, x: 0.32 } }, page).state, 'elsewhere');
   const center = page[1].boundingBox;
   assert.ok(Math.abs(center.x + center.width / 2 - 0.308) < 0.01);
+});
+
+test('a progressive preview never treats an unrendered page layout as a matching saved layout', () => {
+  const annotated = session([block('old', { source: 'manual', editedByHuman: true })]);
+  const saved = parseAnnotationFile(JSON.stringify(annotated));
+  const pending = session([], { progressivePreview: true });
+  delete pending.document.pages[0]!.layoutHash;
+  const review = placeAnnotations(pending, saved, new Map(), reasons, fresh)!;
+  assert.equal(review.review, 1);
+  assert.equal(review.session.pages[0]!.blocks[0]!.uncertain, true);
+  const legacy = structuredClone(saved); delete legacy[0]!.layoutHash;
+  assert.equal(placeAnnotations(pending, legacy, new Map(), reasons, fresh)!.review, 1);
+  pending.document.pages[0]!.layoutHash = 'layout-1';
+  assert.equal(placeAnnotations(pending, saved, new Map(), reasons, fresh)!.review, 0);
+  pending.document.pages[0]!.layoutHash = 'another-layout';
+  assert.equal(placeAnnotations(pending, saved, new Map(), reasons, fresh)!.review, 1);
+});
+
+
+test('a preserved layout hash cannot confirm an annotation against a mismatching regenerated preview', () => {
+  const original = session([block('saved-mismatch', { source: 'manual', editedByHuman: true })], { progressivePreview: true });
+  const records = parseAnnotationFile(JSON.stringify(original));
+  const changed = session([], { progressivePreview: true });
+  changed.document.pages[0]!.layoutMismatch = true;
+  const result = placeAnnotations(changed, records, new Map(), reasons, fresh)!;
+  assert.equal(result.review, 1);
+  assert.equal(result.session.pages[0]!.blocks[0]!.uncertain, true);
+  assert.equal(result.session.document.pages[0]!.layoutHash, 'layout-1', 'the previous verified identity is retained, not replaced');
+});
+
+test('only exact-source progressive PDF annotations narrow evidence to their valid physical pages', () => {
+  const source = session([block('only-page-1', { source: 'manual', editedByHuman: true })], { progressivePreview: true });
+  const saved = parseAnnotationFile(JSON.stringify(source));
+  assert.deepEqual(annotationEvidencePages(source.document, saved), [1]);
+  const second = { ...saved[0]!, pageNumber: 2 };
+  assert.deepEqual(annotationEvidencePages(source.document, [saved[0]!, second, second, { ...second, pageNumber: 99 }]), [1, 2]);
+  assert.deepEqual(annotationEvidencePages(source.document, [saved[0]!, { ...second, sourceSha256: 'b'.repeat(64) }]), [1]);
+  const changed = { ...source.document, sourceHash: 'b'.repeat(64), pages: [...source.document.pages].reverse() };
+  assert.equal(annotationEvidencePages(changed, saved), undefined, 'same filename, different source/order must keep quote relocation');
+  assert.equal(annotationEvidencePages(source.document, saved.map(item => ({ ...item, sourceSha256: undefined }))), undefined);
+  assert.equal(annotationEvidencePages({ ...source.document, progressivePreview: false }, saved), undefined);
+  assert.equal(annotationEvidencePages({ ...source.document, fileType: 'xlsx' }, saved), undefined);
 });

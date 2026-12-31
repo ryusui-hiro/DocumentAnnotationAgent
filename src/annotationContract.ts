@@ -157,6 +157,18 @@ export function parseAnnotationFile(text: string): Saved[] {
   return saved;
 }
 
+/** Browser progressive PDF previews are raster images. For annotations with
+ * an exact source hash, confirm only the referenced physical pages, rather
+ * than requiring unrelated pages to render. Other documents retain the
+ * full-document quote relocation path. Undefined means no narrowing. */
+export function annotationEvidencePages(document: PaperOcrDemo['document'], saved: readonly Saved[]): number[] | undefined {
+  if (!document.progressivePreview || document.fileType !== 'pdf' || !document.sourceHash) return undefined;
+  const own = saved.filter(entry => entry.sourceSha256 === document.sourceHash);
+  if (!own.length) return undefined;
+  const valid = new Set(document.pages.map(page => page.pageNumber));
+  return [...new Set(own.map(entry => entry.pageNumber).filter(page => valid.has(page)))].sort((a, b) => a - b);
+}
+
 export type PlacementReasons = { moved: string; unsure: string };
 export type Placement = { session: PaperOcrDemo; added: number; kept: number; review: number; missing: number };
 
@@ -176,7 +188,7 @@ export function placeAnnotations(session: PaperOcrDemo, file: Saved[], elements:
     const saved = entry.selectors ? resolveSaved(entry, entry.selectors, document.pages.find((item) => item.pageNumber === entry.pageNumber), elements.get(entry.pageNumber) ?? []) : entry;
     if (!saved) { result.missing += 1; continue; }
     const page = document.pages.find((item) => item.pageNumber === saved.pageNumber);
-    const settled = own.length > 0 && page && !saved.selectors && (!saved.layoutHash || !page.layoutHash || saved.layoutHash === page.layoutHash);
+    const settled = own.length > 0 && page && !page.layoutMismatch && !saved.selectors && (!document.progressivePreview || Boolean(page.layoutHash)) && (!saved.layoutHash || !page.layoutHash || saved.layoutHash === page.layoutHash);
     let number = saved.pageNumber; let block: PaperBlock = saved.run.model ? { ...saved.block, run: saved.run } : saved.block;
     if (!settled) {
       const order = [saved.pageNumber, ...document.pages.map((item) => item.pageNumber).filter((item) => item !== saved.pageNumber)];

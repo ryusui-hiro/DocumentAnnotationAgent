@@ -146,6 +146,8 @@ export interface ConvertedPage {
   warningCount: number;
   /** Hash of the rendered page; it changes when a converter update moves text on the same file. */
   layoutHash?: string;
+  /** A rerender did not match the preserved verified hash. Do not auto-confirm placement. */
+  layoutMismatch?: boolean;
 }
 
 /** Which converter produced the page images and positions that annotations are placed on. */
@@ -166,6 +168,8 @@ export interface ConvertedDocument {
   pages: ConvertedPage[];
   demo: boolean;
   converter?: ConverterIdentity;
+  /** Browser PDF preview: page geometry is known; SVGs and their layout hashes arrive on demand. */
+  progressivePreview?: boolean;
   /** Browser Excel imports only: how many sheets Excel hides and whether they were included. */
   worksheets?: WorksheetScope;
 }
