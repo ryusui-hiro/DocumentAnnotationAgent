@@ -176,7 +176,7 @@ export function placeAnnotations(session: PaperOcrDemo, file: Saved[], elements:
     const saved = entry.selectors ? resolveSaved(entry, entry.selectors, document.pages.find((item) => item.pageNumber === entry.pageNumber), elements.get(entry.pageNumber) ?? []) : entry;
     if (!saved) { result.missing += 1; continue; }
     const page = document.pages.find((item) => item.pageNumber === saved.pageNumber);
-    const settled = own.length > 0 && page && !saved.selectors && (!saved.layoutHash || !page.layoutHash || saved.layoutHash === page.layoutHash);
+    const settled = own.length > 0 && page && !saved.selectors && (!document.progressivePreview || Boolean(page.layoutHash)) && (!saved.layoutHash || !page.layoutHash || saved.layoutHash === page.layoutHash);
     let number = saved.pageNumber; let block: PaperBlock = saved.run.model ? { ...saved.block, run: saved.run } : saved.block;
     if (!settled) {
       const order = [saved.pageNumber, ...document.pages.map((item) => item.pageNumber).filter((item) => item !== saved.pageNumber)];
