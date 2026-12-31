@@ -14,6 +14,8 @@ Tell Astra what matters in a document. Watch annotations arrive, refine them by 
 
 Open a video and choose **Measure human or robot pose** to mark elbows, knees, robot links or gripper tips. On desktop you can explicitly send up to three stills to Astra via Codex CLI for editable suggestions. Save projected angles, target errors and image coordinates to a CSV or notebook.
 
+Save unfinished points with **Save work**. Reopen the original clip and use **Resume work** to restore edits and original suggestions. Experiment reports link to their evidence and can be exported as Word files.
+
 Open **Experiments** to compare up to two local CSV logs, check the original measurement rows and attach notes to intervals. Try a synthetic servo trace or two [UCI recordings](https://doi.org/10.24432/C5M89N). You can link extracted datasheet values, align a local video manually, and save a notebook as JSON. The notebook uses explicit file saves. Generating a Japanese analysis with Opus is optional and requires confirmation. [Guide and supporting research (Japanese)](docs/robot-lab.ja.md)
 
 ## A 30-second tour

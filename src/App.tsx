@@ -2,7 +2,7 @@ import { STATIC_BUILD, assetUrl } from './runtime';
 import { createDocumentRunScope } from './documentRunScope';
 import { readResponseJson } from './responseJson';
 import { translate as t, tr, useI18n, languages, type UiLanguage } from './i18n';
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent as ReactDragEvent, type PointerEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent as ReactDragEvent, type PointerEvent } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -864,6 +864,25 @@ function App() {
     setWorkspaceSaveFailed(!persisted);
     return persisted;
   };
+
+  // Two animation frames are not a React commit barrier. Enqueue the save alongside
+  // the final review state so the snapshot already contains its pending candidates.
+  const [runSaves, setRunSaves] = useState<Array<{
+    documentId: string; fileName: string; isCurrent: () => boolean; resolve: () => void;
+  }>>([]);
+  const saveRunAfterCommit = ({ documentId, fileName }: ConvertedDocument, isCurrent: () => boolean) =>
+    new Promise<void>(resolve => setRunSaves(queue => [...queue, { documentId, fileName, isCurrent, resolve }]));
+
+  useLayoutEffect(() => {
+    if (!runSaves.length) return;
+    for (const request of runSaves) {
+      if (request.isCurrent() && documentWorkspaceStateRef.current.documentId === request.documentId) {
+        saveActiveDocumentWorkspace(request.fileName);
+      }
+      request.resolve();
+    }
+    setRunSaves(queue => queue.filter(request => !runSaves.includes(request)));
+  }, [runSaves]);
 
   const autoSaveDocumentWorkspace = (fileName: string) => {
     const documentId = documentWorkspaceStateRef.current.documentId;
@@ -3391,9 +3410,8 @@ function App() {
         persistRunHistoryEntry({ ...activeAgentRunRef.current, status: finalStatus, endedAt: Date.now(), completedPages, summary: runSummary });
         activeAgentRunRef.current = null;
       }
-      await waitForRender();
+      await saveRunAfterCommit(documentData, isCurrent);
       if (!isCurrent()) return;
-      saveActiveDocumentWorkspace(documentData.fileName);
       return { status: finalStatus === 'error' ? 'error' : finalStatus === 'waiting' ? 'waiting' : 'complete', completedPages: invocationCompletedPages, totalPages: runTotalPages };
     } catch (error) {
       if (!isCurrent()) return;
@@ -3405,9 +3423,8 @@ function App() {
         persistRunHistoryEntry({ ...activeAgentRunRef.current, status: 'error', endedAt: Date.now(), summary: detail });
         activeAgentRunRef.current = null;
       }
-      await waitForRender();
+      await saveRunAfterCommit(documentData, isCurrent);
       if (!isCurrent()) return;
-      saveActiveDocumentWorkspace(documentData.fileName);
       return { status: 'error', completedPages, totalPages: runTotalPages };
     } finally {
       if (isCurrent()) {

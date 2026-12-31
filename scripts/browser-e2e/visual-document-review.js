@@ -765,6 +765,20 @@ async (page) => {
     check(planText.includes('ローカル下書き'), 'the plan was not visibly produced by the provider-free local planner');
     check(planText.includes('Annotation Task'), 'the structured task plan is not visible');
 
+    // Verify persistence at the first committed review UI. Waiting for extra animation
+    // frames can hide an autosave that writes the previous render's empty candidate list.
+    if (scenario.action === 'correct') await page.evaluate((fixture) => {
+      const observer = new MutationObserver(() => {
+        const status = document.querySelector('section[aria-label="Agent Activity"] .agent-status-pill')?.textContent?.trim();
+        if (status !== '確認待ち' || document.querySelectorAll('.candidate-section .candidate-list .candidate-card').length !== 2) return;
+        observer.disconnect();
+        const base = JSON.parse(localStorage.getItem(`annotation-studio:annotations:${fixture.fileName}`) || 'null');
+        const state = base?.workspaceKey ? JSON.parse(localStorage.getItem(base.workspaceKey) || 'null') : null;
+        window.__reviewSavedOnCommit = state?.sourceHash === fixture.sourceHash
+          && state.documentAnnotations?.filter(record => record.status === 'needs_review').length === 2;
+      });
+      observer.observe(document.body, { subtree: true, childList: true, characterData: true });
+    }, demo);
     await page.locator('.page-run-button').click();
     await page.waitForFunction(() => {
       const status = document.querySelector('section[aria-label="Agent Activity"] .agent-status-pill')?.textContent?.trim();
@@ -782,6 +796,7 @@ async (page) => {
     check(visitedPageNumbers.size === 1 && visitedPageNumbers.has(1), `the task should process only page 1; activity showed ${[...visitedPageNumbers].join(', ')}`);
 
     if (scenario.action === 'correct') {
+      check(await page.evaluate(() => window.__reviewSavedOnCommit), 'both review candidates must be saved when the review UI is committed');
       await page.waitForFunction((fixture) => {
         const baseKey = `annotation-studio:annotations:${fixture.fileName}`;
         const base = JSON.parse(localStorage.getItem(baseKey) || 'null');

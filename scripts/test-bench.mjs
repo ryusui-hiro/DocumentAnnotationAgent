@@ -5,7 +5,7 @@ import { chromium } from 'playwright';
 import { preview } from 'vite';
 import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-const out = 'output/fieldbook';
+const out = process.env.ASTRA_EVIDENCE ?? 'output/fieldbook';
 await mkdir(out, { recursive: true });
 const server = await preview({ preview: { host: '127.0.0.1', port: 0, open: false } });
 const origin = server.resolvedUrls.local[0];
@@ -18,6 +18,7 @@ try {
   page.setDefaultTimeout(8500);
   const error = [];
   const frameRequests = [];
+  const reports = [];
   const frameReview = {
     observations: '静止画で手先の位置が異なります。',
     uncertainty: '静止画の間の動きは不明です。',
@@ -47,6 +48,16 @@ try {
         return r.fulfill({ json: { ...frameReview, proposals: data.frames.map((_, i) => ({ points: i === 2 ? null : points })) } });
       }
       return r.fulfill({ json: frameReview });
+    }
+    if (u.pathname === '/api/ai/evidence-report') {
+      reports.push(r.request().postDataJSON());
+      return r.fulfill({
+        json: {
+          model: 'test-model',
+          title: '測定結果',
+          sections: [{ heading: '観察', text: '【事実】未確認の測定 [3]', citations: [3] }],
+        },
+      });
     }
     if (u.pathname.startsWith('/api/ai/')) {
       error.push('Unexpected AI request');
@@ -98,17 +109,17 @@ try {
   await page.locator('.bn-event').first().click();
   await btn('最寄りの測定点へ').click();
   await btn('13行目と合わせる').waitFor();
+  await page.locator('.bn-video input[type=file]').dispatchEvent('cancel', { bubbles: true });
+  assert.ok(await page.locator('.bn-dialog').isVisible());
   await shot('video');
   await page.getByTestId('frame-preview').click();
   await page.getByTestId('frame-send').waitFor();
-  const stills = await page
-    .locator('.bn-video .bn-stills figure')
-    .evaluateAll((figures) =>
-      figures.map((figure) => ({
-        t: parseFloat(figure.querySelector('figcaption').textContent),
-        src: figure.querySelector('img').src,
-      })),
-    );
+  const stills = await page.locator('.bn-video .bn-stills figure').evaluateAll((figures) =>
+    figures.map((figure) => ({
+      t: parseFloat(figure.querySelector('figcaption').textContent),
+      src: figure.querySelector('img').src,
+    })),
+  );
   assert.ok(stills.length >= 1 && stills.length <= 3);
   assert.ok(
     stills.every(({ src, t }, i) => src.startsWith('data:image/jpeg;base64,') && Number.isFinite(t) && (!i || t > stills[i - 1].t)),
@@ -140,6 +151,7 @@ try {
   await page.locator('.bn-note textarea').first().fill('要再確認');
   await shot('note');
   const snapshot = JSON.parse(await save(page.locator('.bn-header button[title]'), 'trial.json'));
+  assert.deepEqual(snapshot.selection, { trial: 1, line: 13 });
   assert.equal(snapshot.notes.length, 2);
   const [ai, manual] = snapshot.notes;
   assert.deepEqual([ai.trial, ai.key, ai.start, ai.end, ai.label], [1, 'current_mA', 11, 11, 'unclear']);
@@ -153,6 +165,7 @@ try {
   );
   assert.match(intervals, /要再確認/);
   assert.match(intervals, /"gap"/);
+  await page.getByTestId('bench-saved').click();
   await btn('ロボット把持（UCI）').click();
   await page
     .locator('.bn-series')
@@ -163,12 +176,39 @@ try {
   assert.match(await page.locator('.bn-stats').innerText(), /79/);
   await input.setInputFiles(join(out, 'trial.json'));
   await page.locator('.bn-note textarea').nth(1).waitFor();
+  assert.match(await page.locator('.bn-quick b').first().innerText(), /CSV L13/);
   assert.equal(await page.locator('.bn-note textarea').first().inputValue(), '要再確認');
   assert.equal(await page.locator('.bn-note textarea').nth(1).inputValue(), ai.note);
   await page.locator('.bench-report-trigger').click();
   const md = await save(page.locator('.bench-report footer button').first(), 'local.md');
   assert.match(md, /要再確認/);
-  await page.locator('.bench-report header button').click();
+  const report = page.locator('.bench-report');
+  await report.locator('li input').nth(1).uncheck();
+  await report.locator('footer input').check();
+  await report.locator('.bench-report-send').click();
+  await report.locator('article').waitFor();
+  assert.equal(reports.length, 1);
+  assert.deepEqual(
+    reports[0].evidence.slice(0, 2).map((r) => r.id),
+    [1, 3],
+  );
+  assert.ok(reports[0].evidence.every((r) => !('source' in r)));
+  await report.locator('.bench-cite').click();
+  assert.ok(await report.locator('[data-evidence="3"]').evaluate((el) => el === document.activeElement));
+  await report.locator('header button').click();
+  await page.locator('.bn-note textarea').first().fill('updated after report');
+  await page.locator('.bench-report-trigger').click();
+  await report.getByRole('status').waitFor();
+  const previous = await save(report.locator('footer button').first(), 'snapshot.md');
+  assert.match(previous, /AI に未送信/);
+  assert.match(previous, /要再確認/);
+  assert.doesNotMatch(previous, /updated after report/);
+  const [docx] = await Promise.all([page.waitForEvent('download'), page.getByTestId('bench-word').click()]);
+  assert.ok(docx.suggestedFilename().endsWith('.docx'));
+  await report.locator('header button').click();
+  await page.locator('.bn-note textarea').first().fill('要再確認');
+  await save(page.locator('.bn-header button[title]'), 'recheck.json');
+  await page.getByTestId('bench-saved').click();
   await btn('ロボットツール').click();
   await shot('tools');
   assert.ok(
@@ -220,6 +260,7 @@ try {
     v.currentTime = 1.5;
     await new Promise((ok) => v.addEventListener('seeked', ok, { once: true }));
   });
+  assert.ok(!(await page.locator('.ocr-model').first().innerText()).includes('Opus'));
   await id('pose-launch').click();
   await id('pose-goal').fill('105');
   await id('pose-band').fill('6');
@@ -230,8 +271,13 @@ try {
   assert.ok(trackCsv.split('\n').length > 200);
   assert.equal(frameRequests.length, 1, 'local track analysis must be offline');
   await id('pose-joint').selectOption('gripper');
-  await id('pose-goal').fill('95');
+  await id('pose-goal').fill('90');
   await id('pose-band').fill('5');
+  await id('pose-goal').fill('');
+  await id('pose-goal').fill('95');
+  assert.equal(await id('pose-band').inputValue(), '5');
+  await id('pose-resume-file').dispatchEvent('cancel', { bubbles: true });
+  assert.ok(await page.locator('.ps-dialog').isVisible());
   await id('pose-send').click();
   await id('pose-proposals').waitFor();
   assert.equal(frameRequests.length, 2);
@@ -242,7 +288,22 @@ try {
   );
   assert.ok((await id('pose-stats').innerText()).includes('2 / 3'));
   await id('pose-sensitive').waitFor();
+  await page.locator('.ps-previews button').first().click();
   await page.locator('.ps-editor + .ps-row button').nth(2).click();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Escape');
+  await page.locator('.ps-warn').waitFor();
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => document.activeElement?.dataset.testid === 'pose-points');
+  const nudge = JSON.parse(await save(id('pose-save'), 'nudge.astra.json')).runs[0].pose;
+  assert.equal(nudge.rows[0].source, 'corrected');
+  assert.ok(Math.abs(nudge.rows[0].points[2].x - 0.5 - 1 / 640) < 1e-9);
+  assert.equal(nudge.review.proposals[0].points[2].x, 0.5);
+  await id('pose-undo').click();
+  const undone = JSON.parse(await save(id('pose-save'), 'undo.astra.json')).runs[0].pose;
+  assert.equal(undone.rows[0].source, 'astra');
+  await id('pose-redo').click();
+  await shot('pose-lens');
   const box = await id('pose-points').boundingBox();
   await id('pose-points').click({ position: { x: box.width * 0.55, y: box.height * 0.22 } });
   const result = await save(id('pose-csv'), 'revised.csv');
@@ -253,6 +314,15 @@ try {
   assert.equal(first[headers.indexOf('source_corrected')], '1');
   assert.equal(second[headers.indexOf('angle_deg')], '90');
   assert.equal(missing[headers.indexOf('angle_deg')], '');
+  await id('pose-goal').fill('');
+  await id('pose-goal').pressSequentially('1e');
+  assert.ok((await id('pose-save').isDisabled()) && (await id('pose-open').isDisabled()));
+  await id('pose-goal').fill('95');
+  assert.equal(await id('pose-band').inputValue(), '5');
+  await id('pose-band').fill('');
+  await id('pose-band').pressSequentially('-');
+  assert.ok((await id('pose-save').isDisabled()) && (await id('pose-csv').isDisabled()));
+  await id('pose-band').fill('5');
   await id('pose-open').click();
   await page.locator('.bn-note textarea').waitFor();
   assert.match(await page.locator('.bn-note textarea').inputValue(), /RMSE/);
@@ -267,6 +337,31 @@ try {
   await page.locator('.ps-warn').waitFor();
   await page.locator('.ps-warn button').first().click();
   assert.ok(await id('pose-points').isVisible());
+  const saved = JSON.parse(await save(id('pose-save'), 'unfinished.astra.json'));
+  assert.equal(saved.runs[0].pose.rows[2].points.length, 1);
+  assert.deepEqual(saved.selection, { trial: 0, line: 4 });
+  assert.ok(!JSON.stringify(saved).includes('data:image/'));
+  await id('pose-saved').click();
+  await page.keyboard.press('Escape');
+  await page.locator('.ps-dialog').waitFor({ state: 'hidden' });
+  await id('pose-launch').click();
+  const mismatch = structuredClone(saved);
+  mismatch.runs[0].pose.video.hash = '0'.repeat(64);
+  await importFile(id('pose-resume'), {
+    name: 'other.astra.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(mismatch)),
+  });
+  await page.locator('.ps-dialog [role=alert]').filter({ hasText: /一致/ }).waitFor();
+  assert.equal(await id('pose-joint').inputValue(), 'rightElbow');
+  await importFile(id('pose-resume'), join(out, 'unfinished.astra.json'));
+  await id('pose-proposals').waitFor();
+  assert.equal(await id('pose-joint').inputValue(), 'gripper');
+  assert.equal(await id('pose-goal').inputValue(), '95');
+  assert.equal(await id('pose-time').nth(2).getAttribute('aria-pressed'), 'true');
+  assert.match(await page.locator('.ps-previews button').last().innerText(), /1\/3/);
+  assert.ok(await id('pose-open').isDisabled());
+  await shot('pose-resume');
   assert.equal(frameRequests.length, 2);
   assert.deepEqual(error, []);
   console.log('Bench E2E passed');

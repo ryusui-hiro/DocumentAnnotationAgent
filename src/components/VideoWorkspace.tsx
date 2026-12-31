@@ -12,7 +12,7 @@ import type { AppSettings, PoseTrack, ProviderId, TokenUsage, VeteranAspect, Vet
 import { buildMotionSeries, idleIntervals, motionMetricCatalog, scoreVeteranLikeness, trackCycles, type MotionFeatures, type MotionMetricKey } from '../videoMotion';
 import { poseTrackSchema, referenceFeatures, type VideoAnalysisResult } from '../videoAnalysis';
 import { modelCapabilities, videoCapableModelLabels, videoUnavailableReason } from '../modelCapabilities';
-import { blobToDataUrl, clipRecordingSupported, createMediaPipePoseEstimator, drawSkeleton, estimatePoseTrack, frameTimes, recordSegmentClip, sampleFrames, trustedVideoSource } from '../videoPose';
+import { PoseDurationError, parseTimeRange, resolveVideoDuration, blobToDataUrl, clipRecordingSupported, createMediaPipePoseEstimator, drawSkeleton, estimatePoseTrack, frameTimes, recordSegmentClip, sampleFrames, trustedVideoSource } from '../videoPose';
 import './video-workspace.css';
 
 const PoseStudio = lazy(() => import('../bench/PoseStudio'));
@@ -79,6 +79,8 @@ export default function VideoWorkspace({ session, settings, apiKey, headerSlot, 
   const referenceInput = useRef<HTMLInputElement>(null);
   const keypointInput = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const durationProbe = useRef<AbortController | null>(null);
+  useEffect(() => () => durationProbe.current?.abort(), [session.url]);
   const [poseTime, setPoseTime] = useState<number | null>(null);
   const [time, setTime] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -106,7 +108,7 @@ export default function VideoWorkspace({ session, settings, apiKey, headerSlot, 
 
   const series = useMemo(() => session.track ? buildMotionSeries(session.track) : null, [session.track]);
   const cycles = useMemo(() => series ? trackCycles(series) : null, [series]);
-  const idle = useMemo(() => series ? idleIntervals(series.t, series.handSpeed) : [], [series]);
+  const idle = useMemo(() => series ? idleIntervals(series.t, series.handSpeed, undefined, undefined, series.tracked) : [], [series]);
   const trackedShare = series ? series.tracked.filter(Boolean).length / Math.max(1, series.tracked.length) : 0;
   const duration = session.durationS || (series ? series.t.at(-1) ?? 0 : 0);
   const segments = session.segments;
@@ -131,6 +133,9 @@ export default function VideoWorkspace({ session, settings, apiKey, headerSlot, 
     veteran: tr({ ja: '熟練', en: 'Veteran', 'zh-CN': '熟练' }), developing: tr({ ja: '習熟中', en: 'Developing', 'zh-CN': '熟练中' }),
     novice: tr({ ja: '未熟', en: 'Novice', 'zh-CN': '新手' }), unclear: tr({ ja: '判定不可', en: 'Unclear', 'zh-CN': '无法判断' }),
   })[value];
+  const assessmentLabel = (segment: VideoSegmentAnnotation) => segment.detail.assessment === 'unclear'
+    ? assessmentName('unclear')
+    : assessmentName(segment.detail.assessment) + ' ' + Math.round(segment.detail.veteranLikeness * 100);
   const aspectName = (value: VeteranAspect) => ({
     posture: tr({ ja: '姿勢', en: 'Posture', 'zh-CN': '姿势' }), timing: tr({ ja: 'タイミング', en: 'Timing', 'zh-CN': '节奏' }),
     economy: tr({ ja: '無駄のなさ', en: 'Economy', 'zh-CN': '经济性' }), consistency: tr({ ja: '一貫性', en: 'Consistency', 'zh-CN': '一致性' }),
@@ -143,6 +148,7 @@ export default function VideoWorkspace({ session, settings, apiKey, headerSlot, 
     if (!video || !canvas) return;
     let frame = 0;
     const render = () => {
+      cancelAnimationFrame(frame);
       const rect = video.getBoundingClientRect();
       const ratio = window.devicePixelRatio || 1;
       // Fit the overlay to the letterboxed picture inside the element.
@@ -150,7 +156,7 @@ export default function VideoWorkspace({ session, settings, apiKey, headerSlot, 
       const width = Math.min(rect.width, rect.height * aspect); const height = width / aspect;
       canvas.style.width = `${width}px`; canvas.style.height = `${height}px`;
       canvas.style.left = `${(rect.width - width) / 2}px`; canvas.style.top = `${(rect.height - height) / 2}px`;
-      if (canvas.width !== Math.round(width * ratio)) { canvas.width = Math.round(width * ratio); canvas.height = Math.round(height * ratio); }
+      if (canvas.width !== Math.round(width * ratio) || canvas.height !== Math.round(height * ratio)) { canvas.width = Math.round(width * ratio); canvas.height = Math.round(height * ratio); }
       const context = canvas.getContext('2d');
       if (context) {
         context.setTransform(ratio, 0, 0, ratio, 0, 0);
@@ -159,7 +165,7 @@ export default function VideoWorkspace({ session, settings, apiKey, headerSlot, 
       setTime(video.currentTime);
       if (!video.paused) frame = requestAnimationFrame(render);
     };
-    const onPlay = () => { setPlaying(true); frame = requestAnimationFrame(render); };
+    const onPlay = () => { setPlaying(true); render(); };
     const onPause = () => { setPlaying(false); render(); };
     video.addEventListener('play', onPlay); video.addEventListener('pause', onPause);
     video.addEventListener('seeked', render); video.addEventListener('loadeddata', render);
@@ -189,6 +195,17 @@ export default function VideoWorkspace({ session, settings, apiKey, headerSlot, 
     focusSegment(after);
   };
   const update = (change: (value: VideoSession) => VideoSession) => onUpdate(session.id, change);
+  const loadVideoMetadata = async (video: HTMLVideoElement) => {
+    const probe = new AbortController();
+    durationProbe.current?.abort(); durationProbe.current = probe;
+    const src = video.currentSrc;
+    try {
+      const durationS = await resolveVideoDuration(video, probe.signal);
+      if (!probe.signal.aborted && src === video.currentSrc) update(value => ({ ...value, durationS, width: video.videoWidth, height: video.videoHeight }));
+    } catch {
+      if (!probe.signal.aborted && src === video.currentSrc) setError(tr({ ja: '動画の長さを確認できません。MP4（H.264）で保存して開き直してください。', en: 'Cannot read the video duration. Save as MP4 (H.264) and try again.', 'zh-CN': '无法读取视频时长。请保存为 MP4（H.264）后重试。' }));
+    }
+  };
   const decide = (segment: VideoSegmentAnnotation, decision: VideoReviewDecision) => {
     update((value) => ({ ...value, segments: value.segments.map((item) => item.id === segment.id ? reviewVideoSegment(item, decision) : item).sort((a, b) => a.timeRange.start - b.timeRange.start) }));
     setEditing(null);
@@ -196,9 +213,9 @@ export default function VideoWorkspace({ session, settings, apiKey, headerSlot, 
   const startEditing = (segment: VideoSegmentAnnotation) => setEditing({ id: segment.id, label: segment.label, start: segment.timeRange.start.toFixed(2), end: segment.timeRange.end.toFixed(2), assessment: segment.detail.assessment, note: segment.note });
   const saveCorrection = (segment: VideoSegmentAnnotation) => {
     if (!editing) return;
-    const start = Number(editing.start); const end = Number(editing.end);
-    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start || end > duration + 0.01) { setError(tr({ ja: '開始は終了より前に、動画の長さの範囲で入力してください。', en: 'Enter a start before the end, within the video length.', 'zh-CN': '请输入早于结束时间、且在视频长度内的开始时间。' })); return; }
-    decide(segment, { action: 'correct', patch: { label: editing.label, note: editing.note, timeRange: { start, end }, assessment: editing.assessment } });
+    const timeRange = parseTimeRange(editing.start, editing.end, duration);
+    if (!timeRange) { setError(tr({ ja: '開始は終了より前に、動画の長さの範囲で入力してください。', en: 'Enter a start before the end, within the video length.', 'zh-CN': '请输入早于结束时间、且在视频长度内的开始时间。' })); return; }
+    decide(segment, { action: 'correct', patch: { label: editing.label, note: editing.note, timeRange, assessment: editing.assessment } });
   };
 
   const stop = () => abortRef.current?.abort();
@@ -209,7 +226,7 @@ export default function VideoWorkspace({ session, settings, apiKey, headerSlot, 
     setTask({ kind: target === 'main' ? 'pose' : 'reference', label: tr({ ja: '姿勢推定の準備中', en: 'Loading the pose model', 'zh-CN': '正在加载姿态模型' }) });
     let estimator: Awaited<ReturnType<typeof createMediaPipePoseEstimator>> | undefined;
     try {
-      estimator = await createMediaPipePoseEstimator();
+      estimator = await createMediaPipePoseEstimator(abort.signal);
       const track = await estimatePoseTrack(url, estimator, {
         sampleFps: 10, signal: abort.signal,
         onProgress: (done, total) => setTask({ kind: target === 'main' ? 'pose' : 'reference', label: tr({ ja: '骨格を推定中', en: 'Estimating skeleton', 'zh-CN': '正在估计骨架' }), done, total }),
@@ -217,13 +234,24 @@ export default function VideoWorkspace({ session, settings, apiKey, headerSlot, 
       if (!track.frames.some((frame) => frame.keypoints)) throw new Error(tr({ ja: '人物を検出できませんでした。作業者の全身か上半身が映っている動画を選んでください。', en: 'No person was detected. Choose footage where the worker\'s body is visible.', 'zh-CN': '未检测到人物。请选择能看到作业者身体的视频。' }));
       if (target === 'main') update((value) => ({ ...value, track }));
       else update((value) => ({ ...value, reference: { label: file!.name, track, features: referenceFeatures(track) } }));
-    } catch (cause) { if (!abort.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause)); }
-    finally { estimator?.close(); if (target === 'reference') URL.revokeObjectURL(url); setTask(null); }
+    } catch (cause) {
+      if (abort.signal.aborted) return;
+      if (cause instanceof PoseDurationError) {
+        setError({
+          short: tr({ ja: '0.3秒以上の動画を選んでください。', en: 'Choose a video that is at least 0.3 seconds long.', 'zh-CN': '请选择时长至少为 0.3 秒的视频。' }),
+          long: tr({ ja: '骨格の推定は100分までです。動画を分割してから開いてください。', en: 'Split the video into clips of at most 100 minutes to estimate poses.', 'zh-CN': '请将视频拆分为不超过 100 分钟的片段，再进行姿态估计。' }),
+          unknown: tr({ ja: '動画の長さを読み取れません。MP4（H.264）で保存して開き直してください。', en: 'Cannot read the video duration. Save as MP4 (H.264) and try again.', 'zh-CN': '无法读取视频时长。请保存为 MP4（H.264）后重试。' }),
+        }[cause.reason]);
+      } else setError(cause instanceof Error ? cause.message : String(cause));
+    } finally { estimator?.close(); if (target === 'reference') URL.revokeObjectURL(url); setTask(null); }
   };
   const importKeypoints = async (file: File, target: 'main' | 'reference') => {
     setError('');
     try {
       const parsed = poseTrackSchema.safeParse(JSON.parse(await file.text()));
+      if (!parsed.success && parsed.error.issues.some(issue => issue.code === 'custom' || (issue.path[0] === 'frames' && issue.code === 'too_big'))) {
+        throw new Error(tr({ ja: '骨格の時刻は重複のない昇順にし、指定のサンプリング頻度で12,000点以内に収めてください。', en: 'Check that pose times increase strictly and the requested sampling rate gives at most 12,000 frames.', 'zh-CN': '请确保骨架时间严格递增，且按指定采样率不超过 12,000 帧。' }));
+      }
       if (!parsed.success) throw new Error(tr({ ja: 'BlazePose 33点形式の骨格JSONではありません。', en: 'This is not a 33-point BlazePose keypoint file.', 'zh-CN': '这不是 33 点 BlazePose 骨架 JSON。' }));
       const track = { ...parsed.data, source: 'imported' as const };
       if (target === 'main') update((value) => ({ ...value, track }));
@@ -285,7 +313,7 @@ export default function VideoWorkspace({ session, settings, apiKey, headerSlot, 
       ['id', 'start_s', 'end_s', 'duration_s', 'action', 'step', 'status', 'assessment', 'veteran_likeness', 'confidence', 'rationale', 'unverified_evidence', 'review_reason', ...metrics],
       ...segments.map((segment) => [
         segment.id, segment.timeRange.start.toFixed(2), segment.timeRange.end.toFixed(2), (segment.timeRange.end - segment.timeRange.start).toFixed(2), segment.label, segment.detail.step ?? '',
-        videoSegmentStatus(segment), segment.detail.assessment, segment.detail.veteranLikeness, segment.confidence ?? '',
+        videoSegmentStatus(segment), segment.detail.assessment, segment.detail.assessment === 'unclear' ? '' : segment.detail.veteranLikeness, segment.confidence ?? '',
         segment.detail.rationale.map((item) => `[${item.aspect}] ${item.claim}`).join(' '),
         segment.detail.rationale.flatMap((item) => item.evidence.filter((evidence) => evidence.verified === false).map((evidence) => `${evidence.metric}: claimed ${evidence.claimed}, measured ${evidence.value}`)).join('; '),
         segment.reviewReason ?? '', ...metrics.map((metric) => segment.detail.features[metric] ?? ''),
@@ -296,7 +324,7 @@ export default function VideoWorkspace({ session, settings, apiKey, headerSlot, 
   const exportTimestamps = () => {
     setExportOpen(false);
     const vtt = (seconds: number) => { const hours = Math.floor(seconds / 3600); const minutes = Math.floor((seconds % 3600) / 60); return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${(seconds % 60).toFixed(3).padStart(6, '0')}`; };
-    const chapters = ['WEBVTT', '', ...confirmed.flatMap((segment, index) => [`${index + 1}`, `${vtt(segment.timeRange.start)} --> ${vtt(segment.timeRange.end)}`, `${segment.label} — ${assessmentName(segment.detail.assessment)} ${Math.round(segment.detail.veteranLikeness * 100)}`, ''])].join('\n');
+    const chapters = ['WEBVTT', '', ...confirmed.flatMap((segment, index) => [`${index + 1}`, `${vtt(segment.timeRange.start)} --> ${vtt(segment.timeRange.end)}`, `${segment.label} — ${assessmentLabel(segment)}`, ''])].join('\n');
     const quoted = `'${session.fileName.replaceAll("'", "'\\''")}'`;
     const script = ['#!/bin/sh', '# Cuts the confirmed segments with ffmpeg. Run next to the source video.', ...confirmed.map((segment, index) => `ffmpeg -y -ss ${segment.timeRange.start.toFixed(3)} -to ${segment.timeRange.end.toFixed(3)} -i ${quoted} -c copy '${String(index + 1).padStart(2, '0')}-${safeExtractionName(segment.label)}.mp4'`)].join('\n');
     void import('jszip').then(async ({ default: JSZip }) => {
@@ -316,7 +344,9 @@ export default function VideoWorkspace({ session, settings, apiKey, headerSlot, 
         archive.file(`${String(index + 1).padStart(2, '0')}-${safeExtractionName(segment.label)}-${segment.timeRange.start.toFixed(1)}s.${extension}`, blob);
       }
       archive.file('segments.json', JSON.stringify(confirmed.map((segment) => videoSegmentRecord(session.id, undefined, segment)), null, 2));
-      download(await archive.generateAsync({ type: 'blob' }), `${baseName}-clips.zip`);
+      const zip = await archive.generateAsync({ type: 'blob' });
+      abort.signal.throwIfAborted();
+      download(zip, `${baseName}-clips.zip`);
     } catch (cause) { if (!abort.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause)); }
     finally { setTask(null); }
   };
@@ -339,30 +369,37 @@ export default function VideoWorkspace({ session, settings, apiKey, headerSlot, 
     event.preventDefault();
   };
 
-  const sparkline = (values: number[], max: number) => {
-    if (!series || !values.length || !duration) return '';
+  const sparkline = (values: number[], max: number, className: string) => {
+    if (!series || !values.length || !duration) return null;
     const step = Math.max(1, Math.floor(values.length / 600));
-    const points: string[] = [];
-    for (let index = 0; index < values.length; index += step) points.push(`${((series.t[index] - series.t[0]) / duration * 1000).toFixed(1)},${(30 - Math.min(1, values[index] / max) * 28).toFixed(1)}`);
-    return points.join(' ');
+    const runs: string[][] = [];
+    for (let i = 0; i < values.length; i++) {
+      if (!series.tracked[i]) continue;
+      if (!series.tracked[i - 1]) runs.push([]);
+      else if (i % step && series.tracked[i + 1]) continue;
+      runs.at(-1)!.push(`${(series.t[i] / duration * 1000).toFixed(1)},${(30 - Math.min(1, values[i] / max) * 28).toFixed(1)}`);
+    }
+    return runs.map((points, i) => points.length > 1 && <polyline key={i} points={points.join(' ')} className={className} />);
   };
   const percent = (seconds: number) => `${Math.min(100, Math.max(0, (seconds / Math.max(0.001, duration)) * 100))}%`;
   const taskProgress = task?.total ? Math.round(((task.done ?? 0) / task.total) * 100) : null;
   const trackLabel = !session.track ? '' : session.track.source === 'synthetic' ? tr({ ja: 'サンプルの正解骨格', en: 'Sample ground truth', 'zh-CN': '样本真实骨架' }) : session.track.source === 'imported' ? tr({ ja: '読み込んだ骨格', en: 'Imported keypoints', 'zh-CN': '导入的骨架' }) : 'MediaPipe Pose';
   const exportMenu = <div className="ocr-export-wrap" onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setExportOpen(false); }} onKeyDown={(event) => { if (event.key === 'Escape') setExportOpen(false); }}>
-    <button className={`ocr-button${exportReady ? ' ocr-dark' : ''}`} disabled={!segments.length || busy} onClick={() => setExportOpen(!exportOpen)} aria-haspopup="menu" aria-expanded={exportOpen} data-testid="video-export"><Download size={15} />{tr({ ja: '書き出す', en: 'Export', 'zh-CN': '导出' })}<ChevronDown size={13} /></button>
+    <button className={`ocr-button${exportReady ? ' ocr-dark' : ''}`} disabled={busy || (!segments.length && !session.track)} onClick={() => setExportOpen(!exportOpen)} aria-haspopup="menu" aria-expanded={exportOpen} data-testid="video-export"><Download size={15} />{tr({ ja: '書き出す', en: 'Export', 'zh-CN': '导出' })}<ChevronDown size={13} /></button>
     {exportOpen && <div className="ocr-export-menu" role="menu">
-      <div role="group" aria-label={tr({ ja: '確定した区間', en: 'Confirmed segments', 'zh-CN': '已确认的片段' })}>
-        <div className="ocr-export-group" aria-hidden="true"><span>{tr({ ja: '確定した区間', en: 'Confirmed segments', 'zh-CN': '已确认的片段' })}</span><b>{confirmed.length}</b></div>
-        {pending.length > 0 && <p className="ocr-export-caveat" aria-hidden="true"><CircleAlert size={12} />{tr({ ja: '要確認の{count}件は含まれません', en: '{count} awaiting review are left out', 'zh-CN': '不含待审核的 {count} 条' }, { count: pending.length })}</p>}
-        <button role="menuitem" disabled={!confirmed.length || !clipRecordingSupported()} onClick={() => void exportClips()}>{tr({ ja: '短いクリップ（ZIP）', en: 'Short clips (ZIP)', 'zh-CN': '短片段（ZIP）' })}</button>
-        <button role="menuitem" disabled={!confirmed.length} onClick={exportTimestamps}>{tr({ ja: 'タイムスタンプ（VTT・ffmpeg）', en: 'Timestamps (VTT, ffmpeg)', 'zh-CN': '时间戳（VTT、ffmpeg）' })}</button>
-      </div>
-      <div role="group" aria-label={tr({ ja: 'すべての区間', en: 'All segments', 'zh-CN': '全部片段' })}>
-        <div className="ocr-export-group" aria-hidden="true"><span>{tr({ ja: 'すべての区間', en: 'All segments', 'zh-CN': '全部片段' })}</span><b>{segments.length}</b></div>
-        <button role="menuitem" onClick={exportJson}>JSON</button><button role="menuitem" onClick={exportCsv}>CSV</button>
-        <button role="menuitem" disabled={!session.track} onClick={exportKeypoints}>{tr({ ja: '骨格キーポイント（JSON）', en: 'Keypoints (JSON)', 'zh-CN': '骨架关键点（JSON）' })}</button>
-      </div>
+      {!!segments.length && <>
+        <div role="group" aria-label={tr({ ja: '確定した区間', en: 'Confirmed segments', 'zh-CN': '已确认的片段' })}>
+          <div className="ocr-export-group" aria-hidden="true"><span>{tr({ ja: '確定した区間', en: 'Confirmed segments', 'zh-CN': '已确认的片段' })}</span><b>{confirmed.length}</b></div>
+          {pending.length > 0 && <p className="ocr-export-caveat" aria-hidden="true"><CircleAlert size={12} />{tr({ ja: '要確認の{count}件は含まれません', en: '{count} awaiting review are left out', 'zh-CN': '不含待审核的 {count} 条' }, { count: pending.length })}</p>}
+          <button role="menuitem" disabled={!confirmed.length || !clipRecordingSupported()} onClick={() => void exportClips()}>{tr({ ja: '短いクリップ（ZIP）', en: 'Short clips (ZIP)', 'zh-CN': '短片段（ZIP）' })}</button>
+          <button role="menuitem" disabled={!confirmed.length} onClick={exportTimestamps}>{tr({ ja: 'タイムスタンプ（VTT・ffmpeg）', en: 'Timestamps (VTT, ffmpeg)', 'zh-CN': '时间戳（VTT、ffmpeg）' })}</button>
+        </div>
+        <div role="group" aria-label={tr({ ja: 'すべての区間', en: 'All segments', 'zh-CN': '全部片段' })}>
+          <div className="ocr-export-group" aria-hidden="true"><span>{tr({ ja: 'すべての区間', en: 'All segments', 'zh-CN': '全部片段' })}</span><b>{segments.length}</b></div>
+          <button role="menuitem" onClick={exportJson}>JSON</button><button role="menuitem" onClick={exportCsv}>CSV</button>
+        </div>
+      </>}
+      <button role="menuitem" disabled={!session.track} onClick={exportKeypoints}>{tr({ ja: '骨格キーポイント（JSON）', en: 'Keypoints (JSON)', 'zh-CN': '骨架关键点（JSON）' })}</button>
     </div>}
   </div>;
 
@@ -385,13 +422,17 @@ export default function VideoWorkspace({ session, settings, apiKey, headerSlot, 
         <h2 id="vid-skeleton-heading"><span className={`vid-step-mark${session.track ? ' is-done' : ''}`}>{session.track ? <Check size={11} /> : '1'}</span>{tr({ ja: '骨格', en: 'Skeleton', 'zh-CN': '骨架' })}</h2>
         {session.track ? <dl className="vid-facts">
           <div><dt>{tr({ ja: '取得元', en: 'Source', 'zh-CN': '来源' })}</dt><dd>{trackLabel}</dd></div>
+          <div><dt>{tr({ ja: '骨格の記録頻度', en: 'Pose sample rate', 'zh-CN': '骨架采样率' })}</dt><dd>{Number(session.track.sampleFps.toFixed(3))} Hz</dd></div>
           <div><dt>{tr({ ja: '追跡率', en: 'Tracked', 'zh-CN': '跟踪率' })}</dt><dd className={trackedShare < 0.6 ? 'is-warn' : ''}>{Math.round(trackedShare * 100)}%</dd></div>
-          <div><dt>{tr({ ja: '周期', en: 'Cycle', 'zh-CN': '周期' })}</dt><dd>{cycles?.period ? `${cycles.period.toFixed(1)} s × ${Math.max(0, (cycles.boundaries.length ?? 1) - 1)}` : '—'}</dd></div>
+          <div><dt>{tr({ ja: '周期', en: 'Cycle', 'zh-CN': '周期' })}</dt><dd>{cycles?.period ? `${cycles.period.toFixed(1)} s × ${cycles.ranges?.length ?? 0}` : '—'}</dd></div>
           <div><dt>{tr({ ja: '作業する手', en: 'Working hand', 'zh-CN': '作业手' })}</dt><dd>{series?.dominant === 'left' ? tr({ ja: '左', en: 'Left', 'zh-CN': '左' }) : tr({ ja: '右', en: 'Right', 'zh-CN': '右' })}</dd></div>
-        </dl> : task?.kind === 'pose' ? null : <>
-          <button className={`ocr-button${primary === 'pose' ? ' ocr-dark' : ''}`} disabled={busy} onClick={() => void runPose('main')} data-testid="estimate-pose"><PersonStanding size={14} />{tr({ ja: '骨格を推定', en: 'Estimate skeleton', 'zh-CN': '估计骨架' })}</button>
-          <p className="vid-privacy"><Eye size={12} />{tr({ ja: '動画はこの端末で処理します。初回だけ姿勢モデル（9 MB）をGoogleから取得します。', en: 'The video stays on this device. The 9 MB pose model is downloaded from Google once.', 'zh-CN': '视频在本机处理。首次会从 Google 下载 9 MB 姿态模型。' })}</p>
-        </>}
+        </dl> : task?.kind === 'pose' ? null :
+          <button className={`ocr-button${primary === 'pose' ? ' ocr-dark' : ''}`} disabled={busy} onClick={() => void runPose('main')} data-testid="estimate-pose"><PersonStanding size={14} />{tr({ ja: '骨格を推定', en: 'Estimate skeleton', 'zh-CN': '估计骨架' })}</button>}
+        <p className="vid-privacy"><Eye size={12} />{tr({
+          ja: '姿勢推定は端末内で行い、標準モデル（約9 MB）はGoogleから取得します。MediaPipeは使用状況や処理性能の統計をGoogleに送ることがあります。',
+          en: 'Pose estimation runs on this device. The default model (about 9 MB) is downloaded from Google. MediaPipe may send usage and performance metrics to Google.',
+          'zh-CN': '姿态估计在本机进行。默认模型（约 9 MB）从 Google 下载。MediaPipe 可能会向 Google 发送使用情况和性能统计数据。',
+        })}</p>
         {(task?.kind === 'pose') && <div className="vid-task" role="status"><LoaderCircle className="spin" size={13} /><span>{task.label}{taskProgress !== null ? ` ${taskProgress}%` : ''}</span><button className="ocr-text-button" onClick={stop}>{tr({ ja: '停止', en: 'Stop', 'zh-CN': '停止' })}</button></div>}
         <div className="vid-inline-actions">
           <button className="ocr-text-button" disabled={busy} onClick={() => keypointInput.current?.click()}>{tr({ ja: '骨格JSONを読み込む', en: 'Import keypoints', 'zh-CN': '导入骨架 JSON' })}</button>
@@ -432,7 +473,8 @@ export default function VideoWorkspace({ session, settings, apiKey, headerSlot, 
       </div>
       <div className="vid-stage" ref={stageRef}>
         <video ref={videoRef} src={trustedVideoSource(session.url)} playsInline muted preload="auto" data-testid="video-player" onClick={togglePlay}
-          onLoadedMetadata={(event) => { const video = event.currentTarget; if (!session.durationS || !session.width) update((value) => ({ ...value, durationS: video.duration, width: video.videoWidth, height: video.videoHeight })); }} />
+          onLoadedMetadata={(event) => { if (Number.isFinite(event.currentTarget.duration) && (!session.durationS || !session.width)) void loadVideoMetadata(event.currentTarget); }}
+          onLoadedData={(event) => { if (event.currentTarget.duration === Infinity) void loadVideoMetadata(event.currentTarget); }} />
         <canvas ref={canvasRef} className="vid-overlay" aria-hidden="true" />
       </div>
       <div className="vid-timeline-wrap">
@@ -449,8 +491,8 @@ export default function VideoWorkspace({ session, settings, apiKey, headerSlot, 
           </div>
           {series && <svg className="vid-lane vid-signal" viewBox="0 0 1000 32" preserveAspectRatio="none" aria-hidden="true">
             {idle.map((interval) => <rect key={interval.start} x={interval.start / duration * 1000} width={(interval.end - interval.start) / duration * 1000} y="0" height="32" className="vid-idle" />)}
-            <polyline points={sparkline(series.handSpeed, 3)} className="vid-speed" />
-            <polyline points={sparkline(series.trunkFlexion, 90)} className="vid-trunk" />
+            {sparkline(series.handSpeed, 3, 'vid-speed')}
+            {sparkline(series.trunkFlexion, 90, 'vid-trunk')}
           </svg>}
           {cycles?.boundaries.map((boundary) => <i key={boundary} className="vid-cycle" style={{ left: percent(boundary) }} />)}
           <i className="vid-playhead" style={{ left: percent(time) }} />
@@ -490,16 +532,16 @@ export default function VideoWorkspace({ session, settings, apiKey, headerSlot, 
           return <article key={segment.id} data-segment-id={segment.id} className={`ocr-result vid-result is-${status}${open ? ' is-selected' : ''}${status === 'needs_review' ? ' needs-review' : ''}`} style={{ '--block-color': segment.color ?? '#6b7280' } as CSSProperties}>
             <button className="ocr-result-title" aria-expanded={open} onClick={() => { if (open) setSelectedId(null); else focusSegment(segment); }}>
               <span className="ocr-result-number">{index + 1}</span><b>{segment.label}</b>
-              <span className={`vid-badge is-${segment.detail.assessment}`}>{assessmentName(segment.detail.assessment)} {Math.round(segment.detail.veteranLikeness * 100)}</span>
+              <span className={`vid-badge is-${segment.detail.assessment}`}>{assessmentLabel(segment)}</span>
               {status === 'needs_review' ? <span className="ocr-review-badge">{tr({ ja: '要確認', en: 'Review', 'zh-CN': '待审核' })}</span> : status === 'rejected' ? <span className="ocr-result-origin is-rejected">{tr({ ja: '却下', en: 'Rejected', 'zh-CN': '已拒绝' })}</span> : status === 'approved' || status === 'corrected' ? <Check className="vid-confirmed" size={14} aria-label={status} /> : null}
               <ChevronDown size={14} />
             </button>
             <p className="vid-range">{formatTime(segment.timeRange.start)}–{formatTime(segment.timeRange.end)}</p>
             {open && <div className="ocr-result-detail vid-detail">
               {segment.reviewReason && status === 'needs_review' && <p className="ocr-review-reason"><CircleAlert size={13} />{segment.reviewReason}</p>}
-              <div className="vid-aspects" aria-label={tr({ ja: '計測した熟練度', en: 'Measured veteran-likeness', 'zh-CN': '测得的熟练度' })}>
+              {measured.assessment === 'unclear' ? <p className="vid-privacy">{tr({ ja: '骨格や手の動きを十分に計測できず、熟練度は判定できません。', en: 'Insufficient pose or movement data to assess this segment.', 'zh-CN': '骨架或运动数据不足，无法评估该片段。' })}</p> : <div className="vid-aspects" aria-label={tr({ ja: '計測した熟練度', en: 'Measured veteran-likeness', 'zh-CN': '测得的熟练度' })}>
                 {aspects.map((aspect) => <div key={aspect} className="vid-aspect"><span>{aspectName(aspect)}</span><i><b style={{ width: `${Math.round(measured.aspects[aspect] * 100)}%` }} /></i><em>{Math.round(measured.aspects[aspect] * 100)}</em></div>)}
-              </div>
+              </div>}
               {segment.detail.rationale.map((item, itemIndex) => <div className="vid-rationale" key={itemIndex}>
                 <h4>{aspectName(item.aspect)}</h4>
                 <p>{item.claim}</p>

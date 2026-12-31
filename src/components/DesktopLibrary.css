@@ -62,12 +62,12 @@
 .desktop-library li label > span { min-width: 0; }
 .desktop-library strong { font-size: 14px; overflow-wrap: anywhere; }
 
-.desktop-library-confirm { min-height: 0; padding: 18px; overflow-y: auto; font-size: 14px; line-height: 1.6; }
-.desktop-library-confirm footer { justify-content: flex-end; padding: 8px 0 0; }
+.desktop-library-confirm { min-height: 0; padding: 18px 18px 0; overflow-y: auto; font-size: 14px; line-height: 1.6; }
+.desktop-library-confirm footer { position: sticky; bottom: 0; justify-content: flex-end; padding: 8px 0 18px; background: #fff; }
 .desktop-library dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; }
 .desktop-library dt { color: #61708a; }
 .desktop-library dd { margin: 0; overflow-wrap: anywhere; }
-.desktop-library-instruction { max-height: 160px; overflow-y: auto; white-space: pre-wrap; }
+.desktop-library-instruction { white-space: pre-wrap; }
 .desktop-library-warning { padding: 10px 12px; border-left: 3px solid #bf811f; border-radius: 4px; background: #fff8e9; }
 
 @media (max-width: 560px) {
@@ -83,3 +83,6 @@
   .ocr-topbar:has(.ef-trigger) .ocr-header-actions {gap:6px}
 }
 .desktop-library footer {flex-wrap:wrap;gap:8px}
+
+.desktop-library-files { display: grid; gap: 4px; }
+.desktop-library-files span { overflow-wrap: anywhere; }

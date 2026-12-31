@@ -31,8 +31,10 @@ import {
   recording,
   referenceOf,
   sameMetric,
+  scalar,
   convertedReference,
   addComparison,
+  restoreSelection,
   snapshot,
   updateChannel,
   type Book,
@@ -56,6 +58,7 @@ interface Props {
   rows: ExtractionRow[];
   apiServerUrl: string;
   opusAvailable: boolean;
+  onUsage?: (provider: 'anthropic', model: string, usage: import('../types').TokenUsage) => void;
   onSource: (id: string, page: number, blockId: string) => void;
 }
 const save = (content: string, name: string, type: string) => {
@@ -68,11 +71,26 @@ const save = (content: string, name: string, type: string) => {
 const nameFor = (index: number) => (index === 0 ? 'A' : 'B');
 const display = (n?: number) => (n === undefined ? '' : String(n));
 
-function Bounds({ cfg, unit, ordinal, apply }: { cfg: Channel; unit: string; ordinal: boolean; apply: (cfg: Channel) => void }) {
+type RangeDraft = { min: string; max: string; gapMs: string };
+
+function Bounds({
+  cfg,
+  unit,
+  ordinal,
+  draft,
+  edit,
+  apply,
+}: {
+  cfg: Channel;
+  unit: string;
+  ordinal: boolean;
+  draft?: RangeDraft;
+  edit: (next?: RangeDraft) => void;
+  apply: (cfg: Channel) => void;
+}) {
   const initial = { min: display(cfg.min), max: display(cfg.max), gapMs: display(cfg.gapMs) };
-  const [draft, edit] = useState(initial);
-  const range = rangeOf(draft);
-  const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
+  const values = draft ?? initial;
+  const range = rangeOf(values);
   return (
     <form
       className="bn-bounds"
@@ -88,15 +106,18 @@ function Bounds({ cfg, unit, ordinal, apply }: { cfg: Channel; unit: string; ord
           <input
             data-testid={'bound-' + key}
             inputMode="decimal"
-            value={draft[key]}
-            onChange={(e) => edit({ ...draft, [key]: e.target.value })}
+            value={values[key]}
+            onChange={(e) => {
+              const next = { ...values, [key]: e.target.value };
+              edit(JSON.stringify(next) === JSON.stringify(initial) ? undefined : next);
+            }}
             placeholder="—"
           />
         </label>
       ))}
-      {dirty && (
+      {draft && (
         <div className="bn-wide bn-row">
-          <button className="bn-link" type="button" onClick={() => edit(initial)}>
+          <button className="bn-link" type="button" onClick={() => edit()}>
             {t('戻す', 'Reset', '还原')}
           </button>
           <button className="bn-primary" disabled={!range} type="submit">
@@ -378,8 +399,18 @@ function ReviewList({
   );
 }
 
-export default function BenchWorkspace({ incoming, consumed, open, onClose, rows, onSource, opusAvailable, apiServerUrl }: Props) {
-  useI18n();
+export default function BenchWorkspace({
+  incoming,
+  consumed,
+  open,
+  onClose,
+  rows,
+  onSource,
+  opusAvailable,
+  apiServerUrl,
+  onUsage,
+}: Props) {
+  const { language } = useI18n();
   const dialog = useRef<HTMLDialogElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const mode = useRef<'open' | 'compare'>('open');
@@ -387,12 +418,27 @@ export default function BenchWorkspace({ incoming, consumed, open, onClose, rows
   const [active, activate] = useState(0);
   const [cursor, move] = useState(0);
   const [tools, showTools] = useState(false);
-  const [busy, lock] = useState(false);
+  // A slow File read must not revive a discarded prompt on the next visit.
+  const operation = useRef(0);
+  const [busy, lock] = useState(true);
   const [error, fail] = useState('');
   const [dirty, flag] = useState(false);
   const [version, bump] = useState(0);
   const [hint, help] = useState(false);
+  const [conditionsOpen, showConditions] = useState(false);
+  const [downloaded, setDownloaded] = useState(false);
+  const [drafts, setDrafts] = useState(new Map<string, RangeDraft>());
+  const unsaved = dirty || drafts.size > 0;
+  const editBounds = (key: string, next?: RangeDraft) => {
+    setDrafts((previous) => {
+      const result = new Map(previous);
+      if (next) result.set(key, next);
+      else result.delete(key);
+      return result;
+    });
+  };
   const change = (next: Book) => {
+    setDownloaded(false);
     set(next);
     flag(true);
   };
@@ -400,12 +446,30 @@ export default function BenchWorkspace({ incoming, consumed, open, onClose, rows
     activate(i);
     move(index);
   };
-  const load = (next: Book) => {
+  const load = (opened: Book, edited = false) => {
+    // Consume the saved pointer once. active and cursor own live navigation.
+    const { selection, ...next } = opened;
     dialog.current?.scrollTo(0, 0);
     set(next);
-    flag(false);
-    fail('');
+    showConditions(next.compare);
+    setDownloaded(false);
+    setDrafts(new Map());
+    flag(edited);
+    fail(
+      selection === null
+        ? t(
+            '保存された選択行を復元できません。既定の行を表示しています。',
+            'The saved row could not be restored. Showing the default row.',
+            '无法恢复已保存的选中行，当前显示默认行。',
+          )
+        : '',
+    );
     bump((v) => v + 1);
+    const restored = restoreSelection(next, selection);
+    if (restored) {
+      pick(restored.trial, restored.index);
+      return;
+    }
     const i = next.runs.length - 1;
     pick(i, analyzeTrial(next.runs[i].trial, next.metric, channel(next)).events[0]?.peakIndex ?? 0);
   };
@@ -422,34 +486,44 @@ export default function BenchWorkspace({ incoming, consumed, open, onClose, rows
       })
       .catch(() => {
         if (live) fail(t('サンプルを開けませんでした', 'Example unavailable', '示例不可用'));
+      })
+      .finally(() => {
+        if (live) lock(false);
       });
     return () => {
       live = false;
     };
   }, []);
   const [pending, setPending] = useState<{ question: string; action: () => void }>();
-  const confirmAction = (question: string, action: () => void) => setPending({ question, action });
-  const replace = (action: () => void) =>
-    dirty
+  const confirmAction = (question: string, action: () => void) => {
+    fail('');
+    setPending({ question, action });
+    dialog.current?.scrollTo(0, 0);
+  };
+  const replace = (action: () => void, destination: string) =>
+    unsaved
       ? confirmAction(
-          t(
-            '変更を破棄して開きますか？残す場合は先にノートを保存してください。',
-            'Discard changes and open? Save the notebook first to keep edits.',
-            '要放弃更改并打开吗？如需保留请先保存。',
-          ),
+          destination +
+            ' · ' +
+            t(
+              '未保存の変更と未適用の範囲を破棄して開きますか？',
+              'Discard unsaved edits and unapplied bounds to open this?',
+              '要放弃未保存的更改和未应用的范围并打开吗？',
+            ),
           action,
         )
       : action();
   const ingest = async (file: File, how: 'open' | 'compare', second?: File) => {
     if (busy) return;
-
+    const request = ++operation.current;
     lock(true);
     fail('');
     try {
       if (/\.json$/i.test(file.name) && how === 'open') {
         if (file.size > 48 * 1024 * 1024) throw Error('size');
-        load(await readBook(await file.text()));
-        if (file instanceof StudyTransfer) flag(true);
+        const text = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer());
+        const next = await readBook(text);
+        if (request === operation.current) load(next, file instanceof StudyTransfer);
         return;
       }
       async function fromCsv(file: File) {
@@ -458,28 +532,40 @@ export default function BenchWorkspace({ incoming, consumed, open, onClose, rows
         return recording(file.name, csv);
       }
       const incoming = await fromCsv(file);
+      if (request !== operation.current) return;
       if (second) {
-        load(blank([incoming, await fromCsv(second)]));
+        const other = await fromCsv(second);
+        if (request === operation.current) load(blank([incoming, other]));
         return;
       }
       if (how === 'compare' && book) {
-        const first = book.runs[0];
-        const shared = first.trial.metrics.filter((m) => sameMetric(first.trial, incoming.trial, m.key));
-        if (!shared.length) {
-          fail(
-            t(
-              '横軸と列名・単位が一致する測定がありません。',
-              'No common metric with matching axis and units.',
-              '没有横轴和单位均匹配的列。',
-            ),
-          );
-          return;
-        }
         const next = addComparison(book, incoming);
-        load(next);
-        flag(true);
+        const add = () => load(next, true);
+        const cleared = book.settings.some((s) => !next.settings.includes(s));
+        const lost = [
+          drafts.size ? t('未適用の範囲', 'Unapplied bounds', '未应用的范围') : '',
+          book.purpose.trim() ? t('比較目的', 'Comparison purpose', '对比目的') : '',
+          cleared
+            ? t(
+                '異なる種類の記録を開くため、確認範囲と参照値',
+                'Bounds and references from the other source type',
+                '其他类型记录的检查范围和参考值',
+              )
+            : '',
+        ].filter(Boolean);
+        if (lost.length)
+          confirmAction(
+            file.name +
+              ' · ' +
+              lost.join(' / ') +
+              ' · ' +
+              t('これらを破棄して比較しますか？', 'Discard these to compare?', '放弃这些内容进行对比吗？'),
+            add,
+          );
+        else add();
       } else load(blank([incoming]));
     } catch (cause) {
+      if (request !== operation.current) return;
       const detail = cause instanceof Error && 'line' in cause ? cause.message : '';
       if (cause instanceof Error && cause.message === 'No shared channel') {
         fail(
@@ -500,26 +586,40 @@ export default function BenchWorkspace({ incoming, consumed, open, onClose, rows
           ),
       );
     } finally {
-      lock(false);
+      if (request === operation.current) lock(false);
     }
   };
-  const handled = useRef<File[]>([]);
-  useEffect(() => {
-    if (!open || !book || busy || !incoming.length || incoming === handled.current) return;
-    handled.current = incoming;
-    consumed();
+  const openFiles = (files: File[]) => {
+    if (busy || pending) return;
+    if (files.length !== 1 && !(files.length === 2 && files.every((f) => /\.csv$/i.test(f.name)))) {
+      fail(
+        t(
+          'CSV 1〜2件、またはノート1件を選んでください。',
+          'Choose one or two CSVs or a notebook.',
+          '请选择一至两个 CSV 或一本笔记。',
+        ),
+      );
+      return;
+    }
     showTools(false);
-    replace(() => void ingest(incoming[0], 'open', incoming[1]));
-  }, [open, book, busy, incoming]);
+    replace(() => void ingest(files[0], 'open', files[1]), files.map((f) => f.name).join(' / '));
+  };
+  const handled = useRef(new WeakSet<File[]>());
   useEffect(() => {
-    if (!dirty) return;
+    if (!open || busy || pending || !incoming.length || handled.current.has(incoming)) return;
+    handled.current.add(incoming);
+    consumed();
+    openFiles(incoming);
+  }, [open, busy, pending, incoming]);
+  useEffect(() => {
+    if (!unsaved) return;
     const guard = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = true;
     };
     window.addEventListener('beforeunload', guard);
     return () => window.removeEventListener('beforeunload', guard);
-  }, [dirty]);
+  }, [unsaved]);
   const cfg = book ? channel(book) : undefined;
   const trials = useMemo(() => book?.runs.map((r) => r.trial) ?? [], [book?.runs]);
   const stats = useMemo(
@@ -527,17 +627,18 @@ export default function BenchWorkspace({ incoming, consumed, open, onClose, rows
     [trials, book?.metric, cfg?.min, cfg?.max, cfg?.gapMs],
   );
 
-  const refs = useMemo(
+  const candidates = useMemo(
     () =>
       rows.flatMap((row) => {
         const ref = referenceOf(row);
-        return ref ? [ref] : [];
+        return ref ? [{ row, ref }] : [];
       }),
     [rows],
   );
   const ref = cfg?.reference;
-  const original = ref ? rows.find((r) => matchesReference(ref, r)) : null;
-  const facts = useMemo(() => (book ? summarize(book, stats, !!original) : []), [book, stats, original]);
+  const linked = useMemo(() => (ref ? candidates.findIndex(({ row }) => matchesReference(ref, row)) : -1), [ref, candidates]);
+  const original = candidates[linked]?.row;
+  const facts = useMemo(() => (book ? summarize(book, stats, !!original) : []), [book, stats, original, language]);
   const run = book?.runs[active];
   const available = trials[0]?.metrics.filter((m) => trials.every((r) => sameMetric(r, trials[0], m.key))) ?? [];
   const unit = available.find((m) => m.key === book?.metric)?.unit ?? '';
@@ -550,9 +651,9 @@ export default function BenchWorkspace({ incoming, consumed, open, onClose, rows
       ? ['mA', 'A']
       : unit === 'V' || unit === 'mV'
         ? ['mV', 'V']
-        : unit === 'deg'
+        : unit === 'deg' || unit === '°'
           ? ['deg', '°']
-          : unit
+          : unit.length <= 24 && scalar('1 ' + unit, unit) !== undefined
             ? [unit]
             : [];
   const sampleValue = run?.trial.samples[cursor]?.values[book?.metric ?? ''];
@@ -562,9 +663,12 @@ export default function BenchWorkspace({ incoming, consumed, open, onClose, rows
     mode.current = how;
     const input = fileRef.current!;
     input.accept = how === 'compare' ? '.csv' : '.csv,.json';
+    input.multiple = how === 'open';
     input.click();
   };
   const close = () => {
+    operation.current++;
+    if (book) lock(false);
     setPending(undefined);
     dialog.current?.close();
     onClose();
@@ -573,21 +677,36 @@ export default function BenchWorkspace({ incoming, consumed, open, onClose, rows
   const sim = book?.runs.every((r) => origin(r.csv) === 'simulation');
   const uci = book?.runs.some((r) => origin(r.csv) === 'uci');
   const demo = (kind: 'uci' | 'simulation') =>
-    replace(async () => {
-      lock(true);
-      try {
-        load(await example(kind));
-      } finally {
-        lock(false);
-      }
-    });
+    replace(
+      async () => {
+        const request = ++operation.current;
+        lock(true);
+        try {
+          const next = await example(kind);
+          if (request === operation.current) load(next);
+        } catch {
+          if (request === operation.current) fail(t('サンプルを開けませんでした', 'Example unavailable', '示例不可用'));
+        } finally {
+          if (request === operation.current) lock(false);
+        }
+      },
+      kind === 'uci'
+        ? t('ロボット把持（UCI）', 'Grasp (UCI)', '抓取（UCI）')
+        : t('サーボ（模擬）', 'Servo (simulated)', '舵机（模拟）'),
+    );
   const download = (format: 'json' | 'csv') => {
-    if (!book) return;
+    if (!book || busy || pending) return;
+    fail('');
     try {
-      if (format === 'csv') save(exportRows(book, stats), 'intervals.csv', 'text/csv;charset=utf-8');
+      if (format === 'csv') save(exportRows(book, stats, !!original), 'intervals.csv', 'text/csv;charset=utf-8');
       else {
-        save(snapshot(book), 'experiment.astra.json', 'application/json');
-        flag(false);
+        save(
+          snapshot(book, selected && { trial: active === 0 ? 0 : 1, line: selected.line }),
+          'experiment.astra.json',
+          'application/json',
+        );
+        // A browser download can still be cancelled or blocked.
+        setDownloaded(true);
       }
     } catch {
       fail(t('ノートを保存できません。', 'Could not save the notebook.', '笔记保存失败。'));
@@ -600,9 +719,15 @@ export default function BenchWorkspace({ incoming, consumed, open, onClose, rows
       className="bn-dialog"
       aria-label={t('実験ノート', 'Experiment notebook', '实验笔记')}
       onCancel={(e) => {
+        // File inputs also emit cancel when the operating system picker closes.
+        if (e.target !== e.currentTarget) return;
         e.preventDefault();
         if (pending) setPending(undefined);
         else close();
+      }}
+      onClose={(e) => {
+        // Synchronize the parent even if the platform forced a close.
+        if (e.target === e.currentTarget && !e.currentTarget.open && open) close();
       }}
       onKeyDown={(e) => e.stopPropagation()}
       onDragEnter={(e) => {
@@ -617,19 +742,7 @@ export default function BenchWorkspace({ incoming, consumed, open, onClose, rows
       onDrop={(e) => {
         e.preventDefault();
         e.stopPropagation();
-        const f = e.dataTransfer.files;
-        if (f.length === 1 || (f.length === 2 && Array.from(f).every((item) => /\.csv$/i.test(item.name)))) {
-          const [a, b] = Array.from(f);
-          showTools(false);
-          replace(() => void ingest(a, 'open', b));
-        } else
-          fail(
-            t(
-              'CSV 1〜2件、またはノート1件を選んでください。',
-              'Choose one or two CSVs or a notebook.',
-              '请选择一至两个 CSV 或一本笔记。',
-            ),
-          );
+        openFiles(Array.from(e.dataTransfer.files));
       }}
     >
       <header className="bn-header">
@@ -647,38 +760,63 @@ export default function BenchWorkspace({ incoming, consumed, open, onClose, rows
             {t('ロボットツール', 'Robot tools', '机器人工具')}
           </button>
         </nav>
-        {!tools && (
-          <div className="bn-actions">
-            {dirty && <span className="bn-state">{t('未保存の変更あり', 'Unsaved changes', '有未保存的修改')}</span>}
-            <button
-              disabled={busy || !book}
-              onClick={() => download('json')}
-              title={t(
-                '元のCSVと設定・メモをJSONに保存',
-                'Save CSV data, settings and notes as JSON',
-                '将原始数据、设置和备注保存为 JSON',
-              )}
-            >
-              <Download size={15} />
-              {t('ノートを保存', 'Save notebook', '保存笔记')}
-              {dirty ? ' *' : ''}
-            </button>
-            <BenchReport evidence={facts} apiServerUrl={apiServerUrl} opusAvailable={opusAvailable} />
+        <div className="bn-actions" style={tools ? { display: 'none' } : undefined} inert={busy || !!pending}>
+          {unsaved && <span className="bn-state">{t('未保存の変更あり', 'Unsaved changes', '有未保存的修改')}</span>}
+          <button
+            disabled={busy || !book}
+            onClick={() => download('json')}
+            title={t(
+              '元のCSVと設定・メモをJSONに保存',
+              'Save CSV data, settings and notes as JSON',
+              '将原始数据、设置和备注保存为 JSON',
+            )}
+          >
+            <Download size={15} />
+            {t('ノートを保存', 'Save notebook', '保存笔记')}
+            {dirty ? ' *' : ''}
+          </button>
+          <BenchReport onUsage={onUsage} key={version} evidence={facts} apiServerUrl={apiServerUrl} opusAvailable={opusAvailable} />
+        </div>
+        {!tools && !pending && !busy && (drafts.size > 0 || (dirty && downloaded)) && (
+          <div className="bn-save-status" role="status">
+            {drafts.size > 0 && (
+              <span className="bn-unapplied" data-testid="bench-unapplied">
+                {t(
+                  '未適用の範囲は保存・分析に含まれません。適用するか戻してください。',
+                  'Apply or reset pending bounds. They are excluded from saves and reports.',
+                  '未应用的范围不会保存或用于分析，请应用或还原。',
+                )}{' '}
+                {[...drafts.keys()].map(signal).join(', ')}
+              </span>
+            )}
+            {dirty && downloaded && (
+              <>
+                <span>{t('ダウンロード先を確認してください。', 'Check the downloaded file.', '请检查下载的文件。')}</span>
+                <button data-testid="bench-saved" onClick={() => flag(false)}>
+                  <Check size={14} />
+                  {t('保存を確認した', 'File is saved', '已确认保存')}
+                </button>
+              </>
+            )}
           </div>
         )}
       </header>
       <input
         hidden
+        multiple
         type="file"
         ref={fileRef}
         data-testid="bench-file"
         onChange={(event) => {
-          const f = event.currentTarget.files?.[0];
+          const files = Array.from(event.currentTarget.files ?? []);
           event.currentTarget.value = '';
-          if (f) {
-            if (mode.current === 'open') replace(() => void ingest(f, 'open'));
-            else void ingest(f, 'compare');
-          }
+          if (!files.length || busy || pending) return;
+          const how = mode.current;
+          mode.current = 'open';
+          event.currentTarget.multiple = true;
+          if (how === 'open') openFiles(files);
+          else if (files.length === 1) void ingest(files[0], 'compare');
+          else fail(t('比較用の CSV は1件を選んでください。', 'Choose one comparison CSV.', '请选择一个对比 CSV。'));
         }}
       />
       {pending && (
@@ -991,11 +1129,11 @@ export default function BenchWorkspace({ incoming, consumed, open, onClose, rows
                   />
                 )}
                 {dual && (
-                  <details className="bn-conditions" open={book.compare || undefined}>
+                  <details className="bn-conditions" open={conditionsOpen} onToggle={(e) => showConditions(e.currentTarget.open)}>
                     <summary>
                       {t('比較条件と標本平均の差', 'Conditions & difference in sample means', '对比条件与均值差')} ·{' '}
                       {book.compare && stats.every((s) => s.mean !== null)
-                        ? `B − A = ${Number((stats[1].mean! - stats[0].mean!).toPrecision(3))} ${unit}`
+                        ? `B − A = ${fmt(stats[1].mean! - stats[0].mean!)} ${unit}`
                         : t('未確認', 'Unverified', '未确认')}
                     </summary>
                     <input
@@ -1047,22 +1185,28 @@ export default function BenchWorkspace({ incoming, consumed, open, onClose, rows
                   <small>{signal(book.metric)}</small>
                 </div>
                 <Bounds
-                  key={JSON.stringify([version, book.metric, cfg.min, cfg.max, cfg.gapMs])}
                   cfg={cfg}
                   unit={unit}
                   ordinal={ordinal}
-                  apply={applied}
+                  draft={drafts.get(cfg.key)}
+                  edit={(next) => editBounds(cfg.key, next)}
+                  apply={(next) => {
+                    editBounds(cfg.key);
+                    applied(next);
+                  }}
                 />
                 <details open={ref ? true : undefined}>
                   <summary>{t('仕様書の値と照合', 'Link a specification', '关联规格值')}</summary>
-                  {refs.length ? (
+                  {candidates.length ? (
                     <select
                       aria-label={t('出典', 'Source', '来源')}
-                      value={ref ? String(refs.findIndex((r) => JSON.stringify(r) === JSON.stringify(ref))) : '-1'}
-                      onChange={(e) => applied({ ...cfg, headerUnit: undefined, reference: refs[Number(e.target.value)] })}
+                      value={String(linked)}
+                      onChange={(e) =>
+                        applied({ ...cfg, headerUnit: undefined, reference: candidates[Number(e.target.value)]?.ref })
+                      }
                     >
                       <option value="-1">{t('参照値を選ぶ', 'Choose a value', '选择参考值')}</option>
-                      {refs.map((r, i) => (
+                      {candidates.map(({ ref: r }, i) => (
                         <option key={i} value={i}>
                           {r.field} · {r.value.slice(0, 64)} · {r.fileName} p.{r.sourcePageNumber}
                         </option>
