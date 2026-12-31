@@ -46,3 +46,49 @@ test('embedded pages keep opened files and fail closed for unresolved paths', ()
     assert.throws(() => trustedVideoSource('demos/sample.mp4'), /not allowed/);
   });
 });
+
+const token = '3f0c1f5e-8a51-4c0e-9d55-0b7f6f1f2a10';
+
+test('object URLs keep their exact value on every supported page', () => {
+  const pages: Array<[unknown, string[]]> = [
+    [{ origin: 'https://app.example', location: new URL('https://app.example/studio/') }, ['https://app.example']],
+    [{ origin: 'null', location: new URL('https://app.example/studio/') }, ['null']],
+    [{ origin: 'tauri://localhost', location: new URL('tauri://localhost/index.html') }, ['tauri://localhost', 'null']],
+    [{ origin: 'http://tauri.localhost', location: new URL('http://tauri.localhost/') }, ['http://tauri.localhost']],
+    [{ origin: 'null', location: new URL('file:///app/index.html') }, ['null', 'file://']],
+  ];
+  for (const [page, owners] of pages) withWindow(page, () => {
+    for (const owner of owners) {
+      const url = `blob:${owner}/${token}`;
+      assert.equal(trustedVideoSource(url), url);
+    }
+  });
+});
+
+test('foreign and malformed object URLs are refused', () => {
+  withWindow({ origin: 'https://app.example', location: new URL('https://app.example/studio/') }, () => {
+    for (const blocked of [
+      'blob:', 'blob:https://app.example/', `blob:null/${token}`,
+      `blob:https://app.example.evil.example/${token}`,
+      `blob:https://app.example@evil.example/${token}`,
+      `blob:http://app.example/${token}`, `blob:tauri://localhost/${token}`,
+      `blob:https://app.example/nested/${token}`,
+      `blob:https://app.example/${token}?x=1`, `blob:https://app.example/${token}#x`,
+      'blob:https://app.example/%2e%2e', 'blob:https://app.example/<img>',
+      `blob:https://app.example/${'a'.repeat(65)}`,
+      'blob:javascript:alert(1)', `BLOB:https://app.example/${token}`,
+    ]) assert.throws(() => trustedVideoSource(blocked), /not allowed/, blocked);
+  });
+});
+
+test('a custom-scheme page refuses object URLs from another host', () => {
+  withWindow({ origin: 'tauri://localhost', location: new URL('tauri://localhost/') }, () => {
+    assert.throws(() => trustedVideoSource(`blob:tauri://other/${token}`), /not allowed/);
+  });
+});
+
+test('object URLs are refused when the page is unknown', () => {
+  withWindow(undefined, () => {
+    assert.throws(() => trustedVideoSource(`blob:https://app.example/${token}`), /not allowed/);
+  });
+});

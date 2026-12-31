@@ -135,6 +135,7 @@ function install(t: TestContext, configure: (video: FakeVideo) => void = () => {
     },
   });
   const globals: Record<string, unknown> = {
+    window: { origin: 'https://app.example', location: new URL('https://app.example/studio/') },
     document: page,
     HTMLCanvasElement: FakeCanvas,
     MediaRecorder: FakeRecorder,
@@ -563,4 +564,24 @@ test('cancelling a sample request keeps the reason, even if a response arrives l
     await loading;
   }
   assert.deepEqual([env.videos.length, state.created], [0, 0]);
+});
+
+test('a foreign object URL never creates a player', async (t) => {
+  const env = install(t);
+  await assert.rejects(sampleFrames('blob:https://other.example/123', null, [0]), /not allowed/);
+  assert.equal(env.videos.length, 0);
+});
+
+test('a failed opened file leaves its URL to the caller', async (t) => {
+  const assigned: string[] = [];
+  const env = install(t, (video) => {
+    Object.defineProperty(video, 'src', { set(value: string) { assigned.push(value); } });
+  });
+  const state = installSample(t, videoResponse);
+  const failed = assert.rejects(sampleFrames(source, null, [1]), /could not be decoded/);
+  env.videos[0]!.dispatchEvent(new Event('error'));
+  await failed;
+  assert.deepEqual(assigned, [source]);
+  assert.deepEqual([state.requests.length, state.created, state.revoked.length], [0, 0, 0]);
+  assert.deepEqual(env.videos[0]!.log, released);
 });

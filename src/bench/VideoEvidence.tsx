@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { resolveVideoDuration } from '../videoPose';
+import { resolveVideoDuration, trustedVideoSource } from '../videoPose';
 import { useI18n } from '../i18n';
 import type { Trial } from './measurements';
 import { videoOffset, videoSample, videoSeek } from './videoTime';
@@ -143,7 +143,7 @@ function LocalVideo({ trial, cursor, onPick, slot, apiServerUrl, metric, onAdd }
             controls={checking !== 'reading'}
             playsInline
             preload="auto"
-            src={clip.url}
+            src={trustedVideoSource(clip.url)}
             onTimeUpdate={update}
             onPause={update}
             onLoadedData={(e) => void loaded(e.currentTarget)}

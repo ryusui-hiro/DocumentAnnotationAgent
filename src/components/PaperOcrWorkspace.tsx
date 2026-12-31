@@ -1,3 +1,4 @@
+import {createObjectUrlOwner} from '../objectUrls';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from 'react';
 import { Activity, ArrowLeft, ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, CircleDot, Copy, FolderInput, Download, ExternalLink, Eye, FileText, FileSpreadsheet, Presentation, Film, GitFork, Globe2, LoaderCircle, Maximize2, MessageSquareText, MousePointer2, MoveHorizontal, MoveUpRight, Pencil, Pentagon, ScanLine, Search, Settings2, Shapes, Sparkles, Spline, Square, StopCircle, TextSelect, Trash2, Undo2, Upload, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { createSvgPreviewUrl, revokeSvgPreviewUrl } from 'document-svg/preview-ui';
@@ -118,6 +119,8 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
   const instruction = instructionDraft ?? starterInstruction;
   const [composerPinned, setComposerPinned] = useState(false);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [videoUrls] = useState(createObjectUrlOwner);
+  useEffect(() => () => videoUrls.releaseAll(), [videoUrls]);
   const [videos, setVideos] = useState<VideoSession[]>([]);
   const [activeVideoId, setActiveVideoId] = useState<string | null>(null);
   const [videoBusy, setVideoBusy] = useState(false);
@@ -380,7 +383,7 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
     }
     if (incoming.length === 1 && annotationFiles.test(incoming[0]!.name)) { await openAnnotations(incoming[0]!); return true; }
     if (incoming.some((file) => !supportedFiles.test(file.name))) { setError(tr({ ja: 'PDF、Office文書、画像、または動画を選択してください。', en: 'Choose PDF, Office documents, images, or videos.', 'zh-CN': '请选择 PDF、Office 文档、图像或视频。' })); return false; }
-    for (const file of incoming.filter((item) => videoFiles.test(item.name))) openVideo({ id: `video-${crypto.randomUUID()}`, fileName: file.name, url: URL.createObjectURL(file), file, durationS: 0, width: 0, height: 0, track: null, segments: [] });
+    for (const file of incoming.filter((item) => videoFiles.test(item.name))) openVideo({ id: `video-${crypto.randomUUID()}`, fileName: file.name, url: videoUrls.open(file), file, durationS: 0, width: 0, height: 0, track: null, segments: [] });
     const files = incoming.filter((item) => !videoFiles.test(item.name));
     if (!files.length) { if (fileRef.current) fileRef.current.value = ''; return true; }
     const abort = new AbortController(); abortRef.current = abort; setLoading(true); setError('');

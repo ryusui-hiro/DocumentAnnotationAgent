@@ -21,17 +21,31 @@ function bundledVideoUrl(source: string): string | null {
   } catch { return null; } // For example, about:srcdoc cannot resolve relative URLs.
 }
 
-/**
- * Allows object URLs of opened files, inline video data and videos in this
- * app's demos folder. Everything else is refused before it reaches a media element.
- */
+/** Serialized origins this page's own object URLs can carry. */
+function blobOwners(): string[] {
+  if (typeof window === 'undefined') return [];
+  const { protocol, host, origin } = window.location;
+  const owners = [window.origin ?? origin];
+  // Engines disagree on file: and custom-scheme pages (such as tauri:):
+  // the owner can be "null" or the scheme and host.
+  if (!/^(?:https?|about|blob|data):$/.test(protocol)) owners.push('null', `${protocol}//${host}`);
+  return owners;
+}
+
+/** Rebuilds an object URL from a known owner and a plain token, or returns null. */
+function ownBlobUrl(source: string): string | null {
+  const match = /^blob:(.+)\/([\w-]{1,64})$/.exec(source);
+  if (!match) return null;
+  const owner = blobOwners().find((item) => item === match[1]);
+  // The token grammar makes encoding an identity, so the browser still finds the blob.
+  return owner === undefined ? null : `blob:${owner}/${encodeURIComponent(match[2]!)}`;
+}
+
 export function trustedVideoSource(source: string): string {
   if (/[<>"'\x00-\x20]/u.test(source)) throw new Error(blockedSource);
   if (/^blob:/i.test(source)) {
-    // Sandboxed and file: pages have opaque blob origins; the browser enforces those.
-    const owner = new URL(source).origin;
-    const page = typeof window === 'undefined' ? null : window.origin ?? window.location.origin;
-    if (owner === 'null' || page === null || owner === page) return source;
+    const own = ownBlobUrl(source);
+    if (own) return own;
     throw new Error(blockedSource);
   }
   if (/^data:video\/[\w.+-]+;base64,[a-z0-9+/]+={0,2}$/i.test(source)) return source;
@@ -202,10 +216,10 @@ async function openVideo(source: string, message: string, signal?: AbortSignal):
   const trusted = trustedVideoSource(source);
   // Keep detached players independent from DOM-derived base URLs. For
   // desktop custom protocols the only packaged asset is this fixed sample.
-  const local = /^(blob:|data:video\/)/i.test(source);
-  const direct = local ? source : assetUrl('demos/video-veteran-sample.mp4');
-  // Only the bundled sample is http(s). Blob and data sources are used without copying.
-  const owned = !local && /^https?:/i.test(trusted) ? URL.createObjectURL(await readVideoBlob(trusted, message, signal)) : null;
+  const local = ownBlobUrl(trusted);
+  const direct=local??assetUrl('demos/video-veteran-sample.mp4');
+  // Local owned files remain by reference; fetch bundled and inline data into temporary media blobs.
+  const owned = !local && /^(?:https?|data):/i.test(trusted) ? URL.createObjectURL(await readVideoBlob(trusted, message, signal)) : null;
   const video = document.createElement('video');
   if (owned) ownedUrls.set(video, owned);
   try {
