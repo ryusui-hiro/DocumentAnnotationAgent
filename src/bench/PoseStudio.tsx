@@ -6,7 +6,7 @@ import { archivePose, restorePose, reviewSchema, samePoints, type PoseReview } f
 import { readBook, restoreSelection } from './notebook';
 import { apiFetch } from '../api';
 import { useI18n } from '../i18n';
-import { sampleFrames } from '../videoPose';
+import { readVideoBlob,sampleFrames,trustedVideoSource } from '../videoPose';
 import type { VideoSession } from '../components/VideoWorkspace';
 import { txt as t } from './summary';
 import { canReviewFrames, timesAround } from './localFrames';
@@ -201,9 +201,7 @@ export default function PoseStudio({ session, center, apiServerUrl, onClose, onO
   const sourceBlob = async (signal: AbortSignal) => {
     if (session.file) return session.file;
     if (!session.demo) throw Error();
-    const response = await fetch(url, { signal });
-    if (!response.ok) throw Error();
-    return response.blob();
+    return readVideoBlob(url,'The video could not be read.',signal);
   };
   const withData = async (action: (signal: AbortSignal) => Promise<void>) => {
     if (working || sending || loading) return;
@@ -829,7 +827,7 @@ function TrackView({ session, row }: { session: VideoSession; row: PoseRow }) {
   }, [row.t, session.url]);
   return (
     <div className="ps-editor ps-track">
-      <video ref={ref} src={session.url} muted playsInline preload="auto" onError={() => broke(true)} />
+      <video ref={ref} src={trustedVideoSource(session.url)} muted playsInline preload="auto" onError={() => broke(true)} />
       {failed && <p role="alert">{t('動画を表示できません。', 'Cannot show video.', '无法显示视频。')}</p>}
       {!failed && ready === row.t && row.points && (
         <>

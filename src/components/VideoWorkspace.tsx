@@ -12,7 +12,7 @@ import type { AppSettings, PoseTrack, ProviderId, TokenUsage, VeteranAspect, Vet
 import { buildMotionSeries, idleIntervals, motionMetricCatalog, scoreVeteranLikeness, trackCycles, type MotionFeatures, type MotionMetricKey } from '../videoMotion';
 import { poseTrackSchema, referenceFeatures, type VideoAnalysisResult } from '../videoAnalysis';
 import { modelCapabilities, videoCapableModelLabels, videoUnavailableReason } from '../modelCapabilities';
-import { PoseDurationError, parseTimeRange, resolveVideoDuration, blobToDataUrl, clipRecordingSupported, createMediaPipePoseEstimator, drawSkeleton, estimatePoseTrack, frameTimes, recordSegmentClip, sampleFrames, trustedVideoSource } from '../videoPose';
+import { readVideoBlob, PoseDurationError, parseTimeRange, resolveVideoDuration, blobToDataUrl, clipRecordingSupported, createMediaPipePoseEstimator, drawSkeleton, estimatePoseTrack, frameTimes, recordSegmentClip, sampleFrames, trustedVideoSource } from '../videoPose';
 import './video-workspace.css';
 
 const PoseStudio = lazy(() => import('../bench/PoseStudio'));
@@ -270,7 +270,7 @@ export default function VideoWorkspace({ session, settings, apiKey, headerSlot, 
       const frames = measureOnly ? [] : await sampleFrames(session.url, session.track, times, { signal: abort.signal });
       let clip: { dataUrl: string } | undefined;
       if (!measureOnly && videoCapable) {
-        const blob: Blob = session.file ? session.file : await (await fetch(session.url)).blob();
+        const blob: Blob = session.file ?? await readVideoBlob(session.url, tr({ ja: '動画を解析できませんでした。', en: 'The video could not be analyzed.', 'zh-CN': '无法分析视频。' }), abort.signal);
         const type = blob.type || 'video/mp4';
         if (blob.size <= maxClipBytes && /^video\/(mp4|webm|quicktime)$/u.test(type)) clip = { dataUrl: (await blobToDataUrl(blob)).replace(/^data:[^;]+;/u, `data:${type};`) };
         else setNotice(tr({ ja: 'この動画は{size} MBを超えるかMP4・WebM・MOV以外のため、フレームと計測値だけを送ります。', en: 'This video is over {size} MB or not MP4, WebM or MOV, so only frames and measurements are sent.', 'zh-CN': '该视频超过 {size} MB 或不是 MP4、WebM、MOV，因此只发送帧和测量值。' }, { size: String(Math.floor(maxClipBytes / 1_000_000)) }));

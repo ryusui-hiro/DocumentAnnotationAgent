@@ -481,3 +481,86 @@ test('an unbounded local WebM which never reveals its length fails without estim
   await turn();
   assert.equal(video.currentTime, 0);
 });
+
+function installSample(t: TestContext, respond: (init: RequestInit) => Promise<Response>) {
+  const state = { requests: [] as Array<{ url: string; init: RequestInit }>, created: 0, revoked: [] as string[] };
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', {
+    value: { location: new URL('https://app.example/studio/') }, configurable: true, writable: true,
+  });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'window', previous);
+    else Reflect.deleteProperty(globalThis, 'window');
+  });
+  t.mock.method(globalThis, 'fetch', (url: string, init: RequestInit) => {
+    state.requests.push({ url, init });
+    return respond(init);
+  });
+  t.mock.method(URL, 'createObjectURL', () => { state.created++; return 'blob:https://app.example/sample'; });
+  t.mock.method(URL, 'revokeObjectURL', (url: string) => { state.revoked.push(url); });
+  return state;
+}
+const videoResponse = async () => new Response(new Blob(['video'], { type: 'video/mp4' }));
+
+test('the bundled sample uses a restricted request and an owned object URL', async (t) => {
+  const assigned: string[] = [];
+  const env = install(t, (video) => {
+    Object.defineProperty(video, 'src', {
+      set(value: string) { assigned.push(value); Reflect.set(FakeVideo.prototype, 'src', value, video); },
+    });
+  });
+  const state = installSample(t, videoResponse);
+  assert.equal((await sampleFrames('demos/sample.mp4', null, [1])).length, 1);
+  const { url, init } = state.requests[0]!;
+  assert.equal(url, 'https://app.example/studio/demos/sample.mp4');
+  assert.deepEqual([init.mode, init.credentials, init.redirect], ['same-origin', 'omit', 'error']);
+  assert.deepEqual(assigned, ['blob:https://app.example/sample']);
+  assert.deepEqual(state.revoked, assigned);
+  assert.deepEqual(env.videos[0]!.log, released);
+});
+
+test('opened files are neither fetched, copied nor revoked', async (t) => {
+  install(t);
+  const state = installSample(t, videoResponse);
+  await sampleFrames(source, null, [1]);
+  assert.deepEqual([state.requests.length, state.created, state.revoked.length], [0, 0, 0]);
+});
+
+test('a sample that fails to decode releases its object URL', async (t) => {
+  const env = install(t, (video) => { video.autoLoad = false; });
+  const state = installSample(t, videoResponse);
+  const failed = assert.rejects(sampleFrames('demos/sample.mp4', null, [1]));
+  for (let index = 0; index < 20 && !env.videos.length; index++) await turn();
+  env.videos[0]!.dispatchEvent(new Event('error'));
+  await failed;
+  assert.equal(state.revoked.length, 1);
+});
+
+test('failed sample requests open no video', async (t) => {
+  const env = install(t);
+  let respond = async () => new Response('', { status: 404 });
+  const state = installSample(t, () => respond());
+  await assert.rejects(sampleFrames('demos/sample.mp4', null, [1]), /could not be decoded/);
+  respond = async () => { throw new TypeError('redirect refused'); };
+  await assert.rejects(sampleFrames('demos/sample.mp4', null, [1]), /could not be decoded/);
+  assert.deepEqual([env.videos.length, state.created], [0, 0]);
+});
+
+test('cancelling a sample request keeps the reason, even if a response arrives late', async (t) => {
+  const env = install(t);
+  const late = deferred<Response>();
+  let ignoreAbort = false;
+  const state = installSample(t, (init) => ignoreAbort ? late.promise : new Promise((_resolve, reject) => {
+    init.signal!.addEventListener('abort', () => reject(init.signal!.reason), { once: true });
+  }));
+  for (ignoreAbort of [false, true]) {
+    const controller = new AbortController();
+    const reason = new Error('cancelled');
+    const loading = assert.rejects(
+      sampleFrames('demos/sample.mp4', null, [1], { signal: controller.signal }), (error) => error === reason);
+    controller.abort(reason);
+    if (ignoreAbort) late.resolve(await videoResponse());
+    await loading;
+  }
+  assert.deepEqual([env.videos.length, state.created], [0, 0]);
+});

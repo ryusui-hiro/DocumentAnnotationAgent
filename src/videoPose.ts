@@ -1,19 +1,43 @@
 // Browser-only video helpers: pose estimation, frame sampling, overlay drawing
 // and clip export. Nothing here uploads the video; MediaPipe runs in the page.
+import { assetUrl } from './runtime';
 import type { PoseKeypoint, PoseTrack, VideoTimeRange } from './types';
 import { BLAZEPOSE_KEYPOINT_COUNT, MAX_TRACK_FRAMES, poseAt, skeletonConnections } from './videoMotion';
 
+const blockedSource = 'This video source is not allowed. Open the file from this device instead.';
+
+/** Resolves a video in this app's own demos folder, or returns null. */
+function bundledVideoUrl(source: string): string | null {
+  try {
+    const page = new URL(window.location.href);
+    const folder = new URL('demos/', new URL(import.meta.env?.BASE_URL || './', page));
+    const url = new URL(source, page);
+    // Compare protocol and host: file: pages have an opaque origin.
+    const local = (item: URL) => item.protocol === page.protocol && item.host === page.host;
+    if (!local(folder) || !local(url) || !url.pathname.startsWith(folder.pathname)) return null;
+    if (url.username || url.password || url.search || url.hash) return null;
+    const name = url.pathname.slice(folder.pathname.length);
+    return /^[\w-]+\.(mp4|webm)$/i.test(name) ? new URL(name, folder).href : null;
+  } catch { return null; } // For example, about:srcdoc cannot resolve relative URLs.
+}
+
 /**
- * Video sources here are object URLs of files the user opened, inline video
- * data, or this app's own bundled samples. Refuse anything else (for example a
- * javascript: URL or another site) before it reaches a media element.
+ * Allows object URLs of opened files, inline video data and videos in this
+ * app's demos folder. Everything else is refused before it reaches a media element.
  */
 export function trustedVideoSource(source: string): string {
-  if (/^blob:/i.test(source)) return source;
-  if (/^data:video\/[\w.+-]+;base64,/i.test(source)) return source;
-  const url = new URL(source, window.location.href);
-  if (url.protocol === window.location.protocol && url.host === window.location.host) return url.href;
-  throw new Error('This video source is not allowed. Open the file from this device instead.');
+  if (/[<>"'\x00-\x20]/u.test(source)) throw new Error(blockedSource);
+  if (/^blob:/i.test(source)) {
+    // Sandboxed and file: pages have opaque blob origins; the browser enforces those.
+    const owner = new URL(source).origin;
+    const page = typeof window === 'undefined' ? null : window.origin ?? window.location.origin;
+    if (owner === 'null' || page === null || owner === page) return source;
+    throw new Error(blockedSource);
+  }
+  if (/^data:video\/[\w.+-]+;base64,[a-z0-9+/]+={0,2}$/i.test(source)) return source;
+  const bundled = bundledVideoUrl(source);
+  if (bundled) return bundled;
+  throw new Error(blockedSource);
 }
 
 /**
@@ -140,17 +164,54 @@ function waitForMedia(video: HTMLVideoElement, options: { events: string[]; star
   });
 }
 
-function releaseVideo(video: HTMLVideoElement) { video.pause(); video.removeAttribute('src'); video.load(); }
+/** Reads an allowed source without credentials or redirects. Prefer an existing File to avoid a copy. */
+export async function readVideoBlob(source: string, message: string, signal?: AbortSignal): Promise<Blob> {
+  signal?.throwIfAborted();
+  const url = trustedVideoSource(source);
+  const request = new AbortController();
+  const onAbort = () => request.abort(signal?.reason);
+  const timer = setTimeout(() => request.abort(new Error('The video took too long to respond. Try again or use a shorter clip.')), loadTimeoutMs);
+  signal?.addEventListener('abort', onAbort, { once: true });
+  try {
+    const response = await fetch(url, { mode: /^https?:/i.test(url) ? 'same-origin' : 'cors', credentials: 'omit', redirect: 'error', signal: request.signal });
+    if (!response.ok) throw new Error(message);
+    const blob = await response.blob();
+    request.signal.throwIfAborted();
+    return blob;
+  } catch (cause) {
+    request.signal.throwIfAborted(); // Preserve the cancellation or timeout reason.
+    throw new Error(message, { cause });
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
+  }
+}
+
+/** Object URLs created by openVideo. URLs supplied by callers are not ours to revoke. */
+const ownedUrls = new WeakMap<HTMLVideoElement, string>();
+
+function releaseVideo(video: HTMLVideoElement) {
+  video.pause(); video.removeAttribute('src'); video.load();
+  const owned = ownedUrls.get(video);
+  if (owned) { ownedUrls.delete(video); URL.revokeObjectURL(owned); }
+}
 
 /** Opens a detached video. The caller must release it; failures release it here. */
 async function openVideo(source: string, message: string, signal?: AbortSignal): Promise<HTMLVideoElement> {
   signal?.throwIfAborted();
-  const src = trustedVideoSource(source);
+  const trusted = trustedVideoSource(source);
+  // Keep detached players independent from DOM-derived base URLs. For
+  // desktop custom protocols the only packaged asset is this fixed sample.
+  const local = /^(blob:|data:video\/)/i.test(source);
+  const direct = local ? source : assetUrl('demos/video-veteran-sample.mp4');
+  // Only the bundled sample is http(s). Blob and data sources are used without copying.
+  const owned = !local && /^https?:/i.test(trusted) ? URL.createObjectURL(await readVideoBlob(trusted, message, signal)) : null;
   const video = document.createElement('video');
+  if (owned) ownedUrls.set(video, owned);
   try {
     await waitForMedia(video, {
       events: ['loadeddata', 'canplay'], ready: () => video.readyState >= 2, message, timeoutMs: loadTimeoutMs, signal,
-      start: () => { video.muted = true; video.playsInline = true; video.preload = 'auto'; video.src = src; },
+      start: () => { video.muted = true; video.playsInline = true; video.preload = 'auto'; video.src = owned ?? direct; },
     });
     // An unsupported video codec can still load as audio only.
     if (!video.videoWidth || !video.videoHeight) throw new Error(message);
