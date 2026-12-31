@@ -1,3 +1,5 @@
+import RecoveryBar from './RecoveryBar';
+import { useRecovery } from './useRecovery';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -423,6 +425,13 @@ export default function BenchWorkspace({
   const [busy, lock] = useState(true);
   const [error, fail] = useState('');
   const [dirty, flag] = useState(false);
+  const line = book?.runs[active]?.trial.samples[cursor]?.line;
+  const recovery = useRecovery(
+    open,
+    book,
+    dirty,
+    book && (() => snapshot(book, line === undefined ? undefined : { trial: active === 0 ? 0 : 1, line })),
+  );
   const [version, bump] = useState(0);
   const [hint, help] = useState(false);
   const [conditionsOpen, showConditions] = useState(false);
@@ -446,7 +455,12 @@ export default function BenchWorkspace({
     activate(i);
     move(index);
   };
-  const load = (opened: Book, edited = false) => {
+  const load = (opened: Book, edited = false, sameNotebook = false) => {
+    if (!sameNotebook) {
+      recovery.leave();
+      setPending(undefined);
+    }
+
     // Consume the saved pointer once. active and cursor own live navigation.
     const { selection, ...next } = opened;
     dialog.current?.scrollTo(0, 0);
@@ -494,10 +508,10 @@ export default function BenchWorkspace({
       live = false;
     };
   }, []);
-  const [pending, setPending] = useState<{ question: string; action: () => void }>();
-  const confirmAction = (question: string, action: () => void) => {
+  const [pending, setPending] = useState<{ question: string; action: () => void; label?: string }>();
+  const confirmAction = (question: string, action: () => void, label?: string) => {
     fail('');
-    setPending({ question, action });
+    setPending({ question, action, label });
     dialog.current?.scrollTo(0, 0);
   };
   const replace = (action: () => void, destination: string) =>
@@ -540,7 +554,8 @@ export default function BenchWorkspace({
       }
       if (how === 'compare' && book) {
         const next = addComparison(book, incoming);
-        const add = () => load(next, true);
+        const add = () => load(next, true, true);
+
         const cleared = book.settings.some((s) => !next.settings.includes(s));
         const lost = [
           drafts.size ? t('未適用の範囲', 'Unapplied bounds', '未应用的范围') : '',
@@ -590,7 +605,7 @@ export default function BenchWorkspace({
     }
   };
   const openFiles = (files: File[]) => {
-    if (busy || pending) return;
+    if (busy || pending || recovery.checking) return;
     if (files.length !== 1 && !(files.length === 2 && files.every((f) => /\.csv$/i.test(f.name)))) {
       fail(
         t(
@@ -606,11 +621,11 @@ export default function BenchWorkspace({
   };
   const handled = useRef(new WeakSet<File[]>());
   useEffect(() => {
-    if (!open || busy || pending || !incoming.length || handled.current.has(incoming)) return;
+    if (!open || busy || pending || recovery.checking || !incoming.length || handled.current.has(incoming)) return;
     handled.current.add(incoming);
     consumed();
     openFiles(incoming);
-  }, [open, busy, pending, incoming]);
+  }, [open, busy, pending, incoming, recovery.checking]);
   useEffect(() => {
     if (!unsaved) return;
     const guard = (e: BeforeUnloadEvent) => {
@@ -694,6 +709,24 @@ export default function BenchWorkspace({
         ? t('ロボット把持（UCI）', 'Grasp (UCI)', '抓取（UCI）')
         : t('サーボ（模擬）', 'Servo (simulated)', '舵机（模拟）'),
     );
+  const restore = (version: string) =>
+    replace(
+      async () => {
+        const request = ++operation.current;
+        lock(true);
+        try {
+          const next = await readBook(await recovery.read(version));
+          if (request === operation.current) load(next, true);
+        } catch {
+          if (request === operation.current)
+            fail(t('復元用コピーを開けませんでした。', 'Could not open the recovery copy.', '无法打开恢复副本。'));
+          void recovery.refresh().catch(() => undefined);
+        } finally {
+          if (request === operation.current) lock(false);
+        }
+      },
+      t('復元用コピー', 'Recovery copy', '恢复副本'),
+    );
   const download = (format: 'json' | 'csv') => {
     if (!book || busy || pending) return;
     fail('');
@@ -761,7 +794,17 @@ export default function BenchWorkspace({
           </button>
         </nav>
         <div className="bn-actions" style={tools ? { display: 'none' } : undefined} inert={busy || !!pending}>
-          {unsaved && <span className="bn-state">{t('未保存の変更あり', 'Unsaved changes', '有未保存的修改')}</span>}
+          {(unsaved || recovery.on) && (
+            <span className="bn-state" aria-live="polite">
+              {recovery.on && recovery.state.kind === 'failed'
+                ? t('自動保存停止', 'Copy failed', '自动保存停止')
+                : recovery.on && recovery.state.kind === 'pending'
+                  ? t('自動保存中', 'Copying…', '自动保存中')
+                  : recovery.on && recovery.state.kind === 'saved' && !drafts.size
+                    ? t('自動保存済み', 'Copy saved', '已保存副本')
+                    : t('未保存の変更あり', 'Unsaved changes', '有未保存的修改')}
+            </span>
+          )}
           <button
             disabled={busy || !book}
             onClick={() => download('json')}
@@ -833,7 +876,7 @@ export default function BenchWorkspace({
                 pending.action();
               }}
             >
-              {t('変更を破棄して続ける', 'Discard and continue', '放弃更改并继续')}
+              {pending.label ?? t('変更を破棄して続ける', 'Discard and continue', '放弃更改并继续')}
             </button>
           </div>
         </div>
@@ -843,10 +886,20 @@ export default function BenchWorkspace({
           {error}
         </p>
       )}
+      {(!tools || recovery.state.kind === 'failed') && (
+        <div inert={busy || !!pending}>
+          <RecoveryBar
+            recovery={recovery}
+            offer={!!book && (dirty || book.runs.some((r) => origin(r.csv) === 'file'))}
+            onRestore={restore}
+            confirm={confirmAction}
+          />
+        </div>
+      )}
       {tools ? (
         <RobotTools />
       ) : book && cfg && run && selected ? (
-        <div className="bn-content" inert={busy || !!pending}>
+        <div className="bn-content" inert={busy || !!pending || recovery.checking}>
           <div className="bn-toolbar">
             <button className="bn-primary" disabled={busy} onClick={() => choose('open')}>
               <FolderOpen size={16} />
