@@ -4,6 +4,7 @@ import { runStaticIntent, runStaticStepProposals, runStaticVideoAnalysis, static
 import { createSvgPreviewUrl, revokeSvgPreviewUrl } from 'document-svg/preview-ui';
 import type { ConvertedDocument } from './types';
 import type { PaperOcrDemo } from './paperOcrTypes';
+import { paper as publishedPaper } from '../public/demos/openai-paper-ocr.json';
 import { modelIds } from './modelCapabilities';
 
 type LocalDocument = StaticDocumentImport;
@@ -103,7 +104,10 @@ export async function staticApiFetch(path: string, init?: RequestInit): Promise<
       if (!(init?.body instanceof FormData)) throw failure('Choose a file to open.');
       const file=init.body.get('file'); if(!(file instanceof File))throw failure('Choose a file to open.');
       const source=await importStaticDocument(file,{worksheets:init.body.get('worksheets')==='visible'?'visible':'all',progressivePdf:init.body.get('progressivePdf')==='1',signal:init.signal??undefined});
-      if(source.document.fileType==='pdf'){
+      // Only the exact published PDF needs paper-specific metadata. The bundled
+      // hash comes from the same demo manifest, independently of its availability
+      // over HTTP. Ordinary local PDFs must not wait for a demo asset request.
+      if(source.document.fileType==='pdf' && source.document.sourceHash===publishedPaper.selectedSha256){
         const demo=await publishedDemo().catch(()=>undefined);
         if(demo && source.document.sourceHash === (demo.paper as PaperOcrDemo['paper'] & {selectedSha256?:string}).selectedSha256) Object.assign(source.document,{paperSource:demo.paper});
       }
