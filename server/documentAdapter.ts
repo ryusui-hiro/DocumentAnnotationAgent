@@ -1,5 +1,5 @@
 import { DOMParser } from '@xmldom/xmldom';
-import type { PreviewReport } from 'document-svg';
+import { previewTotalPageCount, type BoundedPreviewReport } from './documentConversion';
 import sharp from 'sharp';
 import type { Annotation, DocumentAnnotationRecord } from '../src/types';
 import { appendPdfTextComment, loadEditablePdf } from '../src/pdfAnnotation';
@@ -24,6 +24,7 @@ export type DocumentOutline = {
   fileType: string;
   kind: 'paged' | 'spreadsheet';
   pageCount?: number;
+  totalPageCount?: number;
   pages?: Array<{
     pageNumber: number;
     width: number;
@@ -97,25 +98,35 @@ function fail(message: string, status = 404): Error & { status: number } {
   return Object.assign(new Error(message), { status });
 }
 
-function extractSearchText(svg: string) {
+type PageSearchText = { lines: Array<{ text: string; source: 'text-node' | 'outline-label' }>; imageElementCount: number };
+type SearchHit = DocumentSearchResult & { matchSource: 'text-node' | 'outline-label' | 'positioned-text' };
+
+function extractSearchText(svg: string): PageSearchText {
   // Read mixed pages once in source order. An outline label is a navigation
   // hint, not character geometry: never synthesize selectable text from it.
   const elements = new DOMParser().parseFromString(svg, 'image/svg+xml').getElementsByTagName('*');
-  const lines: string[] = [];
+  const lines: PageSearchText['lines'] = [];
+  let imageElementCount = 0;
   for (let index = 0; index < elements.length; index += 1) {
     const element = elements.item(index);
     if (!element || (element.namespaceURI && element.namespaceURI !== 'http://www.w3.org/2000/svg')) continue;
     if (element.localName === 'text') {
-      // The converter may put each glyph in a tspan; tags are not word breaks.
-      const line = element.textContent?.replace(/\s+/gu, ' ').trim();
-      if (line) lines.push(line);
+      const text = element.textContent?.replace(/\s+/gu, ' ').trim();
+      if (text) lines.push({ text, source: 'text-node' });
     } else if (element.localName === 'path' && element.getAttribute('data-content-kind') === 'text-outline'
       && element.getAttribute('data-semantic-role') === 'text') {
-      const label = element.getAttribute('aria-label');
-      if (label?.trim()) lines.push(label);
-    }
+      const text = element.getAttribute('aria-label');
+      if (text?.trim()) lines.push({ text, source: 'outline-label' });
+    } else if (element.localName === 'image') imageElementCount++;
   }
-  return lines;
+  return { lines, imageElementCount };
+}
+
+function countMatches(value: string, query: string): number {
+  if (!query) return 0;
+  let count = 0, offset = 0;
+  while ((offset = value.indexOf(query, offset)) >= 0) { count++; offset += query.length; }
+  return count;
 }
 
 function inferPdfHeadingCandidates(blocks: PositionedTextBlock[]): PdfHeadingCandidate[] {
@@ -180,13 +191,13 @@ function inferPageTextRowHints(blocks: PositionedTextBlock[]): PageTextRowHint[]
 }
 
 export class PagedDocumentAdapter implements DocumentAdapter {
-  private readonly textCache = new Map<number, string[]>();
+  private readonly textCache = new Map<number, PageSearchText>();
   private readonly positionedTextCache = new Map<number, string[]>();
   private readonly positionedTextBlocksCache = new Map<number, PositionedTextBlock[]>();
   private readonly headingCandidatesCache = new Map<number, PdfHeadingCandidate[]>();
   private readonly annotations = new Map<string, DocumentAnnotationRecord>();
 
-  constructor(readonly fileName: string, readonly report: PreviewReport, readonly documentId = '', private readonly sourceBuffer?: Buffer) {}
+  constructor(readonly fileName: string, readonly report: BoundedPreviewReport, readonly documentId = '', private readonly sourceBuffer?: Buffer) {}
 
   open(): DocumentOutline {
     if (!this.fileName.trim() || !Number.isInteger(this.report.pageCount) || this.report.pageCount < 1) {
@@ -201,6 +212,7 @@ export class PagedDocumentAdapter implements DocumentAdapter {
       fileType: this.report.sourceFormat,
       kind: 'paged',
       pageCount: this.report.pageCount,
+      totalPageCount: previewTotalPageCount(this.report),
       pages: this.report.pages.map((page) => ({
         pageNumber: page.number,
         width: page.widthPoints,
@@ -218,14 +230,43 @@ export class PagedDocumentAdapter implements DocumentAdapter {
     return { kind: 'page', pageNumber: page.number, width: page.widthPoints, height: page.heightPoints, svg: page.svg, warnings: page.warnings };
   }
 
-  getPageText(pageNumber: number) {
+  private getSearchText(pageNumber: number): PageSearchText {
     const cached = this.textCache.get(pageNumber);
-    if (cached) return [...cached];
+    if (cached) return cached;
     const view = this.inspect({ kind: 'page', pageNumber });
-    if (view.kind !== 'page') return [];
-    const lines = extractSearchText(view.svg);
-    this.textCache.set(pageNumber, lines);
-    return [...lines];
+    if (view.kind !== 'page') return { lines: [], imageElementCount: 0 };
+    const text = extractSearchText(view.svg);
+    this.textCache.set(pageNumber, text);
+    return text;
+  }
+
+  getPageText(pageNumber: number) {
+    return this.getSearchText(pageNumber).lines.map(line => line.text);
+  }
+
+  getTextCoverage(pageNumber: number) {
+    const { lines, imageElementCount } = this.getSearchText(pageNumber);
+    return { searchableLineCount: lines.length, outlineLabelCount: lines.filter(line => line.source === 'outline-label').length,
+      positionedBlockCount: this.getPositionedPageTextBlocks(pageNumber).length, imageElementCount };
+  }
+
+  /** Navigation text and position evidence are separate. Additional unlocatable matches
+   * make a positioned match ambiguous; they must not be silently ignored. */
+  findTextEvidence(pageNumber: number, query: string) {
+    const matches = findPositionedTextTargets(this.getPositionedPageTextBlocks(pageNumber), query, 8);
+    const { text: foldedQuery } = foldForSearch(query);
+    const { lines } = this.getSearchText(pageNumber);
+    let searchableOccurrences = 0, outlineOccurrences = 0;
+    for (const line of lines) {
+      const count = countMatches(foldForSearch(line.text).text, foldedQuery);
+      searchableOccurrences += count;
+      if (line.source === 'outline-label') outlineOccurrences += count;
+    }
+    const positionedOccurrences = matches[0]?.occurrences ?? 0;
+    const additionalUnlocated = outlineOccurrences > 0 || searchableOccurrences > positionedOccurrences;
+    const unique = matches.length === 1 && positionedOccurrences === 1 && !additionalUnlocated;
+    const status = unique ? 'located' : matches.length ? 'ambiguous' : searchableOccurrences ? 'searchable_without_position' : 'not_found_in_extracted_text';
+    return { matches, unique, status, searchableOccurrences, outlineOccurrences, positionedOccurrences, additionalUnlocated, coverage: this.getTextCoverage(pageNumber) };
   }
 
   getPositionedPageText(pageNumber: number) {
@@ -264,29 +305,45 @@ export class PagedDocumentAdapter implements DocumentAdapter {
   }
 
   search(query: string, limit = 20, excerptLimit: 200 | 300 = 300): DocumentSearchResult[] {
+    // Keep the adapter's original result contract; the MCP boundary adds provenance.
+    return this.searchWithCoverage(query, limit, excerptLimit).results.map(({ matchSource: _source, ...result }) => result);
+  }
+
+  searchWithCoverage(query: string, limit = 20, excerptLimit: 200 | 300 = 300) {
     const { text: foldedQuery } = foldForSearch(query);
-    if (foldedQuery.length < 2) return [];
     const boundedLimit = Math.min(Math.max(Math.floor(limit), 1), 50);
-    const results: DocumentSearchResult[] = [];
+    const results: SearchHit[] = [];
+    const checkedPages: number[] = [], noSearchableTextPages: number[] = [], outlineLabelPages: number[] = [], imagePages: number[] = [];
     for (const page of this.report.pages) {
-      if (results.length >= boundedLimit) break;
+      if (foldedQuery.length < 2 || results.length >= boundedLimit) break;
+      checkedPages.push(page.number);
+      const { lines, imageElementCount } = this.getSearchText(page.number);
+      if (!lines.length) noSearchableTextPages.push(page.number);
+      if (lines.some(line => line.source === 'outline-label')) outlineLabelPages.push(page.number);
+      if (imageElementCount) imagePages.push(page.number);
       const found = results.length;
       const location = { kind: 'page' as const, pageNumber: page.number };
-      for (const line of this.getPageText(page.number)) {
-        const folded = foldForSearch(line);
+      for (const line of lines) {
+        const folded = foldForSearch(line.text);
         const index = folded.text.indexOf(foldedQuery);
         if (index < 0) continue;
-        const excerpt = pageSearchExcerpt(line, folded.starts[index]!, folded.ends[index + foldedQuery.length - 1]!, excerptLimit === 200 ? 200 : 300);
-        results.push({ location, excerpt, matchType: 'text' });
+        const excerpt = pageSearchExcerpt(line.text, folded.starts[index]!, folded.ends[index + foldedQuery.length - 1]!, excerptLimit === 200 ? 200 : 300);
+        results.push({ location, excerpt, matchType: 'text', matchSource: line.source });
         if (results.length >= boundedLimit) break;
       }
       if (results.length > found) continue;
       // Words the page breaks across lines, or draws in several pieces.
       for (const target of findPositionedTextTargets(this.getPositionedPageTextBlocks(page.number), query, Math.min(20, boundedLimit - results.length))) {
-        results.push({ location, excerpt: target.excerpt.slice(0, excerptLimit === 200 ? 200 : 300), matchType: 'text' });
+        results.push({ location, excerpt: target.excerpt.slice(0, excerptLimit === 200 ? 200 : 300), matchType: 'text', matchSource: 'positioned-text' });
       }
     }
-    return results;
+    const totalPageCount = previewTotalPageCount(this.report);
+    const resultLimitReached = results.length >= boundedLimit;
+    const visitedPages = [...checkedPages];
+    const resultLimitReachedAtPage = resultLimitReached ? checkedPages.pop() : undefined;
+    return { results, coverage: { checkedPages, visitedPages, openPageCount: this.report.pages.length, totalPageCount,
+      uncheckedPageCount: totalPageCount - checkedPages.length, resultLimitReached, resultLimitReachedAtPage,
+      noSearchableTextPages, outlineLabelPages, imagePages } };
   }
 
   annotate(annotation: DocumentAnnotationRecord) {

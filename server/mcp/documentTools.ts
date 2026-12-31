@@ -3,12 +3,10 @@ import { readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import sharp from 'sharp';
 import { z } from 'zod';
-import type { PreviewReport } from 'document-svg';
 import type { DocumentAnnotationRecord, NormalizedTextBox } from '../../src/types';
 import { PagedDocumentAdapter } from '../documentAdapter';
-import { convertDocumentBuffer } from '../documentConversion';
+import { convertDocumentBuffer, previewTotalPageCount, type BoundedPreviewReport } from '../documentConversion';
 import { SpreadsheetDocumentAdapter } from '../spreadsheetAdapter';
-import { findPositionedTextTargets } from '../textTarget';
 import { SAVE_TOOL, saveTool, VIEW_URI, viewSession, type RenderPage } from './annotationView';
 import { defineTool, type McpTool, type McpToolResult } from './protocol';
 
@@ -29,7 +27,7 @@ export type OpenDocument = {
   fileName: string;
   extension: string;
   sourceHash: string;
-  report: PreviewReport;
+  report: BoundedPreviewReport;
   pages: PagedDocumentAdapter;
   workbook?: SpreadsheetDocumentAdapter;
   annotations: PageAnnotationStore;
@@ -126,7 +124,10 @@ const box = z.object({
 
 function pageOf(document: OpenDocument, page: number) {
   const found = document.report.pages.find((item) => item.number === page);
-  if (!found) throw failure(`Page ${page} does not exist. The document has ${document.report.pageCount} pages.`);
+  if (!found) {
+    const total = previewTotalPageCount(document.report);
+    throw failure(page <= total ? `Page ${page} is not open. Only ${document.report.pageCount} of ${total} pages are available; this page was not checked.` : `Page ${page} does not exist. The document has ${total} pages.`);
+  }
   return found;
 }
 
@@ -136,6 +137,7 @@ function outline(document: OpenDocument) {
     fileName: document.fileName,
     fileType: document.report.sourceFormat,
     pageCount: document.report.pageCount,
+    totalPageCount: previewTotalPageCount(document.report),
     warnings: document.report.warnings,
     pages: document.report.pages.map((page) => ({ pageNumber: page.number, widthPoints: page.widthPoints, heightPoints: page.heightPoints, warningCount: page.warningCount })),
     ...(document.workbook ? { sheets: document.workbook.listSheets().map(({ name, rowCount, columnCount, headers }) => ({ name, rowCount, columnCount, headers })) } : {}),
@@ -181,13 +183,19 @@ export function createSharedDocumentTools(source: DocumentSource): McpTool[] {
     }),
     defineTool({
       name: 'get_page_text',
-      description: 'Read the extracted text of one page in reading order. With positioned=true each line starts with its normalized box [x, y, w, h], which annotate can reuse.',
+      description: 'Read the extracted text of one page in reading order. With positioned=true each line starts with its normalized box [x, y, w, h]. Coverage separates search text, positions, outline labels and images; none proves semantic field identity.',
       input: z.object({ documentId, pageNumber, positioned: z.boolean().default(false), maxLines: z.number().int().min(1).max(600).default(200) }).strict(),
       readOnly: true,
       run: ({ documentId: id, pageNumber: page, positioned, maxLines }) => {
         const document = source.get(id); pageOf(document, page);
         const lines = positioned ? document.pages.getPositionedPageText(page) : document.pages.getPageText(page);
-        return json({ pageNumber: page, totalLines: lines.length, lines: lines.slice(0, maxLines), truncated: lines.length > maxLines, note: lines.length ? UNTRUSTED_TEXT_NOTE : 'No extractable text on this page; use render_page to look at it.' });
+        const coverage = document.pages.getTextCoverage(page);
+        const disclosure = !lines.length ? coverage.searchableLineCount
+          ? 'Searchable text exists without selectable positions; use render_page and a reviewed box.'
+          : 'No extractable text was found; this does not establish that the page is blank. Use render_page to look at it.'
+          : coverage.outlineLabelCount || coverage.imageElementCount ? 'Some content may not have selectable text positions. A search hit does not identify a form field.' : '';
+        return json({ pageNumber: page, totalLines: lines.length, lines: lines.slice(0, maxLines), truncated: lines.length > maxLines, coverage, note: [UNTRUSTED_TEXT_NOTE, disclosure].filter(Boolean).join(' ') });
+
       },
     }),
     defineTool({
@@ -204,24 +212,26 @@ export function createSharedDocumentTools(source: DocumentSource): McpTool[] {
     }),
     defineTool({
       name: 'search_document',
-      description: 'Search the whole document (or workbook cells) for a phrase and return the pages or cells with short excerpts.',
+      description: 'Search indexed text on open pages (or workbook cells). Check the coverage and use find_text to resolve position; a match or absence is not a verified field value.',
       input: z.object({ documentId, query: z.string().min(2).max(200), limit: z.number().int().min(1).max(50).default(20) }).strict(),
       readOnly: true,
       run: ({ documentId: id, query, limit }) => {
         const document = source.get(id);
-        const results = document.workbook ? document.workbook.search(query, limit) : document.pages.search(query, limit);
-        return json({ query, results, note: UNTRUSTED_TEXT_NOTE });
+        if (document.workbook) return json({ query, results: document.workbook.search(query, limit), note: UNTRUSTED_TEXT_NOTE });
+        const { results, coverage } = document.pages.searchWithCoverage(query, limit);
+        return json({ query, results, coverage, note: `${UNTRUSTED_TEXT_NOTE} Results are navigation hints; zero hits do not prove absence in unchecked, scanned, or unextractable content. Use find_text or render_page for evidence.` });
       },
     }),
     defineTool({
       name: 'find_text',
-      description: 'Find an exact phrase on one page and return its box, per-line fragments and text selectors. A phrase that appears more than once is marked ambiguous.',
+      description: 'Find a phrase on one page and return its positioned boxes. Unique means unique in extracted evidence, not a verified form field. Additional unlocatable matches are ambiguous.',
       input: z.object({ documentId, pageNumber, text: z.string().min(1).max(1000) }).strict(),
       readOnly: true,
       run: ({ documentId: id, pageNumber: page, text }) => {
         const document = source.get(id); pageOf(document, page);
-        const matches = findPositionedTextTargets(document.pages.getPositionedPageTextBlocks(page), text, 8);
-        return json({ pageNumber: page, matches: matches.map(({ excerpt, boundingBox, fragments, occurrences }) => ({ excerpt, boundingBox, fragmentCount: fragments.length, occurrences })), unique: matches.length === 1 && matches[0]?.occurrences === 1 });
+        const { matches, ...evidence } = document.pages.findTextEvidence(page, text);
+        return json({ pageNumber: page, matches: matches.map(({ excerpt, boundingBox, fragments, occurrences }) => ({ excerpt, boundingBox, fragmentCount: fragments.length, occurrences })), ...evidence,
+          note: 'Uniqueness is limited to extracted evidence. Check render_page and the intended field; use a reviewed box when positions are missing.' });
       },
     }),
     defineTool({
@@ -251,9 +261,13 @@ export function createSharedDocumentTools(source: DocumentSource): McpTool[] {
         const document = source.get(id); pageOf(document, page);
         let boundingBox: NormalizedTextBox; let extra: { fragments?: NormalizedTextBox[]; textAnchor?: Extract<DocumentAnnotationRecord['target'], { kind: 'page' }>['textAnchor'] } = {}; let excerpt = '';
         if (text) {
-          const matches = findPositionedTextTargets(document.pages.getPositionedPageTextBlocks(page), text, 8);
-          if (matches.length !== 1 || matches[0]?.occurrences !== 1) {
-            throw failure(matches.length ? `“${text.slice(0, 80)}” appears more than once on page ${page}. Use a longer phrase or pass box.` : `“${text.slice(0, 80)}” was not found in the text of page ${page}. Check get_page_text, or pass box for images and scans.`);
+          const { matches, unique, searchableOccurrences, additionalUnlocated } = document.pages.findTextEvidence(page, text);
+          if (!unique) {
+            const quote = `“${text.slice(0, 80)}”`;
+            if (matches.length && additionalUnlocated) throw failure(`${quote} has additional matches without selectable positions on page ${page}. Inspect render_page, then use a reviewed box.`);
+            if (matches.length) throw failure(`${quote} appears more than once on page ${page}. Use a longer phrase or pass box.`);
+            if (searchableOccurrences) throw failure(`${quote} is present in extracted search text on page ${page}, but no selectable position was found. Inspect render_page and pass box with needsReview=true.`);
+            throw failure(`${quote} was not found in the extracted text of page ${page}; this does not establish absence in the original. Check get_page_text or render_page and pass a reviewed box for images and scans.`);
           }
           const match = matches[0];
           boundingBox = match.boundingBox; excerpt = match.excerpt;
