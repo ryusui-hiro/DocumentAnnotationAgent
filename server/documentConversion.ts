@@ -9,8 +9,22 @@ export const convertibleExtensions = new Set([...documentExtensions, ...rasterIm
 
 /** Pages kept in one session. */
 export const maxOpenPages = 120;
+/** The total converter pagination before a deliberate first-page slice; not a page count guessed from warnings. */
+export type BoundedPreviewReport = PreviewReport & { totalPageCount?: number };
 /** Pages converted to find the first ones of a longer document. */
 const maxConvertedPages = 1000;
+
+/** Older persisted reports used only the exact app-generated first-page warning. */
+export function previewTotalPageCount(report: BoundedPreviewReport): number {
+  if (Number.isSafeInteger(report.totalPageCount) && report.totalPageCount! >= report.pageCount) return report.totalPageCount!;
+  const legacy = /^全(\d+)ページのうち、先頭の(\d+)ページだけを開きました。残りの(\d+)ページは、検索・注釈・確認の対象になりません。 \/ Only the first \2 of \1 pages are open; the other \3 are not searched, annotated or reviewed\.$/u.exec(report.warnings?.[0] ?? '');
+  if (legacy) {
+    const [total, open, missing] = legacy.slice(1).map(Number);
+    if (Number.isSafeInteger(total) && open === report.pageCount && missing > 0 && total === open + missing) return total;
+  }
+  return report.pageCount;
+}
+
 
 /** The converter's refusal of a document with too many pages, slides or sheets, in the words of each format. */
 export function isPageLimitError(error: unknown) {
@@ -18,12 +32,13 @@ export function isPageLimitError(error: unknown) {
 }
 
 /** The report of a document's first pages, with a warning that says how many are missing. */
-export function firstPages(report: PreviewReport, count: number): PreviewReport {
+export function firstPages(report: BoundedPreviewReport, count: number): BoundedPreviewReport {
   if (report.pages.length <= count) return report;
-  const total = report.pageCount;
+  const total = previewTotalPageCount(report);
   return {
     ...report,
     pageCount: count,
+    totalPageCount: total,
     pages: report.pages.slice(0, count),
     warnings: [`全${total}ページのうち、先頭の${count}ページだけを開きました。残りの${total - count}ページは、検索・注釈・確認の対象になりません。 / Only the first ${count} of ${total} pages are open; the other ${total - count} are not searched, annotated or reviewed.`, ...report.warnings],
     needsReview: true,
@@ -31,7 +46,7 @@ export function firstPages(report: PreviewReport, count: number): PreviewReport 
 }
 
 /** Converts one document or still image into self-contained SVG pages with the same limits as uploads. */
-export async function convertDocumentBuffer(originalName: string, content: Buffer, maxUploadMb: number): Promise<PreviewReport> {
+export async function convertDocumentBuffer(originalName: string, content: Buffer, maxUploadMb: number): Promise<BoundedPreviewReport> {
   const extension = extname(originalName).toLowerCase();
   if (!convertibleExtensions.has(extension)) {
     throw Object.assign(new Error('PDF / DOCX / PPTX / XLSX / PNG / JPEG / WebP / TIFF に対応しています。'), { status: 415 });
