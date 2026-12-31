@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { resolveVideoDuration, trustedVideoSource } from '../videoPose';
 import { useI18n } from '../i18n';
 import type { Trial } from './measurements';
 import { videoOffset, videoSample, videoSeek } from './videoTime';
@@ -26,6 +27,8 @@ function LocalVideo({ trial, cursor, onPick, slot, apiServerUrl, metric, onAdd }
   const t = (ja: string, en: string, zh: string) => tr({ ja, en, 'zh-CN': zh });
   const video = useRef<HTMLVideoElement>(null);
   const input = useRef<HTMLInputElement>(null);
+  const probe = useRef<AbortController | null>(null);
+  const [checking, setChecking] = useState<'reading' | 'unknown' | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const [clip, setClip] = useState<{ url: string; trial: Trial; file: File } | null>(null);
   const [offset, setOffset] = useState<number | null>(null);
@@ -38,6 +41,7 @@ function LocalVideo({ trial, cursor, onPick, slot, apiServerUrl, metric, onAdd }
     setFile(null);
   }, [trial]);
   useEffect(() => {
+    setChecking(null);
     setOffset(null);
     setTime(0);
     setDuration(0);
@@ -49,14 +53,42 @@ function LocalVideo({ trial, cursor, onPick, slot, apiServerUrl, metric, onAdd }
     }
     const url = URL.createObjectURL(file);
     setClip({ url, file, trial });
-    return () => URL.revokeObjectURL(url);
+    return () => {
+      probe.current?.abort();
+      probe.current = null;
+      URL.revokeObjectURL(url);
+    };
   }, [file, trial]);
   const update = () => {
     const player = video.current;
-    if (!player) return;
+    if (!player || probe.current) return;
     setDuration(player.duration);
     setTime(player.currentTime);
     setReady(player.paused && !player.seeking && player.readyState >= 2 && player.videoWidth > 0);
+  };
+  const loaded = async (player: HTMLVideoElement) => {
+    if (probe.current) return;
+    if (player.duration !== Infinity) {
+      update();
+      return;
+    }
+    // MediaRecorder WebM files may need an end seek to reveal their duration.
+    const pending = new AbortController();
+    probe.current = pending;
+    setChecking('reading');
+    setReady(false);
+    player.pause();
+    try {
+      await resolveVideoDuration(player, pending.signal);
+      if (video.current === player && !pending.signal.aborted) setChecking(null);
+    } catch {
+      if (video.current === player && !pending.signal.aborted) setChecking('unknown');
+    } finally {
+      if (probe.current === pending) {
+        probe.current = null;
+        if (video.current === player) update();
+      }
+    }
   };
   const seek = videoSeek(trial, cursor, offset, duration);
   const match = videoSample(trial, time, offset, duration);
@@ -108,13 +140,13 @@ function LocalVideo({ trial, cursor, onPick, slot, apiServerUrl, metric, onAdd }
           <video
             ref={video}
             key={clip.url}
-            controls
+            controls={checking !== 'reading'}
             playsInline
             preload="auto"
-            src={clip.url}
+            src={trustedVideoSource(clip.url)}
             onTimeUpdate={update}
             onPause={update}
-            onLoadedData={update}
+            onLoadedData={(e) => void loaded(e.currentTarget)}
             onCanPlay={update}
             onSeeked={update}
             onPlay={() => setReady(false)}
@@ -123,6 +155,16 @@ function LocalVideo({ trial, cursor, onPick, slot, apiServerUrl, metric, onAdd }
           />
           {failed ? (
             <p role="alert">{t('この動画を再生できません。', 'Unable to play this video.', '无法播放此视频。')}</p>
+          ) : checking === 'reading' ? (
+            <p role="status">{t('動画の長さを確認中…', 'Checking video duration…', '正在检查视频时长…')}</p>
+          ) : checking === 'unknown' ? (
+            <p role="alert">
+              {t(
+                '動画の長さを確認できないため、測定点と同期できません。',
+                'Could not read video duration. Alignment is unavailable.',
+                '无法读取视频时长，不能与测量点对齐。',
+              )}
+            </p>
           ) : (
             <div>
               <p>
@@ -168,7 +210,11 @@ function LocalVideo({ trial, cursor, onPick, slot, apiServerUrl, metric, onAdd }
                       type="button"
                       disabled={!ready || !match}
                       onClick={() => {
-                        if (match && video.current?.paused) onPick(match.index);
+                        // A rewind can precede the next render, so read the player now.
+                        const player = video.current;
+                        if (!player?.paused || player.seeking) return;
+                        const live = videoSample(trial, player.currentTime, offset, player.duration);
+                        if (live) onPick(live.index);
                       }}
                     >
                       {t('最寄りの測定点へ', 'Nearest sample', '最近测量点')}
@@ -190,7 +236,7 @@ function LocalVideo({ trial, cursor, onPick, slot, apiServerUrl, metric, onAdd }
               )}
             </div>
           )}
-          {open && !failed && seek !== null && canReviewFrames(apiServerUrl) && onAdd && (
+          {open && !failed && !checking && seek !== null && canReviewFrames(apiServerUrl) && onAdd && (
             <FrameReview
               key={metric + ':' + cursor}
               source={clip.url}

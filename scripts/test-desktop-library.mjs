@@ -1,6 +1,7 @@
 // scripts/test-desktop-library.mjs
 // Drives the desktop flow in a real browser: import, reload, open from the library, define a field, run a batch, export, reload.
-// The model is a recorded answer: nothing is sent to a provider. Run: node scripts/test-desktop-library.mjs
+// This uses recorded answers only. Run node scripts/test-desktop-library.mjs for source
+// or add --production to verify an existing dist/ with the same backend and UI.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { globSync } from 'node:fs';
@@ -25,7 +26,7 @@ const start = async (args, env, url) => {
 };
 
 const field = 'Temperature';
-const fields = `version: 1\nfields:\n  - name: ${field}\n    description: Outlet temperature with its unit\n`;
+const fields = `# Keep my field descriptions\nversion: 1\nfields:\n  - name: ${field}\n    description: Outlet temperature with its unit\n`;
 // One portrait and one landscape page, so that a request can be matched to its document whatever the batch order is.
 const documents = [
   { name: 'pump-a.pdf', text: 'Outlet 82 C', size: [600, 800], top: 160 },
@@ -43,11 +44,16 @@ const boundsIn = (value) => {
 };
 const near = (a, b) => ['x', 'y', 'width', 'height'].every((key) => Math.abs(a[key] - b[key]) < 0.05);
 const errors = []; const answered = []; let browser;
+const draftB = 'Operator notes for B. Keep my local draft.';
+const production = process.argv.includes('--production');
+let holdRerun = false;
+let releaseRerun;
+const pending = new Promise(resolve => { releaseRerun = resolve; });
 
 try {
-  const [apiPort, webPort] = [await port(), await port()]; const api = `http://127.0.0.1:${apiPort}`; const app = `http://127.0.0.1:${webPort}`;
-  await start(['--import', 'tsx', 'server/index.ts'], { HOST: '127.0.0.1', PORT: String(apiPort), OPENAI_API_KEY: '', CODEX_APP_SERVER_DISABLED: 'true', CORS_ALLOWED_ORIGINS: app, ANNOTATION_STUDIO_DATA_DIR: join(temporary, 'state') }, `${api}/api/health`);
-  await start(['node_modules/vite/bin/vite.js', '--bypass-lock', '--configLoader', 'native', '--host', '127.0.0.1', '--port', String(webPort), '--strictPort'], { ANNOTATION_STUDIO_API_TARGET: api }, app);
+  const [apiPort, webPort] = [await port(), await port()]; const api = `http://127.0.0.1:${apiPort}`; const app = production ? api : `http://127.0.0.1:${webPort}`;
+  await start(['--import', 'tsx', 'server/index.ts', ...(production ? ['--serve-frontend'] : [])], { HOST: '127.0.0.1', PORT: String(apiPort), OPENAI_API_KEY: '', CODEX_APP_SERVER_DISABLED: 'true', CORS_ALLOWED_ORIGINS: app, ANNOTATION_STUDIO_DATA_DIR: join(temporary, 'state') }, `${api}/api/health`);
+  if (!production) await start(['node_modules/vite/bin/vite.js', '--bypass-lock', '--configLoader', 'native', '--host', '127.0.0.1', '--port', String(webPort), '--strictPort'], { ANNOTATION_STUDIO_API_TARGET: api }, app);
   const executablePath = process.env.ASTRA_CHROMIUM ?? globSync(join(homedir(), '{Library/Caches,.cache}/ms-playwright/chromium_headless_shell-*/*/chrome-headless-shell')).at(-1);
   browser = await chromium.launch({ executablePath });
   const context = await browser.newContext({ locale: 'en-US', viewport: { width: 1440, height: 900 }, acceptDownloads: true });
@@ -66,8 +72,11 @@ try {
       const svg = await response.text();
       const { name, text, bbox } = documents.find(item=>svg.includes(item.text));
       assert.ok(JSON.stringify(body).includes(field), 'the field defined in YAML is sent');
-      const block = { id: `answer-${name}`, type: 'region', bbox, extractedText: text, latex: null, uncertain: false, uncertaintyReason: '', label: field, note: '' };
+      assert.ok(!JSON.stringify(body).includes(draftB), 'a file-specific draft is not the shared instruction');
+      // Provider-local block IDs repeat across documents.
+      const block = { id: 'answer-1', type: 'region', bbox, extractedText: text, latex: null, uncertain: false, uncertaintyReason: '', label: field, note: '' };
       const result = { pageNumber, sourcePageNumber: pageNumber, blocks: [block], warnings: [], model: 'recorded-answer', provider: 'fake', generatedAt: '2026-01-01T00:00:00Z' };
+      if (holdRerun) { await pending; return route.abort().catch(() => undefined); }
       answered.push(name);
       return await route.fulfill({ status: 200, headers: { 'content-type': 'text/event-stream' }, body: `event: complete\ndata: ${JSON.stringify({ pageNumber, result })}\n\n` });
     } catch (error) { errors.push(error.message); return route.abort().catch(() => undefined); }
@@ -79,7 +88,17 @@ try {
   const shot = (name) => page.screenshot({ path: join(evidence, `${name}.png`) });
   const entries = page.locator('.desktop-library li');
   const openLibrary = async () => { await button('保存した文書').click(); await entries.nth(1).waitFor(); assert.equal(await entries.count(), 2); };
-  const openFirst = async () => { await entries.first().locator('button').first().click(); await page.locator('#ocr-instruction').waitFor(); };
+  const openNamed = async name => {
+    await entries.filter({ hasText: name }).locator('button').first().click();
+    await page.locator('.ocr-doc-head h1').filter({ hasText: name }).waitFor();
+  };
+  const checkAll = page.locator('.desktop-library-all input');
+  const resume = page.locator('.desktop-library-confirm input');
+  const closeLibrary = async () => page.locator('.desktop-library header button').click();
+  const closeFields = async () => page.locator('.ef-dialog header button').click();
+  const waitSaved = async () => {
+    await page.waitForFunction(() => document.querySelector('.desktop-save-bar')?.textContent.includes('自動保存'));
+  };
   const exportRows = async () => {
     const [download] = await Promise.all([page.waitForEvent('download'), button('JSON').click()]);
     const data = JSON.parse(await readFile(await download.path(), 'utf8')); const rows = Array.isArray(data) ? data : data.rows;
@@ -89,16 +108,40 @@ try {
   // Import two documents, and find both again after a reload.
   await page.goto(app); await page.locator('.ocr-language select').selectOption('ja');
   await page.getByTestId('document-file-input').setInputFiles(await Promise.all(documents.map(makePdf)));
-  await page.locator('#ocr-instruction').waitFor(); await openLibrary();
+  await page.locator('#ocr-instruction').fill(draftB);
+  await waitSaved(); await openLibrary();
   await page.reload(); await openLibrary();
   const listed = await page.locator('.desktop-library').innerText(); for (const { name } of documents) assert.ok(listed.includes(name), `${name} is in the library`);
-  await shot('library'); await openFirst();
+  await shot('library'); await openNamed(documents[0].name);
 
   // Define one field, then process both saved documents.
-  await page.locator('.ef-trigger').click(); await button('YAML').click(); await page.locator('.ef-yaml').fill(fields); await shot('yaml'); await button('文書に適用').click();
+  const custom = 'Read the outlet temperature with the unit as printed.';
+  await page.locator('#ocr-instruction').fill(custom);
+  await page.locator('.ef-trigger').click(); await button('YAML').click(); await page.locator('.ef-yaml').fill(fields);
+  await button('フォーム').click(); await button('YAML').click();
+  assert.equal(await page.locator('.ef-yaml').inputValue(), fields, 'the form round trip keeps YAML comments');
+  await page.keyboard.press('Escape');
+  await page.locator('.ef-confirm').getByRole('button', { name: 'キャンセル' }).click();
+  assert.equal(await page.locator('.ef-yaml').inputValue(), fields, 'canceling a discard keeps the draft');
+  await shot('yaml'); await button('文書に適用').click();
+  const sharedInstruction = await page.locator('#ocr-instruction').inputValue();
+  assert.equal(sharedInstruction, custom, 'applying the fields does not erase an explicit instruction');
   assert.equal(answered.length, 0, 'nothing is sent before the batch starts');
-  await openLibrary(); await page.locator('.desktop-library-all input').check();
-  await button('選択した文書を処理…').click(); await shot('batch'); await button('処理を開始').click();
+  await openLibrary(); await checkAll.check();
+  await button('選択した文書を処理…').click();
+  await button('処理を開始').dispatchEvent('click', { detail: 2 });
+  assert.ok(await resume.isVisible(), 'the second click in a double-click cannot bypass confirmation');
+  await resume.uncheck();
+  await closeLibrary();
+  await openLibrary();
+  assert.ok(!await checkAll.isChecked(), 'closing the dialog must clear stale file selections');
+  assert.equal(await entries.locator('input:checked').count(), 0);
+  await checkAll.check(); await button('選択した文書を処理…').click();
+  assert.ok(await resume.isChecked(), 'a decision to rerun completed pages is not sticky');
+  const confirmation = await page.locator('.desktop-library-confirm').innerText();
+  for (const doc of documents) assert.ok(confirmation.includes(doc.name));
+  assert.ok(confirmation.includes('Outlet temperature with its unit'), 'confirm the entire definition');
+  await shot('batch'); await button('処理を開始').click();
   for (let tries = 0; answered.length < 2 && !errors.length && tries < 300; tries += 1) await page.waitForTimeout(100);
   assert.deepEqual(errors, []); assert.deepEqual([...answered].sort(), documents.map((item) => item.name));
 
@@ -109,6 +152,7 @@ try {
   for (let tries = 0; tries < 20; tries += 1) { rows = await exportRows(); if (complete()) break; await page.waitForTimeout(250); }
   await writeFile(join(evidence, 'extracted.json'), JSON.stringify(rows, null, 2)); await shot('extracted');
   assert.equal(rows.length, 2);
+  assert.notEqual(rows[0].blockId, rows[1].blockId, 'identical provider IDs are scoped to a single document');
   for (const { name, text, bbox } of documents) {
     const own = rows.filter((row) => JSON.stringify(row).includes(name)); assert.equal(own.length, 1, `one row for ${name}`);
     assert.ok(JSON.stringify(own[0]).includes(text), `${name} has its value`);
@@ -116,16 +160,52 @@ try {
   }
 
   // Reloading and reopening uses what was saved: the model is not asked again.
-  await page.waitForTimeout(400); await page.reload(); await openLibrary();
+  await closeFields(); await waitSaved(); await page.reload(); await openLibrary();
   await page.locator('.desktop-library-all input').check(); await button('保存結果を集計').click();
   await page.locator('.ef-trigger').click(); const restored = await exportRows();
   assert.deepEqual(restored.map(row => row.value).sort(), rows.map(row => row.value).sort());
-  await page.locator('.ef-dialog header button').click();
+  await closeFields();
   await button('分析資料').click(); await button('原文を確認').first().click();
   await page.locator('.ocr-region.is-selected').waitFor(); await shot('restored');
   assert.equal(answered.length, 2, 'no additional requests after the reload'); assert.deepEqual(errors, []);
-  console.log(JSON.stringify({ documents: documents.length, rows: rows.length, modelRequests: answered.length, afterReload: 0 }, null, 2)); console.log(`Screenshots: ${evidence}`);
+  await openLibrary(); await openNamed(documents[1].name);
+  await button('指示を編集').click();
+  assert.equal(await page.locator('#ocr-instruction').inputValue(), draftB, 'batch processing preserved the other file’s draft');
+  await openLibrary(); await openNamed(documents[0].name);
+  await openLibrary(); await checkAll.check(); await button('選択した文書を処理…').click(); await resume.uncheck();
+  holdRerun = true;
+  const attempt = page.waitForRequest(r => r.url().endsWith('/api/ai/intent-stream'));
+  await button('処理を開始').click(); await attempt;
+  await page.locator('.ocr-stop').click(); releaseRerun();
+  await page.waitForFunction(() => !document.querySelector('.ocr-bench-open')?.disabled);
+  await page.locator('.ef-trigger').click();
+  const stopped = await exportRows();
+  assert.equal(stopped.filter(row => row.record === 'value').length, 0, 'a stopped rerun must export no earlier values');
+  assert.deepEqual(stopped.filter(row => row.record === 'page').map(row => row.pageStatus).sort(), ['incomplete', 'unprocessed']);
+  await shot('stopped'); await closeFields();
+  assert.equal(await page.locator('.ocr-doc-head h1').innerText(), documents[0].name, 'a retry starts on the shared draft');
+  await button('指示を編集').click();
+  assert.equal(await page.locator('#ocr-instruction').inputValue(), sharedInstruction);
+
+  // An unrelated upload must replace the result scope. Reopening a subset PDF keeps the original page numbers.
+  const subset = 'openai-paper-selected.pdf';
+  await page.getByTestId('document-file-input').setInputFiles(join(root, 'public/demos', subset));
+  const originalPages = page.locator('.ocr-thumbnail-meta b');
+  await originalPages.nth(2).waitFor();
+  assert.notEqual(await page.locator('#ocr-instruction').inputValue(), sharedInstruction, 'private prompts do not carry over to unrelated imports');
+  assert.deepEqual(await originalPages.allTextContents(), ['1', '2', '5']);
+  await page.locator('.ef-trigger').click();
+  assert.ok(await button('JSON').isDisabled(), 'an unrelated document cannot export the previous result scope');
+  await closeFields(); await waitSaved(); await page.reload();
+  await button('保存した文書').click(); await openNamed(subset);
+  await originalPages.nth(2).waitFor();
+  assert.notEqual(await page.locator('#ocr-instruction').inputValue(), sharedInstruction, 'private prompts do not carry over to unrelated imports');
+  assert.deepEqual(await originalPages.allTextContents(), ['1', '2', '5']);
+  await shot('subset');
+  assert.equal(answered.length, 2);
+  assert.deepEqual(errors, []);
+  console.log(JSON.stringify({ documents: documents.length, rows: rows.length, completedRequests: answered.length, collectionRequests: 0, stoppedRows: stopped.length }, null, 2)); console.log(`Screenshots: ${evidence}`);
 } catch (error) {
   for (const page of browser?.contexts()[0]?.pages() ?? []) await page.screenshot({ path: join(evidence, 'failure.png') }).catch(() => undefined);
   console.error(errors); throw error;
-} finally { await browser?.close(); for (const child of children) child.kill('SIGTERM'); await rm(temporary, { recursive: true, force: true }); }
+} finally { releaseRerun(); await browser?.close(); for (const child of children) child.kill('SIGTERM'); await rm(temporary, { recursive: true, force: true }); }

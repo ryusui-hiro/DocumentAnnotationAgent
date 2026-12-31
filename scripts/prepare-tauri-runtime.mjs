@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createReadStream, createWriteStream } from 'node:fs';
@@ -10,7 +11,7 @@ import JSZip from 'jszip';
 export const NODE_VERSION = 'v24.21.0';
 export const bundledDemoPdfNames = ['demo-specification.pdf', 'fictional-termination-contract.pdf', 'demos/product-hunt-termination-contract.pdf', 'demos/openai-paper-selected.pdf'];
 export const bundledDemoAssetNames = [...bundledDemoPdfNames, 'demos/customer-feedback-demo.xlsx', 'demos/customer-churn-risk-demo.xlsx', 'demos/openai-paper-preview.json', 'demos/openai-paper-ocr.json'];
-export const bundledApiSharedSourceNames = ['annotationStatus.ts', 'taskPlan.ts', 'types.ts', 'validatorSnapshotSignature.ts', 'csv.ts', 'pdfAnnotation.ts', 'intentAnnotation.ts', 'modelCapabilities.ts', 'videoAnalysis.ts', 'videoMotion.ts', 'searchText.ts', 'textTarget.ts', 'paperOcrTypes.ts', 'shapes.ts', 'embed/session.ts', 'embed/mcpProtocol.ts', 'recipeChecks.ts', 'stepProposals.ts', 'providerAdapter.ts', 'runs/runs.ts', 'runs/tabletop.ts'];
+export const bundledApiSharedSourceNames = ['annotationStatus.ts', 'taskPlan.ts', 'types.ts', 'validatorSnapshotSignature.ts', 'csv.ts', 'pdfAnnotation.ts', 'intentAnnotation.ts', 'evidenceReport.ts', 'modelCapabilities.ts', 'videoAnalysis.ts', 'videoMotion.ts', 'searchText.ts', 'textTarget.ts', 'paperOcrTypes.ts', 'shapes.ts', 'embed/session.ts', 'embed/mcpProtocol.ts', 'recipeChecks.ts', 'stepProposals.ts', 'providerAdapter.ts', 'runs/runs.ts', 'runs/tabletop.ts'];
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const OUTPUT = join(ROOT, 'src-tauri', 'resources', 'desktop-runtime');
 const CACHE = join(ROOT, '.cache', 'desktop-runtime');
@@ -43,19 +44,71 @@ async function sha256(filePath) {
   return hash.digest('hex');
 }
 
-async function download(url, destination) {
-  const response = await fetch(url, { redirect: 'follow' });
-  if (!response.ok || !response.body) throw new Error(`Download failed (${response.status}): ${url}`);
-  await pipeline(response.body, createWriteStream(destination));
+const TRANSIENT_NETWORK_CODES = new Set([
+  'ECONNRESET', 'ECONNREFUSED', 'ECONNABORTED', 'EPIPE', 'ETIMEDOUT', 'ENETDOWN', 'ENETUNREACH', 'EHOSTUNREACH',
+  'EAI_AGAIN', 'ENOTFOUND',
+  'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'UND_ERR_SOCKET',
+]);
+
+function errorChain(error) {
+  const chain = [];
+  for (let current = error; current && chain.length < 5; current = current.cause) chain.push(current);
+  return chain;
 }
 
-async function verifiedNodeArchive(spec) {
-  await mkdir(CACHE, { recursive: true });
-  const archivePath = join(CACHE, spec.archive);
+// Allowlist only: disk, TLS certificate and unknown errors fail immediately.
+function isTransientDownloadError(error) {
+  return errorChain(error).some((item) => item.transient === true || item.name === 'TimeoutError' || TRANSIENT_NETWORK_CODES.has(item.code));
+}
+
+// `consume` runs inside the attempt, so an interrupted body restarts the whole request.
+async function fetchWithRetry(url, consume, {
+  fetchImpl = fetch, sleep = delay, now = Date.now, attempts = 4, attemptMs = 240_000, totalMs = 600_000,
+} = {}) {
+  const deadline = now() + totalMs;
+  for (let attempt = 1; ; attempt += 1) {
+    const remaining = deadline - now();
+    if (remaining <= 0) throw new Error(`Timed out downloading ${url}.`);
+    const signal = AbortSignal.timeout(Math.min(attemptMs, remaining));
+    try {
+      const response = await fetchImpl(url, { redirect: 'follow', signal });
+      if (!response.ok || !response.body) {
+        await response.body?.cancel().catch(() => {});
+        const transient = response.status >= 500 || response.status === 408 || response.status === 429;
+        throw Object.assign(new Error(`HTTP ${response.status}`), { transient });
+      }
+      return await consume(response);
+    } catch (error) {
+      const code = errorChain(error).map((item) => item.code).find((value) => typeof value === 'string');
+      const reason = `${error?.message ?? 'Download failed'}${code ? ` [${code}]` : ''}`;
+      const waitMs = 1_000 * 2 ** (attempt - 1);
+      if ((!isTransientDownloadError(error) && !(signal.aborted && error?.name === 'AbortError')) || attempt >= attempts || now() + waitMs >= deadline) {
+        throw new Error(`Download failed on attempt ${attempt}/${attempts}: ${url}: ${reason}`, { cause: error });
+      }
+      console.warn(`Download attempt ${attempt}/${attempts} failed: ${url}: ${reason}. Retrying in ${waitMs} ms.`);
+      await sleep(waitMs);
+    }
+  }
+}
+
+async function download(url, destination, retryOptions) {
+  await fetchWithRetry(url, async (response) => {
+    try {
+      await pipeline(response.body, createWriteStream(destination));
+    } catch (error) {
+      await rm(destination, { force: true }).catch(() => {}); // Preserve the original error.
+      throw error;
+    }
+  }, retryOptions);
+}
+
+// Options exist for tests; production callers pass only `spec`.
+export async function verifiedNodeArchive(spec, { cacheDirectory = CACHE, ...retryOptions } = {}) {
+  if (desktopTarget(spec.targetTriple).archive !== spec.archive) throw new Error('Unexpected Node.js archive name.');
+  await mkdir(cacheDirectory, { recursive: true });
+  const archivePath = join(cacheDirectory, spec.archive);
   const baseUrl = `https://nodejs.org/dist/${NODE_VERSION}`;
-  const checksumResponse = await fetch(`${baseUrl}/SHASUMS256.txt`);
-  if (!checksumResponse.ok) throw new Error(`Could not retrieve Node.js checksums (${checksumResponse.status}).`);
-  const checksums = await checksumResponse.text();
+  const checksums = await fetchWithRetry(`${baseUrl}/SHASUMS256.txt`, (response) => response.text(), { attemptMs: 30_000, ...retryOptions });
   const row = checksums.split(/\r?\n/).find((line) => line.trim().split(/\s+/).at(-1) === spec.archive);
   const expectedHash = row?.trim().split(/\s+/)[0];
   if (!expectedHash || !/^[a-f\d]{64}$/i.test(expectedHash)) throw new Error(`Node.js ${NODE_VERSION} has no checksum entry for ${spec.archive}.`);
@@ -64,7 +117,8 @@ async function verifiedNodeArchive(spec) {
   try { validCached = (await sha256(archivePath)) === expectedHash; } catch { /* Cache miss; fetch the archive below. */ }
   if (!validCached) {
     await rm(archivePath, { force: true });
-    await download(`${baseUrl}/${spec.archive}`, archivePath);
+    await download(`${baseUrl}/${spec.archive}`, archivePath, retryOptions);
+    // Outside the retry: a complete download with the wrong hash is never retried or accepted.
     if ((await sha256(archivePath)) !== expectedHash) {
       await rm(archivePath, { force: true });
       throw new Error(`SHA-256 verification failed for ${spec.archive}.`);

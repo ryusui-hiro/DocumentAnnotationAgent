@@ -6,7 +6,7 @@ import { toFile, type default as OpenAI } from 'openai';
 import { z } from 'zod';
 import type { PoseTrack, TokenUsage, VeteranAspect, VideoSegmentAnnotation, VideoTimeRange } from './types';
 import {
-  BLAZEPOSE_KEYPOINT_COUNT, buildMotionSeries, motionMetricCatalog, motionMetricKeys, motionSummary, proposeSegments,
+  BLAZEPOSE_KEYPOINT_COUNT, MAX_TRACK_FRAMES, gridSize, buildMotionSeries, motionMetricCatalog, motionMetricKeys, motionSummary, proposeSegments,
   scoreVeteranLikeness, segmentFeatures, trackCycles, type MotionFeatures, type MotionMetricKey, type MotionSeries, type MotionSummary,
 } from './videoMotion';
 import { videoUnavailableReason } from './modelCapabilities';
@@ -15,7 +15,7 @@ export const videoAnalysisLimits = {
   frames: 32,
   frameDataUrlBytes: 1_500_000,
   clipDataUrlBytes: 28_000_000,
-  trackFrames: 12_000,
+  trackFrames: MAX_TRACK_FRAMES,
   segments: 60,
   actionLabels: 24,
   instruction: 4000,
@@ -34,7 +34,15 @@ export const poseTrackSchema = z.object({
   frameWidth: z.number().int().min(1).max(16384),
   frameHeight: z.number().int().min(1).max(16384),
   frames: z.array(z.object({ t: z.number().finite().min(0).max(24 * 3600), keypoints: z.array(keypointSchema).length(BLAZEPOSE_KEYPOINT_COUNT).nullable() }).strip()).min(3).max(videoAnalysisLimits.trackFrames),
-}).strip();
+}).strip().superRefine(({ frames, sampleFps }, ctx) => {
+  if (frames.length < 2) return;
+  const bad = frames.findIndex((frame, i) => i > 0 && frame.t <= frames[i - 1].t);
+  if (bad >= 0) {
+    ctx.addIssue({ code: 'custom', path: ['frames', bad, 't'], message: 'Pose times must increase strictly.' });
+  } else if (gridSize(frames[0].t, frames.at(-1)!.t, sampleFps) > videoAnalysisLimits.trackFrames) {
+    ctx.addIssue({ code: 'custom', path: ['frames'], message: 'Resampling would exceed the pose frame limit.' });
+  }
+});
 
 const frameSchema = z.object({
   t: z.number().finite().min(0),
@@ -299,20 +307,30 @@ export function groundVideoAnalysis(outputText: string, context: GroundingContex
   const accepted: VideoTimeRange[] = [];
   parsed.data.segments.forEach((raw, index) => {
     const start = round(raw.start, 3); const end = round(raw.end, 3);
-    if (!Number.isFinite(start) || !Number.isFinite(end) || start < -0.05 || end > context.durationS + 0.5 || end - start < 0.3) {
+    const timeRange = { start: Math.max(0, start), end: Math.min(context.durationS, end) };
+    // Check the range that will actually be measured, after allowing for small model overshoots.
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < -0.05 || end > context.durationS + 0.5 || timeRange.end - timeRange.start < 0.3 - 1e-9) {
       warnings.push(`Dropped segment ${index + 1} ("${clean(raw.action, 60)}"): its time range ${raw.start}–${raw.end} s is outside the clip or too short.`);
       return;
     }
-    const timeRange = { start: Math.max(0, start), end: Math.min(context.durationS, end) };
     const overlap = accepted.find((other) => Math.min(other.end, timeRange.end) - Math.max(other.start, timeRange.start) > 0.5 * (timeRange.end - timeRange.start));
     accepted.push(timeRange);
     const features = segmentFeatures(context.series, timeRange, cycles);
     const measured = scoreVeteranLikeness(features, context.reference);
-    let unverified = 0;
+    const scored = measured.assessment !== 'unclear';
+    const assessment = scored ? raw.assessment : 'unclear';
+    let unverified = 0; let unmeasured = 0;
     const rationale = raw.rationale.map((item) => ({
       aspect: item.aspect,
       claim: clean(item.claim, 600),
-      evidence: item.evidence.map((evidence) => {
+      evidence: item.evidence.filter(({ metric }) => {
+        // A numeric placeholder in an empty window cannot verify a model claim.
+        if ((features.trackedRatio === 0 && metric !== 'durationS' && metric !== 'trackedRatio')
+          || (metric === 'veteranScore' && !scored) || (metric === 'stoopRatio' && features.stoopUnknownRatio)) {
+          unmeasured++; return false;
+        }
+        return true;
+      }).map((evidence) => {
         const value = features[evidence.metric];
         const info = motionMetricCatalog[evidence.metric];
         const verified = Math.abs(evidence.value - value) <= info.tolerance + Math.abs(value) * 0.1;
@@ -320,7 +338,7 @@ export function groundVideoAnalysis(outputText: string, context: GroundingContex
         return {
           metric: evidence.metric, value, unit: info.unit, verified,
           ...(verified ? {} : { claimed: evidence.value }),
-          ...(context.reference ? { reference: context.reference[evidence.metric] } : {}),
+          ...(context.reference && !(evidence.metric === 'stoopRatio' && context.reference.stoopUnknownRatio) ? { reference: context.reference[evidence.metric] } : {}),
         };
       }),
     })).filter((item) => item.claim);
@@ -331,7 +349,10 @@ export function groundVideoAnalysis(outputText: string, context: GroundingContex
       unverified ? `${unverified} cited value${unverified === 1 ? '' : 's'} did not match the measured skeleton features.` : '',
       !rationale.length ? 'No rationale was given.' : '',
       features.trackedRatio < 0.6 ? `The skeleton was tracked in only ${Math.round(features.trackedRatio * 100)}% of frames.` : '',
-      Math.abs(veteranLikeness - measured.score) > 0.35 ? `The model's veteran-likeness (${veteranLikeness}) differs from the measured score (${measured.score}).` : '',
+      features.peakHandSpeed === 0 && features.trackedRatio > 0 ? 'No hand motion could be measured for this assessment.' : '',
+      features.stoopUnknownRatio ? 'Neither leg was visible during part of the bend. Stoop ratio is unavailable.' : '',
+      unmeasured ? `${unmeasured} cited value(s) could not be checked with the available skeleton data.` : '',
+      scored && Math.abs(veteranLikeness - measured.score) > 0.35 ? `The model's veteran-likeness (${veteranLikeness}) differs from the measured score (${measured.score}).` : '',
       overlap ? 'This segment overlaps another one.' : '',
     ].filter(Boolean);
     const action = clean(raw.action, 120) || `Segment ${index + 1}`;
@@ -339,17 +360,20 @@ export function groundVideoAnalysis(outputText: string, context: GroundingContex
       id: `${context.idPrefix ?? 'video'}-s${index + 1}`,
       timeRange, label: action,
       note: rationale.map((item) => item.claim).join(' ').slice(0, 2000),
-      color: videoAssessmentColors[raw.assessment],
+      color: videoAssessmentColors[assessment],
       source: 'ai',
       confidence: round(raw.confidence, 3),
-      reviewPriority: reasons.length ? 'high' : raw.assessment === 'veteran' ? 'medium' : 'low',
+      reviewPriority: reasons.length ? 'high' : assessment === 'veteran' ? 'medium' : 'low',
       requiresReview: reasons.length > 0,
       ...(reasons.length ? { reviewReason: reasons.join(' ') } : {}),
       detail: {
         action, ...(raw.step !== null ? { step: raw.step } : {}),
-        assessment: raw.assessment, veteranLikeness, rationale,
-        keyFrameTimes: raw.keyFrameTimes.filter((time) => Number.isFinite(time)).map((time) => round(Math.min(timeRange.end, Math.max(timeRange.start, time)), 2)),
-        features: { ...features, veteranScore: measured.score },
+        assessment, veteranLikeness, rationale,
+        keyFrameTimes: [...new Set(raw.keyFrameTimes.map(time => round(time)).filter(time => time >= timeRange.start && time <= timeRange.end))],
+        features: features.trackedRatio === 0
+          ? { durationS: features.durationS, trackedRatio: 0 }
+          : Object.fromEntries(Object.entries({ ...features, veteranScore: measured.score }).filter(([key]) =>
+            (scored || key !== 'veteranScore') && (!features.stoopUnknownRatio || key !== 'stoopRatio'))),
       },
     });
   });
@@ -382,6 +406,7 @@ export function prepareVideoAnalysis(request: VideoAnalysisRequest) {
   if (!series.tracked.some(Boolean)) throw Object.assign(new Error('No person was tracked in this video. Run pose estimation on footage where the worker is visible.'), { status: 422 });
   const summary = motionSummary(series);
   const reference = request.reference ? referenceFeatures(request.reference.track) : undefined;
+  if (reference?.trackedRatio === 0) throw Object.assign(new Error('No person was tracked in the reference video. Choose a reference where the worker is visible.'), { status: 422 });
   return { series, summary, reference };
 }
 

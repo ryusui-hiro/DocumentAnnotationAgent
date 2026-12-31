@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseTrial } from './bench/measurements';
-import { measureRows, metricsCsv, trackRows, type Point, type PoseRow } from './bench/poseMeasurements';
+import { postureStats } from './bench/postureStats';
+import { analyzeTrial, parseTrial } from './bench/measurements';
+import { measureRows, metricsCsv, trackRows, pixelSensitive, type Point, type PoseRow } from './bench/poseMeasurements';
 import type { PoseKeypoint, PoseTrack } from './types';
 
 const base = { x: 0.75, y: 0.5 };
@@ -166,11 +167,59 @@ test('gripper distance is a pixel distance and corrected proposals keep both sou
   assert.equal(values.source_corrected, 1);
 });
 
-test('one pixel sensitivity flags a boundary decision, not a confidence estimate', async () => {
-  const { pixelSensitive } = await import('./bench/poseMeasurements');
+test('one pixel sensitivity flags a boundary decision, not a confidence estimate', () => {
   const r = sample(0);
   assert.equal(pixelSensitive(r, 200, 100, 90, 5), false);
   assert.equal(pixelSensitive(r, 200, 100, 95, 5), true);
   assert.equal(pixelSensitive({ ...r, points: null }, 200, 100, 90, 0), false);
   assert.equal(pixelSensitive(r, 200, 100, null, 5), false);
+});
+
+test('invalid times neither produce rates nor anchor the next one', () => {
+  for (const bad of [-0.1, NaN, Infinity, -Infinity]) {
+    const rows = [sample(0), sample(bad, straight), sample(0.2), sample(0.3, straight)];
+    const m = measureRows(rows, 200, 100, 90, 0.5);
+    assert.deepEqual(
+      m.slice(0, 3).map((r) => r.speed),
+      [null, null, null],
+    );
+    close(m[3].speed, 900);
+    assert.equal(postureStats(rows, m, 90, 5, 0.5).count, 3);
+    assert.throws(() => metricsCsv(rows, 200, 100, 90, 0.5), /increase strictly/);
+  }
+});
+
+test('derivative, hold and CSV agree on the maximum gap', () => {
+  for (const [a, b, joined] of [
+    [0, 0.5, true],
+    [1.1, 1.6, true],
+    [0, 0.5000005, false],
+    [1000, 1000.5 + 4 * 2 ** -43, true],
+  ] as const) {
+    const rows = [sample(a), sample(b)];
+    const m = measureRows(rows, 200, 100, 90, 0.5);
+    const trial = parseTrial(metricsCsv(rows, 200, 100, 90, 0.5), 'gap.csv');
+    assert.equal(m[1].speed !== null, joined);
+    assert.equal(postureStats(rows, m, 90, 5, 0.5).longest! > 0, joined);
+    assert.equal(analyzeTrial(trial, 'angle_deg', { gapMs: 500 }).gaps.length === 0, joined);
+  }
+});
+
+test('invalid targets and tolerances are disabled everywhere', () => {
+  const row = sample(0, straight);
+  for (const bad of [NaN, Infinity, -1, 181]) {
+    const m = measureRows([row], 200, 100, bad, 1);
+    const { values } = parseTrial(metricsCsv([row], 200, 100, bad, 1), 'target.csv').samples[0];
+    assert.equal(m[0].error, null);
+    assert.equal(postureStats([row], m, bad, 1, 1).mae, null);
+    assert.equal(values.target_deg, null);
+    assert.equal(values.error_deg, null);
+    assert.equal(pixelSensitive(row, 200, 100, bad, 1), false);
+  }
+  for (const bad of [NaN, Infinity, -1]) assert.equal(pixelSensitive(sample(0), 200, 100, 95, bad), false);
+});
+
+test('near-straight angles keep sub-microdegree resolution', () => {
+  const angle = measureRows([sample(0, { x: 0.25, y: 0.5 + 1e-9 })], 1000, 1000, null, 1)[0].angle!;
+  assert.ok(Math.abs(180 - angle - (Math.atan(4e-9) * 180) / Math.PI) < 1e-10);
 });

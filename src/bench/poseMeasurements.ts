@@ -1,6 +1,6 @@
 import type { PoseTrack } from '../types';
 import { BlazePose, angleDeg } from '../videoMotion';
-import { trialLimits } from './measurements';
+import { POSE_ANGLE_SLACK, trialLimits } from './measurements';
 
 export type Point = { x: number; y: number };
 export type Joint = 'robot' | 'gripper' | 'leftElbow' | 'rightElbow' | 'leftKnee' | 'rightKnee';
@@ -17,6 +17,26 @@ const joints = {
 const inFrame = (p: Point) => p && Number.isFinite(p.x) && p.x >= 0 && p.x <= 1 && Number.isFinite(p.y) && p.y >= 0 && p.y <= 1;
 const finite = (n: number) => (Number.isFinite(n) ? n : null);
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
+
+/** Canonical CSV time. Null for negative, non-finite or overflowing times. */
+export function poseTimeMs(t: number | undefined): number | null {
+  if (t === undefined || !Number.isFinite(t) || t < 0) return null;
+  return finite(Number((t * 1000).toPrecision(15)));
+}
+
+/** Inclusive maxGap in seconds; same comparison as analyzeTrial on exported times. */
+export function contiguous(previousMs: number, ms: number, maxGap: number): boolean {
+  const gapMs = poseTimeMs(maxGap);
+  if (gapMs === null || gapMs <= 0) return false;
+  const dt = ms - previousMs;
+  const slack = Number.isSafeInteger(ms) && Number.isSafeInteger(previousMs) ? 0 : Number.EPSILON * Math.max(ms, previousMs);
+  return dt > 0 && dt - gapMs <= slack;
+}
+
+export const validTarget = (n: number | null) => (n !== null && Number.isFinite(n) && n >= 0 && n <= 180 ? n : null);
+export const validTolerance = (n: number | null) => (n !== null && Number.isFinite(n) && n >= 0 ? n : null);
+export const inBand = (angle: number, target: number, tolerance: number) =>
+  Math.abs(angle - target) - tolerance <= POSE_ANGLE_SLACK;
 
 /** Never substitute anatomical landmarks for a robot, or interpolate a missed frame. */
 export function trackRows(track: PoseTrack, joint: Joint): PoseRow[] {
@@ -37,7 +57,8 @@ export function measureRows(rows: PoseRow[], width: number, height: number, targ
   const usable = Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0;
   const pixels = ({ x, y }: Point): Point => ({ x: x * width, y: y * height });
   const result: Measurement[] = [];
-  let previous: { angle: number; tip: Point; t: number } | null = null;
+  const goal = validTarget(target);
+  let previous: { angle: number; tip: Point; ms: number } | null = null;
   for (const { t, points } of rows) {
     const row: Measurement = { angle: null, speed: null, error: null, tipSpeed: null };
     result.push(row);
@@ -58,21 +79,24 @@ export function measureRows(rows: PoseRow[], width: number, height: number, targ
       continue;
     }
     row.angle = angle;
-    row.error = target === null ? null : finite(angle - target);
-    if (previous && Number.isFinite(maxGap) && maxGap > 0) {
-      const dt = t - previous.t;
-      const slack = Number.EPSILON * Math.max(Math.abs(t), Math.abs(previous.t));
-      if (Number.isFinite(dt) && dt > 0 && dt - maxGap <= slack) {
-        row.speed = finite((angle - previous.angle) / dt);
-        row.tipSpeed = finite(distance(c, previous.tip) / dt);
-      }
+    row.error = goal === null ? null : angle - goal;
+    const ms = poseTimeMs(t);
+    if (ms === null) {
+      previous = null; // Geometry is valid, but it cannot anchor a rate.
+      continue;
     }
-    previous = { angle, tip: c, t };
+    if (previous && contiguous(previous.ms, ms, maxGap)) {
+      const dt = (ms - previous.ms) / 1000;
+      row.speed = finite((angle - previous.angle) / dt);
+      row.tipSpeed = finite(distance(c, previous.tip) / dt);
+    }
+    previous = { angle, tip: c, ms };
   }
   return result;
 }
 
 export function span(row: PoseRow, width: number, height: number) {
+  if (!(width > 0 && height > 0)) return null;
   const p = row.points;
   return p?.length === 3 && p.every(inFrame) ? finite(Math.hypot((p[0].x - p[2].x) * width, (p[0].y - p[2].y) * height)) : null;
 }
@@ -107,8 +131,8 @@ export function metricsCsv(rows: PoseRow[], width: number, height: number, targe
   const lines = [header.join(',')];
   let lastMs = -Infinity;
   for (const [i, { t, source, points }] of rows.entries()) {
-    const ms = Number((t * 1000).toPrecision(15));
-    if (!Number.isFinite(ms) || ms < 0 || ms <= lastMs) throw new RangeError('Pose times must increase strictly.');
+    const ms = poseTimeMs(t);
+    if (ms === null || ms <= lastMs) throw new RangeError('Pose times must increase strictly.');
     lastMs = ms;
     const { angle, speed, error, tipSpeed } = metrics[i];
     const coordinates =
@@ -119,7 +143,7 @@ export function metricsCsv(rows: PoseRow[], width: number, height: number, targe
       [
         ms,
         angle,
-        target === null ? null : finite(target),
+        validTarget(target),
         error,
         speed,
         tipSpeed,
@@ -142,10 +166,12 @@ export function metricsCsv(rows: PoseRow[], width: number, height: number, targe
 /** Perturb one landmark at a time by one image pixel along one axis. This is a
  * reproducible sensitivity check, not a confidence interval or an error bound. */
 export function pixelSensitive(row: PoseRow, width: number, height: number, target: number | null, tolerance: number | null) {
-  if (target === null || tolerance === null || row.points?.length !== 3) return false;
+  const goal = validTarget(target);
+  const band = validTolerance(tolerance);
+  if (goal === null || band === null || row.points?.length !== 3 || poseTimeMs(row.t) === null) return false;
   const original = measureRows([row], width, height, target, 0)[0].angle;
   if (original === null) return false;
-  const within = (a: number) => Math.abs(a - target) <= tolerance + 1e-6;
+  const within = (a: number) => inBand(a, goal, band);
   const neighbors: PoseRow[] = [];
   for (let i = 0; i < 3; i++) {
     for (const [x, y] of [

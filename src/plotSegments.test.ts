@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { nearestIndex, plotSegments } from './bench/plotSegments';
+import { elapsedMs, hitIndex, tickLabels, nearestIndex, plotSegments } from './bench/plotSegments';
 
 test('keeps first, peak, dip and last of a bin in timestamp order', () => {
   const samples = [5, 9, 6, -3, 4, 5].map((v, i) => ({ timeMs: i, values: { v } }));
@@ -60,4 +60,38 @@ test('cursor picks original samples, including omitted rows, endpoints and ties'
     [0, 0, 0, 1, 2, 2, 3, 4],
   );
   assert.equal(nearestIndex([], 0), -1);
+});
+
+test('tick labels stay distinct and accurate without binary noise', () => {
+  assert.deepEqual(tickLabels([1000.001, 1000.002, 1000.003]), ['1000.001', '1000.002', '1000.003']);
+  assert.deepEqual(tickLabels([1000.04, 1000.06]), ['1000.04', '1000.06']);
+  assert.deepEqual(tickLabels([0, 0.1, 0.2, 0.1 * 3]), ['0', '0.1', '0.2', '0.3']);
+  assert.deepEqual(tickLabels([1000.001]), ['1000.001']);
+  assert.deepEqual(tickLabels([]), []);
+});
+
+test('elapsed time preserves decimals for offset and epoch timestamps', () => {
+  assert.equal(elapsedMs(4200, 4200), 0);
+  assert.equal(elapsedMs(4300.3, 4200.1), 100.2);
+  assert.equal(elapsedMs(1_700_000_000_000.25, 1_700_000_000_000), 0.25);
+  assert.equal(elapsedMs(3e-7, 1e-7), 2e-7);
+});
+
+test('a click near a compressed spike selects its original row', () => {
+  const start = 1_700_000_000_000;
+  const samples = Array.from({ length: 1000 }, (_, i) => ({
+    timeMs: start + i,
+    values: { v: i === 503 ? 100 : i === 501 ? null : 0 },
+  }));
+  const nearby = nearestIndex(samples, 500, (ms) => ms - start);
+  const dx = (ms: number) => (ms - start - 500) / 100;
+  assert.equal(nearby, 500);
+  assert.equal(
+    hitIndex(samples, 'v', nearby, dx, (v) => v - 100),
+    503,
+  );
+  assert.equal(
+    hitIndex(samples, 'v', nearby, dx, (v) => v - 50),
+    -1,
+  );
 });

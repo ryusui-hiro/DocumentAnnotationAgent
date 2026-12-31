@@ -1,3 +1,4 @@
+import { poseGap, type PoseArchive } from './poseArchive';
 import type { PoseTrack } from '../types';
 import { blank, recording, snapshot } from './notebook';
 import { postureStats } from './postureStats';
@@ -6,7 +7,7 @@ import { pixelSensitive, measureRows, span, metricsCsv, type PoseRow, type Joint
 
 // A freshly measured study has no copy on disk yet.
 export class StudyTransfer extends File {}
-export const poseGap = 0.5;
+export { poseGap };
 export type MotionStudy = {
   fileName: string;
   width: number;
@@ -17,6 +18,8 @@ export type MotionStudy = {
   target: number | null;
   tolerance: number | null;
   origin: string;
+  pose?: PoseArchive;
+  selected?: number;
 };
 
 export function matchesVideo(track: PoseTrack | null, width: number, height: number, duration: number) {
@@ -36,6 +39,7 @@ export function studyCsv(s: MotionStudy) {
 export async function studyFile(s: MotionStudy) {
   const name = s.fileName.slice(0, 380) + ' · ' + s.joint + ' · 2D.csv';
   const record = await recording(name, studyCsv(s));
+  if (s.pose) record.pose = s.pose;
   record.condition = [
     s.origin.slice(0, 180),
     s.joint,
@@ -57,6 +61,7 @@ export async function studyFile(s: MotionStudy) {
   const stats = postureStats(s.rows, ms, s.target, s.tolerance, poseGap);
   const note = [
     record.condition,
+    t('計測時の設定での記録', 'Original measurement settings', '测量时的设置'),
     t('画像内の投影角。実機の軸角は不明。', 'Image-plane angle. Shaft angle unknown.', '图像平面投影角，实际轴角未知。'),
   ];
   if (stats.mae !== null && stats.rmse !== null)
@@ -65,7 +70,7 @@ export async function studyFile(s: MotionStudy) {
       'MAE ' + stats.mae.toFixed(3) + '°',
       'RMSE ' + stats.rmse.toFixed(3) + '°',
     );
-  if (stats.within !== null && stats.longest !== null)
+  if (stats.count && stats.within !== null && stats.longest !== null)
     note.push(
       '±' + s.tolerance + '° · ' + stats.within + '/' + stats.count,
       t('最長連続', 'Longest run', '最长连续') + ' ' + stats.longest.toFixed(3) + ' s',
@@ -86,5 +91,9 @@ export async function studyFile(s: MotionStudy) {
   book.notes = [
     { trial: 0, start: 0, end: s.rows.length - 1, key: book.metric, label: 'unclear', note: note.join(' · ').slice(0, 1000) },
   ];
-  return new StudyTransfer([snapshot(book)], s.joint + '.astra.json', { type: 'application/json' });
+  const selected = s.selected ?? s.rows.findIndex((r) => !!r.points);
+  const sample = record.trial.samples[selected];
+  return new StudyTransfer([snapshot(book, sample ? { trial: 0, line: sample.line } : undefined)], s.joint + '.astra.json', {
+    type: 'application/json',
+  });
 }
