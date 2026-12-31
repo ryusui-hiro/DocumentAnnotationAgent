@@ -91,6 +91,9 @@
     "exceljs": {
       "unzipper": "^0.12.5",
       "uuid": "^11.1.1"
+    },
+    "@openai/agents-core": {
+      "tar": "8.2.3"
     }
   }
 }
