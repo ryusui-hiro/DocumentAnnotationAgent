@@ -389,6 +389,16 @@ async (page) => {
       sessionStorage.setItem('__visualDocumentE2eSeeded', 'true');
     }
 
+    // A stale SVG can be assigned to the next document just before its URL
+    // is revoked, even when the final image eventually renders successfully.
+    window.__visualDocumentE2ePreviewRevocations = 0;
+    const revoke = URL.revokeObjectURL.bind(URL);
+    URL.revokeObjectURL = (url) => {
+      const image = document.querySelector('.document-page-image');
+      if (image?.getAttribute('src') === url) window.__visualDocumentE2ePreviewRevocations++;
+      revoke(url);
+    };
+
     const originalClick = HTMLAnchorElement.prototype.click;
     HTMLAnchorElement.prototype.click = function (...args) {
       if (this.download?.endsWith('-annotations.json')) {
@@ -437,6 +447,10 @@ async (page) => {
 
   // React updates the page number before the SVG fetch and Blob image decode.
   // Waiting for the controls alone can observe an empty/previous overlay tree.
+  const checkPreviewLifetime = async () => {
+    equal(await page.evaluate(() => window.__visualDocumentE2ePreviewRevocations), 0,
+      'switching pages or documents must detach the old preview before revoking its URL');
+  };
   const changeToRenderedPage = async (action, fileName, pageNumber, documentId) => {
     const previousSource = await page.evaluate(() => document.querySelector('.document-page-image')?.getAttribute('src') ?? null);
     const svgResponse = page.waitForResponse((response) => {
@@ -453,6 +467,7 @@ async (page) => {
         && image instanceof HTMLImageElement && image.alt === `${fileName} の ${pageNumber} ページ`
         && image.getAttribute('src') !== previousSource && image.complete && image.naturalWidth > 0;
     }, { fileName, pageNumber, previousSource }, { timeout: 30_000 });
+    await checkPreviewLifetime();
     return response.url().match(/\/api\/documents\/([^/?#]+)\//u)[1];
   };
 
@@ -1202,6 +1217,7 @@ async (page) => {
   await waitForWorkspaceDocumentEnabled('01 Safety.pdf');
   await folderPdfItem.locator('.workspace-document-open').click();
   await waitForWorkspaceDocumentOpen(folderPdfRelativePath);
+  await checkPreviewLifetime();
   const restoredFolderCandidate = page.locator('.candidate-section .candidate-card').filter({ hasText: 'FOLDER BATCH REVIEW' });
   await restoredFolderCandidate.waitFor({ state: 'visible', timeout: 15_000 });
   await restoredFolderCandidate.getByRole('button', { name: '確認して追加' }).click();
@@ -1417,6 +1433,7 @@ async (page) => {
   check(planRequests.every((request) => typeof request.instruction === 'string' && request.instruction.length >= 2), 'a mocked Planner request omitted its task instruction');
   equal(externalRequests.length, 0, `the browser attempted non-local network requests: ${externalRequests.join(', ')}`);
   equal(expectedWorkspaceExpiryConsoleErrors.length, 1, 'the intentional expired-session response should be the only ignored browser resource error');
+  await checkPreviewLifetime();
   equal(consoleErrors.length, 0, `the browser reported console errors: ${consoleErrors.join(' | ')}`);
   return `Contract review demo passed: optional two-page fictional PDF, six termination clauses, one scripted ambiguous review candidate, human approval, and persistent no-model disclosure; Live contract LLM demo passed: separate unlabeled eleven-page PDF with fourteen clauses, Autopilot preselection, model-connection gate, and no scripted results; Customer feedback LLM demo passed: 16 blank synthetic records, live-model-only run guard, full-width worksheet preview, and no scripted annotations; four visible modes; PDF review and continuation; run-history reload/export/source isolation; streamed Agent navigation and viewport-to-highlight interaction with the current activity visibly inside the production viewport and page-2 evidence focus; Autopilot applied and reported a clear high-priority result; a reviewer acknowledgement completed a persistent converter-warning coverage item; mixed folder batch with expired-session export recovery; DOCX/PPTX upload, annotation, and native export; read-only Validator recheck; and XLSX column jump/context paging passed with no external provider calls or unexpected browser console errors`;
 }
