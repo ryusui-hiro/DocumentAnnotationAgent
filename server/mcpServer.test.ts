@@ -182,3 +182,85 @@ test('Excel cells can be filled, protected from overwrites and saved into a work
   assert.equal(listed.documentAnnotations.length, 2);
   assert.match((await call('write_cells', { documentId: (await data('open_document', { path: 'customers.xlsx' })).documentId, sheet: 'Customers', start: 'CC', values: [['x']], reason: 'r' })).content[0]!.text, /not a cell address/);
 });
+
+test('MCP distinguishes search-only outline matches, position evidence and unread image fields', async () => {
+  const { PagedDocumentAdapter } = await import('./documentAdapter');
+  const { createSharedDocumentTools } = await import('./mcp/documentTools');
+  const outline = (label: string) => `<path data-content-kind="text-outline" data-semantic-role="text" aria-label="${label}" d="M2 2L5 5"/>`;
+  const image = '<image width="100" height="110" href="data:image/png;base64,AAAA"/>';
+  const pages = [
+    '<text x="10" y="20" font-size="12">Guidance 08</text>' + outline('Field value 08') + outline('L01 8') + image,
+    image,
+    '<text x="10" y="20" font-size="12">Unique value 62</text>',
+  ].map((body, index) => ({ number: index + 1, widthPoints: 200, heightPoints: 200, warningCount: 0, warnings: [], svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">${body}</svg>` }));
+  const report = { pageCount: 3, totalPageCount: 5, sourceFormat: 'pdf', warnings: [], pages } as unknown as import('./documentConversion').BoundedPreviewReport;
+  const adapter = new PagedDocumentAdapter('synthetic.pdf', report, 'test-document');
+  const document = { id: 'test-document', fileName: 'synthetic.pdf', extension: '.pdf', sourceHash: 'a'.repeat(64), report,
+    pages: adapter, annotations: { list: () => adapter.listAnnotations(), add: (record: import('../src/types').DocumentAnnotationRecord) => adapter.annotate(record), remove: (id: string) => adapter.removeAnnotation(id) } };
+  const server = createMcpServer({ name: 'astra-annotator', version: 'test' }, createSharedDocumentTools({ get: () => document, list: () => [document] }));
+  let id = 0;
+  const call = async (name: string, args: Record<string, unknown> = {}) => {
+    const message = await server.handle({ jsonrpc: '2.0', id: ++id, method: 'tools/call', params: { name, arguments: { documentId: document.id, ...args } } }) as { result: { content: Array<{ text: string }>; isError?: boolean } };
+    return message.result;
+  };
+  const data = async (name: string, args: Record<string, unknown>) => {
+    const result = await call(name, args); assert.ok(!result.isError, result.content[0]?.text);
+    return JSON.parse(result.content[0]!.text);
+  };
+  const page = await data('get_page_text', { pageNumber: 1 });
+  assert.deepEqual(page.coverage, { searchableLineCount: 3, outlineLabelCount: 2, positionedBlockCount: 1, imageElementCount: 1 });
+  const query = await data('search_document', { query: '08' });
+  assert.deepEqual(query.results.map((hit: any) => hit.matchSource), ['text-node', 'outline-label']);
+  assert.deepEqual(query.coverage.checkedPages, [1, 2, 3]);
+  assert.deepEqual(query.coverage.noSearchableTextPages, [2]);
+  assert.equal(query.coverage.uncheckedPageCount, 2);
+  const limited = await data('search_document', { query: '08', limit: 1 });
+  assert.equal(limited.coverage.resultLimitReachedAtPage, 1);
+  assert.deepEqual(limited.coverage.visitedPages, [1]);
+  assert.deepEqual(limited.coverage.checkedPages, []);
+  const located = await data('find_text', { pageNumber: 1, text: '08' });
+  assert.equal(located.matches.length, 1);
+  assert.equal(located.unique, false);
+  assert.equal(located.status, 'ambiguous');
+  assert.match((await call('annotate', { pageNumber: 1, label: '08', text: '08' })).content[0]!.text, /additional matches without selectable positions/);
+  const unlocated = await data('find_text', { pageNumber: 1, text: 'L01' });
+  assert.deepEqual(unlocated.matches, []); assert.equal(unlocated.status, 'searchable_without_position');
+  assert.match((await call('annotate', { pageNumber: 1, label: 'Tax year', text: 'L01' })).content[0]!.text, /no selectable position/);
+  const absent = await data('find_text', { pageNumber: 2, text: '9' });
+  assert.equal(absent.status, 'not_found_in_extracted_text'); assert.equal(absent.coverage.imageElementCount, 1);
+  const blank = await data('get_page_text', { pageNumber: 2, positioned: true });
+  assert.match(blank.note, /does not establish that the page is blank/);
+  const manual = await data('annotate', { pageNumber: 1, label: 'Check year', box: { x: 0.1, y: 0.2, width: 0.1, height: 0.1 }, needsReview: true });
+  assert.equal(manual.created.status, 'needs_review'); assert.equal(manual.created.excerpt, undefined);
+  const exact = await data('annotate', { pageNumber: 3, label: 'Value', text: 'Unique value 62' });
+  assert.equal(exact.created.status, 'auto');
+  assert.match((await call('get_page_text', { pageNumber: 4 })).content[0]!.text, /not open.*3 of 5/);
+  assert.equal(adapter.listAnnotations().length, 2);
+});
+
+test('a real 125-page PDF search reports the five unopened pages, never an exhaustive miss', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'astra-mcp-pdf-coverage-'));
+  const pdf = await PDFDocument.create();
+  const font = await pdf.embedFont(StandardFonts.Helvetica);
+  for (let i = 1; i <= 125; i++) {
+    pdf.addPage([200, 100]).drawText(i === 125 ? 'Unopened evidence' : 'Ordinary page', { x: 10, y: 30, size: 10, font });
+  }
+  await writeFile(join(root, 'wide.pdf'), await pdf.save());
+  const server = createMcpServer({ name: 'astra-annotator', version: 'test' }, createDocumentTools(new DocumentWorkspace({ roots: [root] })));
+  let id = 0;
+  const call = async (name: string, args: Record<string, unknown>) => {
+    const response = await server.handle({ jsonrpc: '2.0', id: ++id, method: 'tools/call', params: { name, arguments: args } }) as { result: { content: Array<{ text: string }>; isError?: boolean } };
+    return response.result;
+  };
+  const opened = await call('open_document', { path: 'wide.pdf' });
+  assert.ok(!opened.isError, opened.content[0]?.text);
+  const { documentId, pageCount, totalPageCount } = JSON.parse(opened.content[0]!.text);
+  assert.deepEqual([pageCount, totalPageCount], [120, 125]);
+  const result = await call('search_document', { documentId, query: 'Unopened evidence' });
+  const response = JSON.parse(result.content[0]!.text);
+  assert.deepEqual(response.results, []);
+  assert.equal(response.coverage.checkedPages.length, 120);
+  assert.equal(response.coverage.uncheckedPageCount, 5);
+  assert.equal(response.coverage.resultLimitReached, false);
+  assert.match((await call('get_page_text', { documentId, pageNumber: 125 })).content[0]!.text, /not open.*120 of 125/);
+});
