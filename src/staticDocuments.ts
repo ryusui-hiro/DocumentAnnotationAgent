@@ -1,5 +1,6 @@
 import JSZip from 'jszip';
 import { excelColumnIndex, excelColumnLetters } from './workbookPreview';
+import { createPageLoader } from './staticPageLoader';
 import type { ConvertedDocument, ConvertedPage, WorksheetScope } from './types';
 
 export const STATIC_MAX_FILE_BYTES = 30 * 1024 * 1024;
@@ -13,8 +14,9 @@ export interface StaticDocumentImport {
   document: ConvertedDocument;
   /** Original bytes stay in this browser and can be used for local exports. */
   sourceBuffer: Uint8Array;
-  /** One self-contained SVG per page, in the same order as document.pages. */
+  /** One SVG per page, in document order. For progressive PDFs only, unrendered entries are empty. */
   svgs: string[];
+  loadPage?: (number: number, signal?: AbortSignal) => Promise<string>;
   /** PDF user space → displayed page space, including rotation and CropBox. */
   pdfTransforms?: number[][];
 }
@@ -74,41 +76,127 @@ function previewScale(width: number, height: number): number {
   return Math.min(1.75, 2400 / width, 2400 / height, Math.sqrt(3_000_000 / (width * height)));
 }
 
-async function pdfPages(source: Uint8Array): Promise<PreviewPage[]> {
+async function openPdf(source: Uint8Array) {
   const [pdfjs, worker] = await Promise.all([import('pdfjs-dist'), import('pdfjs-dist/build/pdf.worker.min.mjs?url')]);
   pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
   const assetRoot = `${import.meta.env.BASE_URL}pdfjs/`;
-  const task = pdfjs.getDocument({
+  return pdfjs.getDocument({
     // PDF.js transfers ownership to its worker. Keep the original for export.
     data: source.slice(),
     cMapUrl: `${assetRoot}cmaps/`, cMapPacked: true,
     standardFontDataUrl: `${assetRoot}standard_fonts/`, wasmUrl: `${assetRoot}wasm/`,
     enableXfa: false,
   });
+}
+
+async function renderPdfPage(page: import('pdfjs-dist').PDFPageProxy, signal?: AbortSignal): Promise<PreviewPage> {
+  if (signal?.aborted) { page.cleanup(); signal.throwIfAborted(); }
+  const base = page.getViewport({ scale: 1 });
+  const viewport = page.getViewport({ scale: previewScale(base.width, base.height) });
+  const canvas = canvasFor(viewport.width, viewport.height);
+  try {
+    const render = page.render({ canvas, viewport });
+    const cancel = () => render.cancel();
+    signal?.addEventListener('abort', cancel, { once: true });
+    try { if (signal?.aborted) cancel(); await render.promise; signal?.throwIfAborted(); }
+    finally { signal?.removeEventListener('abort', cancel); }
+    const converted = rasterPage(canvas, base.width, base.height);
+    converted.pdfTransform = [...base.transform];
+    return converted;
+  } finally { canvas.width = canvas.height = 0; page.cleanup(); }
+}
+
+async function pdfPages(source: Uint8Array): Promise<PreviewPage[]> {
+  const task = await openPdf(source);
   try {
     const pdf = await task.promise;
     if (pdf.numPages > STATIC_MAX_PAGES) throw new Error(`The PDF has ${pdf.numPages} pages. The browser limit is ${STATIC_MAX_PAGES}; split the PDF or use a backend.`);
     const pages: PreviewPage[] = [];
     let previewBytes = 0;
     for (let number = 1; number <= pdf.numPages; number++) {
-      const page = await pdf.getPage(number);
-      const base = page.getViewport({ scale: 1 });
-      const viewport = page.getViewport({ scale: previewScale(base.width, base.height) });
-      const canvas = canvasFor(viewport.width, viewport.height);
-      try {
-        await page.render({ canvas, viewport }).promise;
-        const converted = rasterPage(canvas, base.width, base.height);
-        converted.pdfTransform = [...base.transform];
-        previewBytes += converted.svg.length;
-        if (previewBytes > MAX_PREVIEW_BYTES) throw new Error('Rendered pages exceed the browser memory limit. Split the PDF or use a backend.');
-        pages.push(converted);
-      } finally { canvas.width = canvas.height = 0; page.cleanup(); }
+      const converted = await renderPdfPage(await pdf.getPage(number));
+      previewBytes += converted.svg.length;
+      if (previewBytes > MAX_PREVIEW_BYTES) throw new Error('Rendered pages exceed the browser memory limit. Split the PDF or use a backend.');
+      pages.push(converted);
     }
     return pages;
   } catch (error) {
     if (error instanceof Error && error.name === 'PasswordException') throw new Error('This PDF is password protected. Open an unlocked copy or use the local app.');
     throw error;
   } finally { await task.destroy(); }
+}
+
+/** Read page geometry without rasterizing the document. The preview worker is opened on demand
+ * and released when rendering is idle, including when the user changes documents. */
+async function progressivePdf(source: Uint8Array, sourceHash: string, fileName: string, startedAt: number, signal?: AbortSignal): Promise<StaticDocumentImport> {
+  const task = await openPdf(source);
+  const pages: ConvertedPage[] = [];
+  const pdfTransforms: number[][] = [];
+  const cancel = () => { void task.destroy().catch(() => undefined); };
+  signal?.addEventListener('abort', cancel, { once: true });
+  try {
+    signal?.throwIfAborted();
+    const pdf = await task.promise;
+    if (pdf.numPages < 1 || pdf.numPages > STATIC_MAX_PAGES) throw new Error(`The PDF has ${pdf.numPages} pages. The browser limit is ${STATIC_MAX_PAGES}; split the PDF or use a backend.`);
+    for (let number = 1; number <= pdf.numPages; number++) {
+      signal?.throwIfAborted();
+      const page = await pdf.getPage(number);
+      try {
+        const viewport = page.getViewport({ scale: 1 });
+        previewScale(viewport.width, viewport.height);
+        pages.push({ pageNumber: number, width: viewport.width, height: viewport.height, warnings: [], warningCount: 0 });
+        pdfTransforms.push([...viewport.transform]);
+      } finally { page.cleanup(); }
+    }
+  } catch (error) {
+    if (error instanceof Error && error.name === 'PasswordException') throw new Error('This PDF is password protected. Open an unlocked copy or use the local app.');
+    throw error;
+  } finally { signal?.removeEventListener('abort', cancel); await task.destroy(); }
+  signal?.throwIfAborted();
+  const svgs = Array<string>(pages.length).fill('');
+  let rendering: Awaited<ReturnType<typeof openPdf>> | undefined;
+  let closing: Promise<void> | undefined;
+  let idle: ReturnType<typeof setTimeout> | undefined;
+  const closeIdle = () => {
+    const current = rendering;
+    rendering = undefined;
+    if (current) closing = current.destroy().catch(() => undefined);
+  };
+  const loader = createPageLoader({
+    pageCount: pages.length, maxBytes: MAX_PREVIEW_BYTES,
+    size: (svg: string) => svg.length,
+    render: async (number, renderSignal) => {
+      clearTimeout(idle);
+      try {
+        await closing;
+        renderSignal.throwIfAborted();
+        rendering ??= await openPdf(source);
+        renderSignal.throwIfAborted();
+        const pdf = await rendering.promise;
+        renderSignal.throwIfAborted();
+        const page = await renderPdfPage(await pdf.getPage(number), renderSignal);
+        renderSignal.throwIfAborted();
+        return page.svg;
+      } catch (cause) {
+        // Release a failed/cancelled worker before the next independent page request.
+        closeIdle();
+        throw cause;
+      } finally { if (rendering) idle = setTimeout(closeIdle, 1000); }
+    },
+  });
+  return {
+    document: { documentId: crypto.randomUUID(), sourceHash, fileName, fileType: 'pdf', pageCount: pages.length, elapsedMs: Math.round(performance.now() - startedAt), needsReview: false, warnings: [], pages, demo: false, converter: STATIC_CONVERTER, progressivePreview: true },
+    sourceBuffer: source, svgs, pdfTransforms,
+    loadPage: async (number, requestSignal) => {
+      const svg = await loader.get(number, requestSignal);
+      requestSignal?.throwIfAborted();
+      const meta = pages[number - 1]!;
+      meta.layoutHash ??= await staticLayoutHash(svg);
+      requestSignal?.throwIfAborted();
+      svgs[number - 1] = svg;
+      return svg;
+    },
+  };
 }
 
 export function staticImageMime(bytes: Uint8Array): string | null {
@@ -369,6 +457,9 @@ export async function staticLayoutHash(svg: string) {
 export type StaticImportOptions = {
   /** Excel only: 'visible' leaves hidden and veryHidden worksheets out of the preview. */
   worksheets?: 'all' | 'visible';
+  /** Only opt in for clients that consume page requests and layout hashes incrementally. */
+  progressivePdf?: boolean;
+  signal?: AbortSignal;
 };
 
 export async function importStaticDocument(file: File, options: StaticImportOptions = {}): Promise<StaticDocumentImport> {
@@ -377,9 +468,11 @@ export async function importStaticDocument(file: File, options: StaticImportOpti
   if (file.size > STATIC_MAX_FILE_BYTES) throw new Error('Browser imports are limited to 30 MB per file. Use a smaller file or a backend.');
   const extension = file.name.split('.').pop()?.toLowerCase() ?? '';
   if (!['pdf', 'png', 'jpg', 'jpeg', 'webp', 'tif', 'tiff', 'docx', 'pptx', 'xlsx'].includes(extension)) throw new Error('Choose a PDF, Word (.docx), PowerPoint (.pptx), Excel (.xlsx), PNG, JPEG, WebP, or TIFF file.');
+  options.signal?.throwIfAborted();
   const sourceBuffer = new Uint8Array(await file.arrayBuffer());
   const hash = await crypto.subtle.digest('SHA-256', sourceBuffer);
   const sourceHash = Array.from(new Uint8Array(hash), (value) => value.toString(16).padStart(2, '0')).join('');
+  if (extension === 'pdf' && options.progressivePdf) return progressivePdf(sourceBuffer, sourceHash, file.name, startedAt, options.signal);
   const scope: { worksheets?: WorksheetScope } = {};
   const pages = extension === 'pdf' ? await pdfPages(sourceBuffer) : ['docx', 'pptx', 'xlsx'].includes(extension) ? await officePages(sourceBuffer, extension, file.name, options, scope) : await imagePages(sourceBuffer, extension);
   if (!pages.length || pages.length > STATIC_MAX_PAGES) throw new Error(`Documents must contain between 1 and ${STATIC_MAX_PAGES} preview pages.`);
