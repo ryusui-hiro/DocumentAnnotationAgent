@@ -62,7 +62,9 @@ async function browserFlow(page) {
   const downloads = {};
   const compatible = [];
   let active = 0, maxActive = 0, models = 0;
-  let releaseResponses, signalThree;
+  let releaseResponses, signalThree, releaseDemoMetadata;
+  let holdDemoMetadata = false, heldDemoRequests = 0;
+  const demoMetadataGate = new Promise(resolve => { releaseDemoMetadata = resolve; });
   const responseGate = new Promise(resolve => { releaseResponses = resolve; });
   const threeStarted = new Promise(resolve => { signalThree = resolve; });
   page.on('pageerror', error => browserErrors.push(error.message));
@@ -127,6 +129,7 @@ async function browserFlow(page) {
     if (url.startsWith(config.origin)) {
       if (!url.startsWith(config.appUrl) || /\/api\//.test(url.slice(config.origin.length))) { unexpectedRequests.push(url); return route.abort(); }
       check(!Object.values(request.headers()).some(value => value.includes(config.key)), 'the API key was sent to the static host');
+      if (holdDemoMetadata && url === config.appUrl + 'demos/openai-paper-ocr.json') { heldDemoRequests++; await demoMetadataGate; }
       return route.continue();
     }
     unexpectedRequests.push(url); return route.abort();
@@ -156,6 +159,7 @@ async function browserFlow(page) {
     await ready('openai-paper-selected.pdf');
     check(await page.locator('.ocr-thumbnail').count() === 3, 'the published paper demo must show its three pages');
     check(await page.locator('.ocr-result').count() > 0, 'the paper demo is missing its published annotations');
+    holdDemoMetadata = true;
     await page.reload();
     await page.getByRole('heading', { name: 'Your documents. Your direction.' }).waitFor();
 
@@ -187,6 +191,8 @@ async function browserFlow(page) {
     }
     await page.locator('.ocr-file-list button').filter({ hasText: 'pages-static-contract.pdf' }).click(); await ready('pages-static-contract.pdf');
     check(await page.locator('.ocr-result').count() === 1, 'switching documents lost the manual annotation');
+    check(heldDemoRequests === 0, 'opening and annotating ordinary local files must not request the published paper metadata');
+    holdDemoMetadata = false; releaseDemoMetadata();
     await page.getByRole('button', { name: 'Connection settings', exact: true }).click();
     const settings = page.getByRole('dialog');
     check(await settings.locator('#api-server-url').inputValue() === '', 'a document backend must not be configured for this test');
@@ -275,7 +281,8 @@ async function browserFlow(page) {
     check(await page.locator('.ocr-result').count() === 2, 'applying must add one annotation next to the manual one');
     check(!JSON.stringify(await page.evaluate(() => Object.entries(localStorage))).includes('No more than'), 'recipe text must not reach browser storage');
     return { success: true, maxActive, providerRequests: providerRequests.length, models, downloads, geometry, browserErrors, unexpectedRequests };
-  } finally { releaseResponses(); }
+  } finally {
+    releaseDemoMetadata(); releaseResponses(); }
 }
 
 let opened = false;
