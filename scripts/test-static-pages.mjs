@@ -233,6 +233,16 @@ async function browserFlow(page) {
     await page.locator('.ocr-file-list button').filter({ hasText: 'pages-static-contract.pdf' }).click(); await ready('pages-static-contract.pdf');
     check(await page.locator('.ocr-result').count() === 1, 'switching documents lost the manual annotation');
     await page.waitForFunction(() => document.querySelector('[data-testid="preview-progress"]')?.textContent?.includes('1 failed'));
+    // Page 2 has a deterministic unrelated capacity failure. Restoring the exact
+    // source PDF's saved page-1 annotation must not require that failed preview.
+    await page.locator('.ocr-result-preview').first().click();
+    await page.getByRole('button', { name: 'Delete annotation', exact: true }).click();
+    await page.locator('.ocr-result').waitFor({ state: 'detached' });
+    await page.getByTestId('document-file-input').setInputFiles(`${config.evidence}/manual.json`);
+    await page.locator('.ocr-result').waitFor();
+    check((await page.locator('.ocr-result').innerText()).includes('Manual check'), 'exact-source early annotation restoration lost its label');
+    check((await page.getByTestId('preview-progress').innerText()).includes('1 failed'), 'restoration must not claim the unrelated preview succeeded');
+    await download('JSON', 'manual-restored.json');
     await page.locator('.ocr-thumbnail').nth(1).click();
     await page.getByTestId('release-preview-cache').click();
     await page.waitForFunction(() => {
@@ -401,7 +411,14 @@ try {
   const afterRelease = JSON.parse(await readFile(join(evidenceDirectory, 'manual-after-release.json'), 'utf8'));
   assert.equal(afterRelease.document.sourceHash, manualPreview.document.sourceHash);
   assert.equal(afterRelease.document.pages[0].layoutHash, manualPreview.document.pages[0].layoutHash, 'rerendering must retain the verified layout identity');
-  assert.deepEqual(afterRelease.pages[0].blocks, manual.pages[0].blocks, 'releasing only previews must not alter annotation records');
+  const restored = JSON.parse(await readFile(join(evidenceDirectory, 'manual-restored.json'), 'utf8'));
+  assert.equal(restored.document.sourceHash, manual.document.sourceHash);
+  assert.equal(restored.document.pages[0].layoutHash, manual.document.pages[0].layoutHash);
+  assert.equal(restored.pages[0].blocks[0].id, manual.pages[0].blocks[0].id);
+  assert.equal(restored.pages[0].blocks[0].label, manual.pages[0].blocks[0].label);
+  assert.deepEqual(restored.pages[0].blocks[0].bbox, manual.pages[0].blocks[0].bbox);
+  assert.equal(restored.pages[0].blocks[0].uncertain, false);
+  assert.deepEqual(afterRelease.pages[0].blocks, restored.pages[0].blocks, 'releasing only previews must not alter annotation records');
   const afterPdf = await PDFDocument.load(await readFile(join(evidenceDirectory, 'manual-after-release.pdf')));
   assert.equal(afterPdf.getPageCount(), 3);
   assert.equal(afterPdf.getPage(0).node.lookup(PDFName.of('Annots'), PDFArray).size(), 1);

@@ -295,8 +295,22 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
   };
   // Pages that are pictures have no text to read, and their data is large.
   const readElements = async (svg: string): Promise<PageElements> => /<text[\s>]/u.test(svg) ? (await import('../pageElements')).readPageElements(svg) : [];
-  const loadElements = async (target: PaperOcrDemo): Promise<ReadonlyMap<number, PageElements>> => {
+  const loadElements = async (target: PaperOcrDemo, onlyPages?: readonly number[]): Promise<ReadonlyMap<number, PageElements>> => {
     const { documentId, pages } = target.document;
+    if (onlyPages) {
+      // Exact-source PDF annotation import is atomic across its referenced pages.
+      // Unrelated preview failures are not relevant to their layout identity.
+      const found = new Map<number, PageElements>();
+      for (const number of onlyPages) {
+        try {
+          const existing = documentId === activeId ? elements.get(number) : undefined;
+          found.set(number, existing ?? await readElements(await fetchPage(documentId, number)));
+        } catch (cause) {
+          throw new Error(`Page ${number}: ${cause instanceof Error ? cause.message : String(cause)}`);
+        }
+      }
+      return found;
+    }
     if (documentId === activeId && pages.every((page) => elements.has(page.pageNumber))) return elements;
     const found = new Map<number, PageElements>();
     for (const page of pages) found.set(page.pageNumber, await readElements(await fetchPage(documentId, page.pageNumber)));
@@ -413,9 +427,9 @@ export default function PaperOcrWorkspace({ onBack, onOpenSettings, settings, ap
     if (!session || locked) { setError(tr({ ja: '先に注釈の付いた文書を開いてください。', en: 'Open the annotated document first.', 'zh-CN': '请先打开带注释的文档。' })); return; }
     let target = session; setLoading(true); setError(''); setNotice('');
     try {
-      const { parseAnnotationFile, placeAnnotations } = await import('../annotationContract');
+      const { parseAnnotationFile, placeAnnotations, annotationEvidencePages } = await import('../annotationContract');
       const saved = parseAnnotationFile(await file.text());
-      const found = await loadElements(target);
+      const found = await loadElements(target, annotationEvidencePages(target.document, saved));
       if (target.document.progressivePreview) {
         const hashes = renderedHashes.current.get(target.document.documentId);
         // loadElements awaits pages, but React's session snapshot may still have old metadata.

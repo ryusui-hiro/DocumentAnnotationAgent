@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { convertDocumentBuffer } from '../server/documentConversion';
-import { humanReviewed, parseAnnotationFile, placeAnnotations, toRecord, toWebAnnotation } from './annotationContract';
+import { annotationEvidencePages, humanReviewed, parseAnnotationFile, placeAnnotations, toRecord, toWebAnnotation } from './annotationContract';
 import { elementName, flagUngrounded, groundBlock, readPageElements, type PageElements } from './pageElements';
 import type { PaperBlock, PaperOcrDemo, PaperPageResult } from './paperOcrTypes';
 import { parseShape, shapeBox, withBox } from './shapes';
@@ -195,4 +195,18 @@ test('a preserved layout hash cannot confirm an annotation against a mismatching
   assert.equal(result.review, 1);
   assert.equal(result.session.pages[0]!.blocks[0]!.uncertain, true);
   assert.equal(result.session.document.pages[0]!.layoutHash, 'layout-1', 'the previous verified identity is retained, not replaced');
+});
+
+test('only exact-source progressive PDF annotations narrow evidence to their valid physical pages', () => {
+  const source = session([block('only-page-1', { source: 'manual', editedByHuman: true })], { progressivePreview: true });
+  const saved = parseAnnotationFile(JSON.stringify(source));
+  assert.deepEqual(annotationEvidencePages(source.document, saved), [1]);
+  const second = { ...saved[0]!, pageNumber: 2 };
+  assert.deepEqual(annotationEvidencePages(source.document, [saved[0]!, second, second, { ...second, pageNumber: 99 }]), [1, 2]);
+  assert.deepEqual(annotationEvidencePages(source.document, [saved[0]!, { ...second, sourceSha256: 'b'.repeat(64) }]), [1]);
+  const changed = { ...source.document, sourceHash: 'b'.repeat(64), pages: [...source.document.pages].reverse() };
+  assert.equal(annotationEvidencePages(changed, saved), undefined, 'same filename, different source/order must keep quote relocation');
+  assert.equal(annotationEvidencePages(source.document, saved.map(item => ({ ...item, sourceSha256: undefined }))), undefined);
+  assert.equal(annotationEvidencePages({ ...source.document, progressivePreview: false }, saved), undefined);
+  assert.equal(annotationEvidencePages({ ...source.document, fileType: 'xlsx' }, saved), undefined);
 });

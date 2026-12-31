@@ -157,6 +157,18 @@ export function parseAnnotationFile(text: string): Saved[] {
   return saved;
 }
 
+/** Browser progressive PDF previews are raster images. For annotations with
+ * an exact source hash, confirm only the referenced physical pages, rather
+ * than requiring unrelated pages to render. Other documents retain the
+ * full-document quote relocation path. Undefined means no narrowing. */
+export function annotationEvidencePages(document: PaperOcrDemo['document'], saved: readonly Saved[]): number[] | undefined {
+  if (!document.progressivePreview || document.fileType !== 'pdf' || !document.sourceHash) return undefined;
+  const own = saved.filter(entry => entry.sourceSha256 === document.sourceHash);
+  if (!own.length) return undefined;
+  const valid = new Set(document.pages.map(page => page.pageNumber));
+  return [...new Set(own.map(entry => entry.pageNumber).filter(page => valid.has(page)))].sort((a, b) => a - b);
+}
+
 export type PlacementReasons = { moved: string; unsure: string };
 export type Placement = { session: PaperOcrDemo; added: number; kept: number; review: number; missing: number };
 
