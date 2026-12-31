@@ -161,6 +161,8 @@ async function browserFlow(page) {
 
     await open(config.pdf, 'pages-static-contract.pdf');
     check(await page.locator('.ocr-thumbnail').count() === 3, 'local PDF import lost pages');
+    await page.getByTestId('preview-progress').waitFor();
+    check((await page.getByTestId('preview-progress').innerText()).includes('/3 previews ready'), 'progressive PDF page readiness is not visible');
     await page.getByRole('button', { name: 'Rectangle', exact: true }).click();
     const box = await page.locator('.ocr-page').boundingBox(); check(box, 'the page is not visible');
     await page.mouse.move(box.x + box.width * .12, box.y + box.height * .18); await page.mouse.down();
@@ -169,6 +171,8 @@ async function browserFlow(page) {
     await page.getByRole('textbox', { name: 'Annotation note', exact: true }).fill('Native PDF comment from the static website.');
     check(await page.locator('.ocr-result-origin').innerText() === 'Manual', 'manual annotation origin was not retained');
     await download('JSON', 'manual.json');
+    const previewState = await page.getByTestId('preview-progress').innerText();
+    check(previewState.includes('failed') && previewState.includes('not loaded'), 'pending and failed previews must not be labeled complete');
     await download('Annotated PDF', 'manual-annotated.pdf');
     await download('Excerpts and notes (Markdown)', 'manual-notes.md');
     await download('Confirmed PNG regions + notes (ZIP)', 'manual-extraction.zip');
@@ -327,6 +331,9 @@ try {
     assert.equal(page.blocks.find(block => block.source === 'ai').label, 'Required label');
     assert.ok(page.blocks.every(block => !block.provisional));
   }
+  const manualPreview = JSON.parse(await readFile(join(evidenceDirectory, 'manual.json'), 'utf8'));
+  assert.equal(manualPreview.document.progressivePreview, true);
+  assert.match(manualPreview.document.pages[0].layoutHash, /^[a-f0-9]{32}$/u, 'Rendered page hash must survive an early manual annotation export.');
   const annotated = await PDFDocument.load(await readFile(join(evidenceDirectory, 'manual-annotated.pdf')));
   assert.equal(annotated.getPageCount(), 3);
   const first = annotated.getPage(0);
