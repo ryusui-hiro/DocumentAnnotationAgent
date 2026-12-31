@@ -1,6 +1,6 @@
 import JSZip from 'jszip';
 import { excelColumnIndex, excelColumnLetters } from './workbookPreview';
-import { createPageLoader } from './staticPageLoader';
+import { createPageLoader, verifyPreviewLayout } from './staticPageLoader';
 import type { ConvertedDocument, ConvertedPage, WorksheetScope } from './types';
 
 export const STATIC_MAX_FILE_BYTES = 30 * 1024 * 1024;
@@ -17,6 +17,8 @@ export interface StaticDocumentImport {
   /** One SVG per page, in document order. For progressive PDFs only, unrendered entries are empty. */
   svgs: string[];
   loadPage?: (number: number, signal?: AbortSignal) => Promise<string>;
+  /** Frees derived previews, retaining original bytes, geometry and verified hashes. */
+  releasePreviews?: () => Promise<void>;
   /** PDF user space → displayed page space, including rotation and CropBox. */
   pdfTransforms?: number[][];
 }
@@ -162,9 +164,10 @@ async function progressivePdf(source: Uint8Array, sourceHash: string, fileName: 
     rendering = undefined;
     if (current) closing = current.destroy().catch(() => undefined);
   };
+  let cacheEpoch = 0;
   const loader = createPageLoader({
     pageCount: pages.length, maxBytes: MAX_PREVIEW_BYTES,
-    size: (svg: string) => svg.length,
+    size: (result: { svg: string; layoutHash: string }) => result.svg.length,
     render: async (number, renderSignal) => {
       clearTimeout(idle);
       try {
@@ -176,7 +179,10 @@ async function progressivePdf(source: Uint8Array, sourceHash: string, fileName: 
         renderSignal.throwIfAborted();
         const page = await renderPdfPage(await pdf.getPage(number), renderSignal);
         renderSignal.throwIfAborted();
-        return page.svg;
+        const layoutHash = await staticLayoutHash(page.svg);
+        renderSignal.throwIfAborted();
+        verifyPreviewLayout(pages[number - 1]?.layoutHash, layoutHash);
+        return { svg: page.svg, layoutHash };
       } catch (cause) {
         // Release a failed/cancelled worker before the next independent page request.
         closeIdle();
@@ -188,13 +194,19 @@ async function progressivePdf(source: Uint8Array, sourceHash: string, fileName: 
     document: { documentId: crypto.randomUUID(), sourceHash, fileName, fileType: 'pdf', pageCount: pages.length, elapsedMs: Math.round(performance.now() - startedAt), needsReview: false, warnings: [], pages, demo: false, converter: STATIC_CONVERTER, progressivePreview: true },
     sourceBuffer: source, svgs, pdfTransforms,
     loadPage: async (number, requestSignal) => {
-      const svg = await loader.get(number, requestSignal);
+      const epoch = cacheEpoch;
+      const { svg, layoutHash } = await loader.get(number, requestSignal);
       requestSignal?.throwIfAborted();
       const meta = pages[number - 1]!;
-      meta.layoutHash ??= await staticLayoutHash(svg);
-      requestSignal?.throwIfAborted();
-      svgs[number - 1] = svg;
+      verifyPreviewLayout(meta.layoutHash, layoutHash);
+      meta.layoutHash ??= layoutHash;
+      if (epoch === cacheEpoch) svgs[number - 1] = svg;
       return svg;
+    },
+    releasePreviews: async () => {
+      ++cacheEpoch;
+      await loader.clearReady();
+      svgs.fill('');
     },
   };
 }

@@ -146,6 +146,8 @@ export interface ConvertedPage {
   warningCount: number;
   /** Hash of the rendered page; it changes when a converter update moves text on the same file. */
   layoutHash?: string;
+  /** A rerender did not match the preserved verified hash. Do not auto-confirm placement. */
+  layoutMismatch?: boolean;
 }
 
 /** Which converter produced the page images and positions that annotations are placed on. */

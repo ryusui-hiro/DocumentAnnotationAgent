@@ -1,3 +1,12 @@
+export class PreviewPageError extends Error {
+  constructor(message: string, readonly code: 'PREVIEW_CAPACITY' | 'PREVIEW_LAYOUT_CHANGED', readonly status: number) { super(message); }
+}
+
+/** A regenerated preview may reuse known evidence only if its bytes agree. */
+export function verifyPreviewLayout(expected: string | undefined, actual: string) {
+  if (expected && expected !== actual) throw new PreviewPageError('The regenerated page differs from its verified layout. Previous annotations were retained, but cannot be confirmed against this preview.', 'PREVIEW_LAYOUT_CHANGED', 409);
+}
+
 /** Bounded, demand-driven page rendering. A caller abort never discards a completed page
  * or cancels another consumer of the same page. Unstarted requests are skipped. */
 export function createPageLoader<T>(options: {
@@ -23,7 +32,7 @@ export function createPageLoader<T>(options: {
         const result = await options.render(page, controller.signal);
         controller.signal.throwIfAborted();
         const length = options.size(result);
-        if (length > options.maxBytes - bytes) throw new Error('Rendered pages exceed the browser memory limit. Split the PDF or use a backend.');
+        if (length > options.maxBytes - bytes) throw new PreviewPageError('Rendered pages exceed the browser memory limit. Free previews, split the PDF or use a backend.', 'PREVIEW_CAPACITY', 413);
         bytes += length;
         ready.set(page, result);
         return result;
@@ -56,7 +65,13 @@ export function createPageLoader<T>(options: {
       );
     });
   }
-  return { get };
+  /** Wait for existing work; free only completed previews, not another caller's job. */
+  function clearReady(): Promise<void> {
+    const cleared = tail.then(() => { ready.clear(); bytes = 0; });
+    tail = cleared;
+    return cleared;
+  }
+  return { get, clearReady };
 }
 
 /** The next request follows the selected page, then its neighbors, then page order. */

@@ -34,6 +34,8 @@
 
 GitHub Pagesの公開アプリでは、APIエンドポイントとキーを入れるとブラウザーから直接AIを実行できます。「OpenAI互換API」では、Chat CompletionsかResponses APIに対応したサーバーを、好きなモデル名で使えます。キーが要らないサーバーなら空欄でかまいません。モデルは画像入力に、サーバーはブラウザーからの接続（CORS）に対応している必要があります。Ollamaなど自分のパソコンのサーバーには `http://localhost` でつながります（Ollamaは `OLLAMA_ORIGINS` に公開アプリのアドレスを設定）。PDF・画像はブラウザーで描画し、Officeは本文の再配置プレビューです。キーはタブ内だけに保持します。Codexと元形式のOffice出力には文書APIサーバーが必要です。詳細は[英語README](README.md)をご覧ください。
 
+ブラウザーの文書ワークスペースではPDFをページ単位で開き、選択ページを優先します。最大120ページ、PDFごとのプレビューSVGデータは128 MiBまでです。容量に達したページでは「プレビューを解放してこのページを再読込」を選べます。プレビューだけを解放し、原本・注釈・確認済みのレイアウトハッシュは保持します。再描画が確認済みの配置と一致しない場合は表示を拒否します。上限を超えるPDFは分割するか文書APIサーバーを使用してください。
+
 PDF / Word / Excel / PowerPointをページ単位で読み、PNG / JPEG / WebP / TIFF画像も1ページの文書として扱う Document Annotation Agent の React + Node.js アプリです。指示とガイドラインに沿って注釈し、根拠が明確で確認要求のない結果は自動追加、曖昧な結果は人の確認キューに回します。
 
 PDF / DOCX / PPTX / XLSX の変換は Node.js サーバー上の [`document-svg`](https://github.com/ryusui-hiro/document-svg) で行います。画像はサーバーで1ページのSVGプレビューに正規化します。APIキーはAI要求ごとにNode APIへ渡し、サーバー側では保存・ログ出力しません。

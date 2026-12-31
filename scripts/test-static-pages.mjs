@@ -158,6 +158,14 @@ async function browserFlow(page) {
             else init?.signal?.addEventListener('abort', abort, { once: true });
           });
         }
+        if (gate.simulateCapacity && match && gate.documentId === match[1]) {
+          return new Response(JSON.stringify({ error: 'Rendered pages exceed the browser memory limit.', code: 'PREVIEW_CAPACITY' }), { status: 413, headers: { 'content-type':'application/json' } });
+        }
+        if (path === '/api/documents/' + gate.documentId + '/preview-cache') {
+          const reply = await original(path, init);
+          if (reply.ok) { gate.simulateCapacity = false; gate.cleared = (gate.cleared || 0) + 1; }
+          return reply;
+        }
         return original(path, init);
       }
     ` });
@@ -214,7 +222,7 @@ async function browserFlow(page) {
 
     await open(config.image, 'static-image.png');
     await page.waitForFunction(() => window.__staticPreviewGate.aborted === 1);
-    await page.evaluate(() => { const gate = window.__staticPreviewGate; gate.released = true; gate.release?.(); });
+    await page.evaluate(() => { const gate = window.__staticPreviewGate; gate.released = true; gate.simulateCapacity = true; gate.release?.(); });
     check(await page.locator('.ocr-thumbnail').count() === 1, 'image import should produce one page');
     for (const office of config.office) {
       await open(office.path, office.name);
@@ -224,6 +232,22 @@ async function browserFlow(page) {
     }
     await page.locator('.ocr-file-list button').filter({ hasText: 'pages-static-contract.pdf' }).click(); await ready('pages-static-contract.pdf');
     check(await page.locator('.ocr-result').count() === 1, 'switching documents lost the manual annotation');
+    await page.waitForFunction(() => document.querySelector('[data-testid="preview-progress"]')?.textContent?.includes('1 failed'));
+    await page.locator('.ocr-thumbnail').nth(1).click();
+    await page.getByTestId('release-preview-cache').click();
+    await page.waitForFunction(() => {
+      const image = document.querySelector('.ocr-page > img');
+      return window.__staticPreviewGate.cleared === 1 && image?.alt.endsWith('Page 2') && image.complete && image.naturalWidth > 0;
+    });
+    await page.locator('.ocr-thumbnail').nth(0).click();
+    await page.waitForFunction(() => {
+      const image = document.querySelector('.ocr-page > img');
+      return image?.alt.endsWith('Page 1') && image.complete && image.naturalWidth > 0;
+    });
+    check(await page.locator('.ocr-result').count() === 1, 'releasing previews must retain the manual annotation');
+    await download('JSON', 'manual-after-release.json');
+    await download('Annotated PDF', 'manual-after-release.pdf');
+
     check(heldDemoRequests === 0, 'opening and annotating ordinary local files must not request the published paper metadata');
     holdDemoMetadata = false; releaseDemoMetadata();
     await page.getByRole('button', { name: 'Connection settings', exact: true }).click();
@@ -374,6 +398,13 @@ try {
   const manualPreview = JSON.parse(await readFile(join(evidenceDirectory, 'manual.json'), 'utf8'));
   assert.equal(manualPreview.document.progressivePreview, true);
   assert.match(manualPreview.document.pages[0].layoutHash, /^[a-f0-9]{32}$/u, 'Rendered page hash must survive an early manual annotation export.');
+  const afterRelease = JSON.parse(await readFile(join(evidenceDirectory, 'manual-after-release.json'), 'utf8'));
+  assert.equal(afterRelease.document.sourceHash, manualPreview.document.sourceHash);
+  assert.equal(afterRelease.document.pages[0].layoutHash, manualPreview.document.pages[0].layoutHash, 'rerendering must retain the verified layout identity');
+  assert.deepEqual(afterRelease.pages[0].blocks, manual.pages[0].blocks, 'releasing only previews must not alter annotation records');
+  const afterPdf = await PDFDocument.load(await readFile(join(evidenceDirectory, 'manual-after-release.pdf')));
+  assert.equal(afterPdf.getPageCount(), 3);
+  assert.equal(afterPdf.getPage(0).node.lookup(PDFName.of('Annots'), PDFArray).size(), 1);
   const annotated = await PDFDocument.load(await readFile(join(evidenceDirectory, 'manual-annotated.pdf')));
   assert.equal(annotated.getPageCount(), 3);
   const first = annotated.getPage(0);

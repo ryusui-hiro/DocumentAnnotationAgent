@@ -184,3 +184,15 @@ test('a progressive preview never treats an unrendered page layout as a matching
   pending.document.pages[0]!.layoutHash = 'another-layout';
   assert.equal(placeAnnotations(pending, saved, new Map(), reasons, fresh)!.review, 1);
 });
+
+
+test('a preserved layout hash cannot confirm an annotation against a mismatching regenerated preview', () => {
+  const original = session([block('saved-mismatch', { source: 'manual', editedByHuman: true })], { progressivePreview: true });
+  const records = parseAnnotationFile(JSON.stringify(original));
+  const changed = session([], { progressivePreview: true });
+  changed.document.pages[0]!.layoutMismatch = true;
+  const result = placeAnnotations(changed, records, new Map(), reasons, fresh)!;
+  assert.equal(result.review, 1);
+  assert.equal(result.session.pages[0]!.blocks[0]!.uncertain, true);
+  assert.equal(result.session.document.pages[0]!.layoutHash, 'layout-1', 'the previous verified identity is retained, not replaced');
+});

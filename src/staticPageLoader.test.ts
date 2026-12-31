@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createPageLoader, nextPreviewPage } from './staticPageLoader';
+import { createPageLoader, nextPreviewPage, verifyPreviewLayout } from './staticPageLoader';
 
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
 
@@ -66,4 +66,52 @@ test('moving to a distant page reprioritizes the next request, without renumberi
   assert.equal(nextPreviewPage(pending, 9), 10);
   assert.equal(nextPreviewPage(pending, 3), 3);
   assert.deepEqual(pending, [2, 4, 5, 6, 7]);
+});
+
+test('explicitly releasing ready previews restores capacity without touching another document', async () => {
+  const renders: number[] = [];
+  const loader = createPageLoader({ pageCount: 3, maxBytes: 6, size: (v: string) => v.length,
+    render: async page => { renders.push(page); return 'abc'; } });
+  let otherRenders = 0;
+  const other = createPageLoader({ pageCount: 1, maxBytes: 3, size: (v: string) => v.length, render: async () => { otherRenders++; return 'xyz'; } });
+  assert.equal(await other.get(1), 'xyz');
+  await loader.get(1); await loader.get(2);
+  await assert.rejects(loader.get(3), { code: 'PREVIEW_CAPACITY' });
+  await loader.clearReady();
+  assert.equal(await loader.get(3), 'abc');
+  assert.equal(await loader.get(1), 'abc');
+  await assert.rejects(loader.get(2), { code: 'PREVIEW_CAPACITY' });
+  await loader.clearReady();
+  assert.equal(await loader.get(2), 'abc');
+  assert.equal(await other.get(1), 'xyz'); assert.equal(otherRenders, 1);
+  assert.deepEqual(renders, [1,2,3,3,1,2,2]);
+});
+
+test('release waits for an existing shared render without cancelling a live consumer', async () => {
+  let release!: (value: string) => void;
+  const loader = createPageLoader({ pageCount: 2, maxBytes: 3, size: (v: string) => v.length,
+    render: page => page === 1 ? new Promise(resolve => { release = resolve; }) : Promise.resolve('xyz') });
+  const abort = new AbortController();
+  const a = loader.get(1, abort.signal), b = loader.get(1);
+  await tick(); abort.abort(); await assert.rejects(a, { name: 'AbortError' });
+  let cleared = false; const reset = loader.clearReady().then(() => { cleared = true; });
+  await tick(); assert.equal(cleared, false);
+  const next = loader.get(2);
+  release('abc'); assert.equal(await b, 'abc'); await reset;
+  assert.equal(await next, 'xyz');
+  assert.equal(cleared, true);
+});
+
+test('a changed regenerated page cannot replace its verified layout', async () => {
+  const verified = 'known-hash';
+  verifyPreviewLayout(undefined, verified);
+  verifyPreviewLayout(verified, verified);
+  assert.throws(() => verifyPreviewLayout(verified, 'different'), { code: 'PREVIEW_LAYOUT_CHANGED', status: 409 });
+  let mismatch = false;
+  const loader = createPageLoader({ pageCount: 1, maxBytes: 5, size: (v: string) => v.length,
+    render: async () => { verifyPreviewLayout(verified, mismatch ? 'different' : verified); return 'abc'; } });
+  assert.equal(await loader.get(1), 'abc');
+  await loader.clearReady(); mismatch = true;
+  await assert.rejects(loader.get(1), { code: 'PREVIEW_LAYOUT_CHANGED' });
+  mismatch = false; assert.equal(await loader.get(1), 'abc', 'the rejected preview was not cached');
 });

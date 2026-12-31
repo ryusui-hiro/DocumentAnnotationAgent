@@ -6,6 +6,7 @@ import type { ConvertedDocument } from './types';
 import type { PaperOcrDemo } from './paperOcrTypes';
 import { paper as publishedPaper } from '../public/demos/openai-paper-ocr.json';
 import { modelIds } from './modelCapabilities';
+import { PreviewPageError } from './staticPageLoader';
 
 type LocalDocument = StaticDocumentImport;
 const documents = new Map<string, LocalDocument>();
@@ -113,6 +114,16 @@ export async function staticApiFetch(path: string, init?: RequestInit): Promise<
       }
       return json(register(source));
     }
+    const cacheMatch=route.match(/^\/api\/documents\/([^/]+)\/preview-cache$/);
+    if(cacheMatch){
+      if(init?.method!=='POST')throw failure('Use POST to release preview data.',405);
+      const source=localDocument(cacheMatch[1]);
+      if(!source.releasePreviews)throw failure('This document does not use progressive previews.',409);
+      if(activePages.get(source.document.documentId)?.size)throw failure('Wait for active analysis before releasing previews.',409);
+      await source.releasePreviews();
+      init?.signal?.throwIfAborted();
+      return json({released:true});
+    }
     const pageMatch=route.match(/^\/api\/documents\/([^/]+)\/pages\/(\d+)\.svg$/);
     if(pageMatch){
       const source=localDocument(pageMatch[1]); const number=Number(pageMatch[2]);
@@ -140,5 +151,5 @@ export async function staticApiFetch(path: string, init?: RequestInit): Promise<
     }
     if(route==='/api/codex/models')throw failure('Codex App Server needs a connected document API server. The static website cannot launch a CLI.',503);
     return json({error:'This advanced operation requires a connected document API server. The browser workspace supports local import, manual annotations and direct API analysis.'},501);
-  }catch(error){if(init?.signal?.aborted)throw init.signal.reason;const status=error&&typeof error==='object'&&'status'in error?Number(error.status):500;return json({error:error instanceof Error?error.message:'The browser operation failed.'},status>=400&&status<=599?status:500);}
+  }catch(error){if(init?.signal?.aborted)throw init.signal.reason;const status=error&&typeof error==='object'&&'status'in error?Number(error.status):500;return json({error:error instanceof Error?error.message:'The browser operation failed.',...(error instanceof PreviewPageError?{code:error.code}:{})},status>=400&&status<=599?status:500);}
 }
